@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 
 pub const HOST_NAME: &str = "com.vault.host";
 
+/// ID of the Vault extension, fixed by the public key in
+/// `extension/static/manifest.json`.
+pub const EXTENSION_ID: &str = "bhlpibdigffbkniamnjlcohffbebnhfo";
+
 /// Directories where Chromium-based browsers look for host manifests.
 pub fn manifest_dirs() -> Vec<PathBuf> {
     let Some(home) = dirs_home() else { return Vec::new() };

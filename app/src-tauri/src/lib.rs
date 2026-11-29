@@ -297,6 +297,7 @@ pub fn run() {
             commands::pairing_answer,
             commands::pairings,
             commands::unpair,
+            commands::install_browser_host,
             commands::hide_quick,
             commands::show_main,
             commands::data_dir,

@@ -387,6 +387,18 @@ pub fn unpair(app: tauri::AppHandle, client_id: String) -> R<()> {
     bridge.unpair(&client_id).map_err(err)
 }
 
+/// Registers the bundled vault-native-host with the installed browsers.
+#[tauri::command]
+pub fn install_browser_host() -> R<Vec<String>> {
+    use vault_bridge::install;
+    let host = install::find_host_binary().ok_or("vault-native-host не найден рядом с приложением")?;
+    let written = install::install(&host, &[install::EXTENSION_ID]).map_err(err)?;
+    if written.is_empty() {
+        return Err("Не найден ни один браузер (Chrome, Edge, Chromium, Brave)".into());
+    }
+    Ok(written.iter().map(|p| p.display().to_string()).collect())
+}
+
 #[tauri::command]
 pub fn hide_quick(app: tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("quick") {

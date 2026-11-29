@@ -127,6 +127,7 @@ export const api = {
   pairingAnswer: (request: number, accept: boolean) => invoke<void>("pairing_answer", { request, accept }),
   pairings: () => invoke<Pairing[]>("pairings"),
   unpair: (clientId: string) => invoke<void>("unpair", { clientId }),
+  installBrowserHost: () => invoke<string[]>("install_browser_host"),
   hideQuick: () => invoke<void>("hide_quick"),
   showMain: () => invoke<void>("show_main"),
 };

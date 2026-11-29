@@ -106,6 +106,10 @@
 
   <section>
     <h3>Браузеры</h3>
+    <p class="muted">
+      Расширение Vault для Chrome и Edge подключается к приложению через Native Messaging.
+      <button class="link" onclick={() => run(async () => { const files = await api.installBrowserHost(); return files; }, "Готово: браузеры найдут Vault")}>Зарегистрировать в браузерах</button>
+    </p>
     {#if !pairings.length}<p class="muted">Нет подключённых расширений.</p>{/if}
     {#each pairings as p (p.client_id)}
       <div class="row">

@@ -185,6 +185,15 @@ enum Command {
     Backup { dir: PathBuf },
     /// Сменить мастер-пароль
     Passwd,
+    /// Зарегистрировать vault-native-host в Chrome / Edge / Chromium / Brave
+    BrowserHost {
+        /// Путь к vault-native-host (по умолчанию ищется рядом с vault и в /usr/local/bin)
+        #[arg(long)]
+        host: Option<PathBuf>,
+        /// ID расширения, если оно собрано со своим ключом
+        #[arg(long)]
+        extension_id: Option<String>,
+    },
     /// Служебная: держит буфер обмена и очищает его (запускается самим vault)
     #[command(name = "__clipboard", hide = true)]
     ClipboardHelper { seconds: u64 },
@@ -551,6 +560,22 @@ fn run(cli: Cli) -> Result<()> {
             vault.change_master_password(&new)?;
             println!("Мастер-пароль изменён. На других компьютерах при синхронизации спросит новый.");
             after_change(&mut vault)
+        }
+        Command::BrowserHost { host, extension_id } => {
+            use vault_bridge::install;
+            let host = host
+                .or_else(install::find_host_binary)
+                .ok_or_else(|| anyhow!("не найден vault-native-host: укажите --host"))?;
+            let host = host.canonicalize().unwrap_or(host);
+            let id = extension_id.unwrap_or_else(|| install::EXTENSION_ID.to_string());
+            let written = install::install(&host, &[id.as_str()])?;
+            if written.is_empty() {
+                println!("Не найден ни один браузер (Chrome, Edge, Chromium, Brave).");
+            }
+            for f in written {
+                println!("{}", f.display());
+            }
+            Ok(())
         }
         Command::ClipboardHelper { seconds } => clipboard::helper_main(seconds),
     }

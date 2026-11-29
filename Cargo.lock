@@ -5403,6 +5403,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.2",
  "tempfile",
+ "vault-bridge",
  "vault-core",
  "zeroize",
 ]
