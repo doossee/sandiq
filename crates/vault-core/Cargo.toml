@@ -1,0 +1,34 @@
+[package]
+name = "vault-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+argon2 = { version = "3", package = "rust-argon2" }
+base32 = "0.5.1"
+chrono = { version = "0.4.45", features = ["serde"] }
+dirs = "7.0.0"
+fs4 = "1.1.0"
+gethostname = "1.1.0"
+getrandom = { version = "0.4", features = ["std"] }
+git2 = { version = "0.21.0", default-features = false, features = ["https"] }
+hex = "0.4.3"
+hmac = "0.13.0"
+keepass = { workspace = true }
+psl = "2.1.267"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha1 = "0.11.0"
+sha2 = "0.11.0"
+strsim = "0.11.1"
+thiserror = "2.0.21"
+toml = "1.2.3"
+url = "2.5.9"
+uuid = { version = "1.26.1", features = ["v4"] }
+zeroize = { version = "1.9.2", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"

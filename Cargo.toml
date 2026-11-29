@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = ["crates/vault-core", "crates/vault-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+keepass = { path = "third_party/keepass", features = ["save_kdbx4"] }
+
+# Argon2 and the ciphers are unusably slow without optimisation.
+[profile.dev.package."rust-argon2"]
+opt-level = 3
+[profile.dev.package.keepass]
+opt-level = 3
+[profile.dev.package.chacha20]
+opt-level = 3
+[profile.dev.package.aes]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
