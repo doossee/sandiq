@@ -4,3 +4,6 @@ dist/
 *.kdbx
 !crates/vault-core/tests/fixtures/*.kdbx
 .DS_Store
+app/dist/
+app/node_modules/
+app/src-tauri/gen/

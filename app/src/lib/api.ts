@@ -1,0 +1,156 @@
+// Typed wrappers around the app's Rust commands.
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export interface AttachmentInfo {
+  name: string;
+  size: number;
+}
+
+export interface EntrySummary {
+  id: string;
+  title: string;
+  username: string;
+  urls: string[];
+  tags: string[];
+  group: string[];
+  has_password: boolean;
+  has_otp: boolean;
+  attachments: AttachmentInfo[];
+  in_trash: boolean;
+  modified: string | null;
+}
+
+export interface CustomField {
+  name: string;
+  value: string;
+  protected: boolean;
+}
+
+export interface EntryData {
+  title: string;
+  username: string;
+  password: string;
+  urls: string[];
+  notes: string;
+  tags: string[];
+  fields: CustomField[];
+  otp: string;
+}
+
+export interface HistoryItem {
+  index: number;
+  modified: string | null;
+  title: string;
+  username: string;
+  password_differs: boolean;
+}
+
+export interface Status {
+  text: string;
+  pending: number;
+  offline: boolean;
+  error: string | null;
+}
+
+export interface AppInfo {
+  initialized: boolean;
+  unlocked: boolean;
+  touch_id_available: boolean;
+  quick_unlock: boolean;
+  quick_unlock_usable: boolean;
+  device_name: string;
+  remote: string | null;
+  github_connected: boolean;
+  github_client_id: string | null;
+  backup_due: boolean;
+  status: Status;
+  settings: { autolock_minutes: number; clipboard_seconds: number; sync_interval_minutes: number };
+  db_file: string;
+}
+
+export interface Pairing {
+  client_id: string;
+  name: string;
+  created: string;
+}
+
+export function emptyEntry(): EntryData {
+  return { title: "", username: "", password: "", urls: [], notes: "", tags: [], fields: [], otp: "" };
+}
+
+export const api = {
+  info: () => invoke<AppInfo>("app_info"),
+  activity: () => invoke<void>("activity"),
+  checkMasterPassword: (password: string) => invoke<string | null>("check_master_password", { password }),
+  create: (password: string, repo: string | null) => invoke<void>("create_vault", { password, repo }),
+  clone: (repo: string, password: string) => invoke<void>("clone_vault", { repo, password }),
+  importFile: (path: string, password: string, repo: string | null) =>
+    invoke<void>("import_vault", { path, password, repo }),
+  unlock: (password: string) => invoke<void>("unlock", { password }),
+  unlockTouchId: () => invoke<void>("unlock_touch_id"),
+  lock: () => invoke<void>("lock"),
+  setQuickUnlock: (enabled: boolean) => invoke<void>("set_quick_unlock", { enabled }),
+  entries: (query: string | null, trash = false) => invoke<EntrySummary[]>("entries", { query, trash }),
+  recent: () => invoke<EntrySummary[]>("recent"),
+  entry: (id: string) => invoke<{ summary: EntrySummary; data: EntryData }>("entry", { id }),
+  saveEntry: (id: string | null, data: EntryData, group: string | null) =>
+    invoke<string>("save_entry", { id, data, group }),
+  deleteEntry: (id: string) => invoke<void>("delete_entry", { id }),
+  restoreEntry: (id: string) => invoke<void>("restore_entry", { id }),
+  history: (id: string) => invoke<HistoryItem[]>("history", { id }),
+  historyVersion: (id: string, index: number) => invoke<EntryData>("history_version", { id, index }),
+  restoreVersion: (id: string, index: number) => invoke<void>("restore_version", { id, index }),
+  copyField: (id: string, field: string) => invoke<number>("copy_field", { id, field }),
+  copyText: (text: string) => invoke<number>("copy_text", { text }),
+  totp: (id: string) => invoke<{ code: string; remaining: number; period: number }>("totp_code", { id }),
+  generate: (req: unknown) => invoke<{ password: string; bits: number }>("generate", { req }),
+  addAttachment: (id: string, path: string) => invoke<void>("add_attachment", { id, path }),
+  saveAttachment: (id: string, name: string, path: string) => invoke<void>("save_attachment", { id, name, path }),
+  removeAttachment: (id: string, name: string) => invoke<void>("remove_attachment", { id, name }),
+  syncNow: () => invoke<unknown>("sync_now"),
+  syncWithNewPassword: (password: string) => invoke<unknown>("sync_with_new_password", { password }),
+  status: () => invoke<Status>("status"),
+  setRemote: (repo: string) => invoke<void>("set_remote", { repo }),
+  githubDeviceStart: (clientId: string | null) =>
+    invoke<{ user_code: string; verification_uri: string; expires_in: number }>("github_device_start", {
+      clientId,
+    }),
+  githubDeviceWait: () => invoke<void>("github_device_wait"),
+  githubSetToken: (token: string) => invoke<void>("github_set_token", { token }),
+  githubLogout: () => invoke<void>("github_logout"),
+  backup: (dir: string) => invoke<string>("backup", { dir }),
+  updateSettings: (patch: Record<string, unknown>) => invoke<void>("update_settings", { patch }),
+  changeMasterPassword: (current: string, next: string) =>
+    invoke<void>("change_master_password", { current, new: next }),
+  pairingAnswer: (request: number, accept: boolean) => invoke<void>("pairing_answer", { request, accept }),
+  pairings: () => invoke<Pairing[]>("pairings"),
+  unpair: (clientId: string) => invoke<void>("unpair", { clientId }),
+  hideQuick: () => invoke<void>("hide_quick"),
+  showMain: () => invoke<void>("show_main"),
+};
+
+export function on<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
+  return listen<T>(event, (e) => handler(e.payload));
+}
+
+export function errorText(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  return String(e);
+}
+
+/** Tell the app the user is active (auto-lock timer), at most every 15 s. */
+export function trackActivity(): void {
+  let last = 0;
+  const ping = () => {
+    const now = Date.now();
+    if (now - last > 15_000) {
+      last = now;
+      api.activity().catch(() => {});
+    }
+  };
+  for (const ev of ["mousemove", "keydown", "mousedown", "wheel"]) {
+    window.addEventListener(ev, ping, { passive: true });
+  }
+}

@@ -16,6 +16,8 @@ use git2::Oid;
 use keepass::Database;
 use serde::Serialize;
 
+pub use crate::repo::PushResult;
+
 use crate::{
     config::{log_event, DirLock, Paths, Settings, State},
     error::{Error, Result},
@@ -23,7 +25,7 @@ use crate::{
     key::MasterKey,
     merge::{merge, MergeReport},
     model,
-    repo::{Auth, PushResult, Repo},
+    repo::{Auth, Repo},
     store::{self, KdfParams},
 };
 
@@ -487,143 +489,136 @@ impl Vault {
         }
         self.maintenance();
         self.save()?;
-        let _lock = lock(&self.paths)?;
-        let repo = self.open_repo()?;
-        if let Some(remote) = &self.settings.remote {
-            repo.set_remote(&remote.url)?;
-        }
-        if let Some(w) = absorb_external_change(&self.paths, &self.settings, &repo, &self.key)? {
-            self.warnings.push(w);
-        }
-        self.catch_up(&repo)?;
-        let mut state = State::load(&self.paths);
-        state.last_attempt = Some(Utc::now());
-
-        let result = self.sync_inner(&repo, auth, new_key);
-        match &result {
-            Ok(SyncOutcome::Offline { .. }) => {
-                state.offline = true;
-                state.last_error = None;
-                log_event(&self.paths, "sync: offline, changes queued");
-            }
-            Ok(outcome) => {
-                state.offline = false;
-                state.last_error = None;
-                state.last_sync = Some(Utc::now());
-                let kind = match outcome {
-                    SyncOutcome::Pushed { .. } => "pushed",
-                    SyncOutcome::Pulled => "pulled",
-                    SyncOutcome::Merged { .. } => "merged",
-                    _ => "up to date",
-                };
-                log_event(&self.paths, &format!("sync ok: {kind}"));
-            }
-            Err(e) => {
-                state.offline = false;
-                state.last_error = Some(e.to_string());
-                log_event(&self.paths, &format!("sync error: {}", error_kind(e)));
-            }
-        }
-        state.save(&self.paths)?;
+        let result = self.sync_steps(auth, new_key);
+        record_sync_result(&self.paths, &result);
         result
     }
 
-    fn sync_inner(&mut self, repo: &Repo, auth: &Auth, new_key: Option<&MasterKey>) -> Result<SyncOutcome> {
-        let mut remote = match repo.fetch(auth) {
-            Ok(r) => r,
-            Err(Error::Offline(_)) => {
-                return Ok(SyncOutcome::Offline {
-                    pending: repo.pending_commits(),
-                })
-            }
-            Err(e) => return Err(e),
-        };
-        let mut outcome = SyncOutcome::UpToDate;
+    /// fetch → integrate → push, retrying when the remote moved meanwhile.
+    fn sync_steps(&mut self, auth: &Auth, new_key: Option<&MasterKey>) -> Result<SyncOutcome> {
+        let paths = self.paths.clone();
+        let settings = self.settings.clone();
         for _attempt in 0..5 {
-            let head = repo.head();
-            let need_push = match (head, remote) {
-                (None, None) => false,
-                (Some(_), None) => true,
-                (Some(h), Some(r)) if h == r => false,
-                (Some(h), Some(r)) if repo.contains(h, r) => true,
-                (h, Some(r)) if h.is_none() || repo.contains(r, h.expect("some")) => {
-                    // behind: take theirs
-                    let bytes = repo.file_at(r)?;
-                    match bytes {
-                        Some(bytes) => {
-                            let (theirs, key) = self.decrypt_remote(&bytes, new_key)?;
-                            repo.fast_forward(r)?;
-                            self.db = theirs;
-                            self.key = key;
-                            self.base = Some(r);
-                            self.dirty = false;
-                            return Ok(SyncOutcome::Pulled);
-                        }
-                        None => {
-                            // remote has commits but no database: put ours on top
-                            self.dirty = true;
-                            self.write_and_commit(repo, Some(r))?;
-                            true
-                        }
-                    }
-                }
-                (Some(h), Some(r)) => {
-                    // diverged: merge record by record
-                    let base_db = repo.merge_base(h, r).and_then(|b| self.decrypt_commit(repo, b));
-                    match repo.file_at(r)? {
-                        Some(bytes) => {
-                            let (theirs, key) = self.decrypt_remote(&bytes, new_key)?;
-                            let (mut merged, report) = merge(base_db.as_ref(), &self.db, &theirs);
-                            if !key.same_as(&self.key) {
-                                merged.config = theirs.config.clone();
-                            }
-                            self.db = merged;
-                            self.key = key;
-                            self.push_report_warnings(&report);
-                            self.dirty = true;
-                            self.write_and_commit(repo, Some(r))?;
-                            outcome = SyncOutcome::Merged { report };
-                        }
-                        None => {
-                            self.dirty = true;
-                            self.write_and_commit(repo, Some(r))?;
-                        }
-                    }
-                    true
-                }
-                (None, Some(_)) => unreachable!("handled above"),
-            };
-            if !need_push {
-                return Ok(outcome);
+            match Self::fetch(&paths, &settings, auth) {
+                Ok(_) => {}
+                Err(Error::Offline(_)) => return Ok(SyncOutcome::Offline { pending: self.pending() }),
+                Err(e) => return Err(e),
             }
-            let pending = repo.pending_commits();
-            match repo.push(auth) {
+            let step = self.integrate(new_key)?;
+            if !step.needs_push {
+                return Ok(step.outcome);
+            }
+            let pending = self.pending();
+            match Self::push(&paths, &settings, auth) {
                 Ok(PushResult::Pushed) => {
-                    return Ok(match outcome {
-                        SyncOutcome::Merged { .. } => outcome,
+                    return Ok(match step.outcome {
+                        SyncOutcome::Merged { .. } => step.outcome,
                         _ => SyncOutcome::Pushed { commits: pending },
                     })
                 }
-                Ok(PushResult::Rejected) => {
-                    remote = match repo.fetch(auth) {
-                        Ok(r) => r,
-                        Err(Error::Offline(_)) => {
-                            return Ok(SyncOutcome::Offline {
-                                pending: repo.pending_commits(),
-                            })
-                        }
-                        Err(e) => return Err(e),
-                    };
-                }
-                Err(Error::Offline(_)) => {
-                    return Ok(SyncOutcome::Offline {
-                        pending: repo.pending_commits(),
-                    })
-                }
+                Ok(PushResult::Rejected) => continue,
+                Err(Error::Offline(_)) => return Ok(SyncOutcome::Offline { pending: self.pending() }),
                 Err(e) => return Err(e),
             }
         }
         Err(Error::Git("сервер всё время меняется, повторите позже".into()))
+    }
+
+    fn pending(&self) -> usize {
+        self.open_repo().map(|r| r.pending_commits()).unwrap_or(0)
+    }
+
+    /// Network step 1: downloads the remote branch into `refs/remotes/origin/…`.
+    /// Does not touch the vault, so the app can run it without holding the
+    /// unlocked database. Returns the remote commit (None: empty remote).
+    pub fn fetch(paths: &Paths, settings: &Settings, auth: &Auth) -> Result<Option<Oid>> {
+        let remote = settings
+            .remote
+            .as_ref()
+            .ok_or_else(|| Error::Config("репозиторий не настроен".into()))?;
+        let repo = Repo::open(&paths.repo_dir(), &branch(settings))?;
+        repo.set_remote(&remote.url)?;
+        repo.fetch(auth)
+    }
+
+    /// Network step 2: sends local commits. `Rejected` means fetch again.
+    pub fn push(paths: &Paths, settings: &Settings, auth: &Auth) -> Result<PushResult> {
+        let repo = Repo::open(&paths.repo_dir(), &branch(settings))?;
+        repo.push(auth)
+    }
+
+    /// Local step: applies what [Vault::fetch] downloaded — fast-forward, or a
+    /// record-level merge committed with two parents. Tells whether local
+    /// commits must be pushed.
+    pub fn integrate(&mut self, new_key: Option<&MasterKey>) -> Result<Integration> {
+        let r = self.integrate_impl(new_key);
+        crate::wipe::scrub_stack();
+        r
+    }
+
+    #[inline(never)]
+    fn integrate_impl(&mut self, new_key: Option<&MasterKey>) -> Result<Integration> {
+        let _lock = lock(&self.paths)?;
+        let repo = self.open_repo()?;
+        if let Some(w) = absorb_external_change(&self.paths, &self.settings, &repo, &self.key)? {
+            self.warnings.push(w);
+        }
+        self.catch_up(&repo)?;
+        if self.dirty {
+            self.write_and_commit(&repo, None)?;
+        }
+        let head = repo.head();
+        let remote = repo.remote_head();
+        let done = |outcome: SyncOutcome, needs_push: bool| Ok(Integration { outcome, needs_push });
+        match (head, remote) {
+            (None, None) => done(SyncOutcome::UpToDate, false),
+            (Some(_), None) => done(SyncOutcome::UpToDate, true),
+            (Some(h), Some(r)) if h == r => done(SyncOutcome::UpToDate, false),
+            (Some(h), Some(r)) if repo.contains(h, r) => done(SyncOutcome::UpToDate, true),
+            (h, Some(r)) if h.is_none() || repo.contains(r, h.expect("some")) => match repo.file_at(r)? {
+                // behind: take theirs
+                Some(bytes) => {
+                    let (theirs, key) = self.decrypt_remote(&bytes, new_key)?;
+                    repo.fast_forward(r)?;
+                    self.db = theirs;
+                    self.key = key;
+                    self.base = Some(r);
+                    self.dirty = false;
+                    done(SyncOutcome::Pulled, false)
+                }
+                None => {
+                    // remote has commits but no database: put ours on top
+                    self.dirty = true;
+                    self.write_and_commit(&repo, Some(r))?;
+                    done(SyncOutcome::UpToDate, true)
+                }
+            },
+            (Some(h), Some(r)) => {
+                // diverged: merge record by record
+                let base_db = repo.merge_base(h, r).and_then(|b| self.decrypt_commit(&repo, b));
+                match repo.file_at(r)? {
+                    Some(bytes) => {
+                        let (theirs, key) = self.decrypt_remote(&bytes, new_key)?;
+                        let (mut merged, report) = merge(base_db.as_ref(), &self.db, &theirs);
+                        if !key.same_as(&self.key) {
+                            merged.config = theirs.config.clone();
+                        }
+                        self.db = merged;
+                        self.key = key;
+                        self.push_report_warnings(&report);
+                        self.dirty = true;
+                        self.write_and_commit(&repo, Some(r))?;
+                        done(SyncOutcome::Merged { report }, true)
+                    }
+                    None => {
+                        self.dirty = true;
+                        self.write_and_commit(&repo, Some(r))?;
+                        done(SyncOutcome::UpToDate, true)
+                    }
+                }
+            }
+            (None, Some(_)) => unreachable!("handled above"),
+        }
     }
 
     /// Decrypts the other computer's file with our key, or with `new_key` if the
@@ -728,6 +723,45 @@ impl Vault {
             .map(|t| Utc::now() - t > chrono::Duration::days(self.settings.backup_reminder_days))
             .unwrap_or(true)
     }
+}
+
+/// Result of [Vault::integrate].
+#[derive(Debug, Clone)]
+pub struct Integration {
+    pub outcome: SyncOutcome,
+    pub needs_push: bool,
+}
+
+/// Writes the outcome of a sync attempt to `state.json` and the event log.
+pub fn record_sync_result(paths: &Paths, result: &Result<SyncOutcome>) {
+    let mut state = State::load(paths);
+    state.last_attempt = Some(Utc::now());
+    match result {
+        Ok(SyncOutcome::Offline { .. }) => {
+            state.offline = true;
+            state.last_error = None;
+            log_event(paths, "sync: offline, changes queued");
+        }
+        Ok(SyncOutcome::NoRemote) => {}
+        Ok(outcome) => {
+            state.offline = false;
+            state.last_error = None;
+            state.last_sync = Some(Utc::now());
+            let kind = match outcome {
+                SyncOutcome::Pushed { .. } => "pushed",
+                SyncOutcome::Pulled => "pulled",
+                SyncOutcome::Merged { .. } => "merged",
+                _ => "up to date",
+            };
+            log_event(paths, &format!("sync ok: {kind}"));
+        }
+        Err(e) => {
+            state.offline = false;
+            state.last_error = Some(e.to_string());
+            log_event(paths, &format!("sync error: {}", error_kind(e)));
+        }
+    }
+    let _ = state.save(paths);
 }
 
 fn branch(settings: &Settings) -> String {

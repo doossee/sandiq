@@ -1,0 +1,37 @@
+[package]
+name = "vault-app"
+description = "Vault desktop app (Tauri 2)"
+version = "0.2.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "vault_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "vault-app"
+path = "src/main.rs"
+
+[dependencies]
+vault-core = { path = "../../crates/vault-core" }
+vault-bridge = { path = "../../crates/vault-bridge" }
+vault-macos = { path = "../../crates/vault-macos" }
+tauri = { version = "=2.12.5", features = ["tray-icon", "image-png"] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-dialog = "2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+zeroize = { version = "1.9.2", features = ["serde"] }
+sha2 = "0.11.2"
+chrono = "0.4.45"
+arboard = "3.7.0"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dev-dependencies]
+tempfile = "3.27.0"

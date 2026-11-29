@@ -1,0 +1,397 @@
+//! Commands the UI calls (`invoke("…")`). All of them reset the auto-lock timer.
+
+use std::sync::Arc;
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tauri::{Manager, State};
+use vault_core::{
+    config::Paths,
+    generator::{self, PassphraseSpec, PasswordSpec},
+    github::{self, TokenStore},
+    model::{self, EntryData},
+    store::KdfParams,
+    totp, Error, MasterKey,
+};
+use zeroize::Zeroizing;
+
+use crate::core::{err, parse, remote_from, Core, SyncSignal};
+
+type R<T> = Result<T, String>;
+type Ctx<'a> = State<'a, Arc<Core>>;
+
+#[tauri::command]
+pub fn app_info(core: Ctx) -> Value {
+    let settings = core.settings();
+    json!({
+        "initialized": core.paths.is_initialized(),
+        "unlocked": core.is_unlocked(),
+        "touch_id_available": vault_macos::biometry_available(),
+        "quick_unlock": core.quick_unlock_state().is_some(),
+        "quick_unlock_usable": core.quick_unlock_usable(),
+        "device_name": settings.device_name,
+        "remote": settings.remote.as_ref().map(|r| r.github_slug().unwrap_or_else(|| r.url.clone())),
+        "github_connected": TokenStore::load().is_some(),
+        "github_client_id": settings.github_client_id,
+        "backup_due": core.backup_due(),
+        "status": core.status_json(),
+        "settings": {
+            "autolock_minutes": settings.autolock_minutes,
+            "clipboard_seconds": settings.clipboard_seconds,
+            "sync_interval_minutes": settings.sync_interval_minutes,
+        },
+        "db_file": core.paths.db_file(),
+    })
+}
+
+#[tauri::command]
+pub fn activity(core: Ctx) {
+    core.touch();
+}
+
+#[tauri::command]
+pub fn check_master_password(password: Zeroizing<String>) -> Option<String> {
+    generator::check_master_password(&password).err().map(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn create_vault(core: Ctx<'_>, password: Zeroizing<String>, repo: Option<String>) -> R<()> {
+    let kdf = KdfParams::calibrate(std::time::Duration::from_secs(1));
+    core.create(&password, repo.as_deref(), kdf)
+}
+
+#[tauri::command]
+pub async fn clone_vault(core: Ctx<'_>, repo: String, password: Zeroizing<String>) -> R<()> {
+    core.clone_remote_vault(&repo, &password)
+}
+
+#[tauri::command]
+pub async fn import_vault(core: Ctx<'_>, path: String, password: Zeroizing<String>, repo: Option<String>) -> R<()> {
+    let mut settings = vault_core::config::Settings::load(&core.paths).unwrap_or_default();
+    settings.remote = repo.filter(|r| !r.trim().is_empty()).map(|r| remote_from(&r));
+    let kdf = KdfParams::calibrate(std::time::Duration::from_secs(1));
+    let vault = vault_core::Vault::import_file(core.paths.clone(), settings, std::path::Path::new(&path), &password, kdf)
+        .map_err(err)?;
+    *core.vault() = Some(vault);
+    core.touch();
+    core.signal(SyncSignal::Now);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn unlock(core: Ctx<'_>, password: Zeroizing<String>) -> R<()> {
+    core.unlock(&password)
+}
+
+#[tauri::command]
+pub async fn unlock_touch_id(core: Ctx<'_>) -> R<()> {
+    core.unlock_quick()
+}
+
+#[tauri::command]
+pub fn lock(core: Ctx) {
+    core.lock("manual");
+}
+
+#[tauri::command]
+pub fn set_quick_unlock(core: Ctx, enabled: bool) -> R<()> {
+    core.touch();
+    core.set_quick_unlock(enabled)
+}
+
+#[tauri::command]
+pub fn entries(core: Ctx, query: Option<String>, trash: Option<bool>) -> R<Value> {
+    core.touch();
+    let list = core.entries(query.as_deref(), trash.unwrap_or(false))?;
+    Ok(json!(list))
+}
+
+#[tauri::command]
+pub fn recent(core: Ctx) -> Value {
+    json!(core.recent())
+}
+
+#[tauri::command]
+pub fn entry(core: Ctx, id: String) -> R<Value> {
+    core.touch();
+    core.entry(&id)
+}
+
+#[tauri::command]
+pub fn save_entry(core: Ctx, id: Option<String>, data: EntryData, group: Option<String>) -> R<String> {
+    core.touch();
+    core.save_entry(id.as_deref(), &data, group.as_deref())
+}
+
+#[tauri::command]
+pub fn delete_entry(core: Ctx, id: String) -> R<()> {
+    core.touch();
+    let id = parse(&id)?;
+    core.change(|v| v.modify(|db| model::delete_entry(db, id)))
+}
+
+#[tauri::command]
+pub fn restore_entry(core: Ctx, id: String) -> R<()> {
+    core.touch();
+    let id = parse(&id)?;
+    core.change(|v| v.modify(|db| model::restore_entry(db, id)))
+}
+
+#[tauri::command]
+pub fn history(core: Ctx, id: String) -> R<Value> {
+    core.touch();
+    let id = parse(&id)?;
+    core.with(|v| Ok(json!(model::history_of(v.db(), id)?)))
+}
+
+#[tauri::command]
+pub fn history_version(core: Ctx, id: String, index: usize) -> R<EntryData> {
+    core.touch();
+    let id = parse(&id)?;
+    core.with(|v| model::history_version(v.db(), id, index))
+}
+
+#[tauri::command]
+pub fn restore_version(core: Ctx, id: String, index: usize) -> R<()> {
+    core.touch();
+    let id = parse(&id)?;
+    core.change(|v| v.modify(|db| model::restore_history_version(db, id, index)))
+}
+
+#[tauri::command]
+pub fn copy_field(core: Ctx, id: String, field: String) -> R<u64> {
+    core.touch();
+    core.copy_field(&id, &field)
+}
+
+#[tauri::command]
+pub fn copy_text(core: Ctx, text: Zeroizing<String>) -> R<u64> {
+    core.touch();
+    core.copy(&text)
+}
+
+#[tauri::command]
+pub fn totp_code(core: Ctx, id: String) -> R<Value> {
+    let id = parse(&id)?;
+    core.with(|v| {
+        let e = v.db().entry(id).ok_or_else(|| Error::NotFound("запись".into()))?;
+        let c = totp::totp_of(&e)?.code_now();
+        Ok(json!({"code": c.code, "remaining": c.remaining, "period": c.period}))
+    })
+}
+
+#[derive(Deserialize)]
+pub struct GenRequest {
+    kind: String,
+    #[serde(default)]
+    password: Option<PasswordSpec>,
+    #[serde(default)]
+    passphrase: Option<PassphraseSpec>,
+}
+
+#[tauri::command]
+pub fn generate(req: GenRequest) -> R<Value> {
+    if req.kind == "passphrase" {
+        let spec = req.passphrase.unwrap_or_default();
+        let p = generator::generate_passphrase(&spec).map_err(err)?;
+        Ok(json!({"password": p.as_str(), "bits": generator::passphrase_entropy_bits(&spec)}))
+    } else {
+        let spec = req.password.unwrap_or_default();
+        let p = generator::generate_password(&spec).map_err(err)?;
+        Ok(json!({"password": p.as_str(), "bits": generator::password_entropy_bits(&spec)}))
+    }
+}
+
+#[tauri::command]
+pub fn add_attachment(core: Ctx, id: String, path: String) -> R<()> {
+    core.touch();
+    let id = parse(&id)?;
+    let path = std::path::PathBuf::from(path);
+    let bytes = std::fs::read(&path).map_err(err)?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "file".into());
+    core.change(|v| v.modify(|db| model::add_attachment(db, id, &name, bytes)))
+}
+
+#[tauri::command]
+pub fn save_attachment(core: Ctx, id: String, name: String, path: String) -> R<()> {
+    core.touch();
+    let id = parse(&id)?;
+    let bytes = Zeroizing::new(core.with(|v| model::attachment_bytes(v.db(), id, &name))?);
+    vault_core::store::write_atomic(std::path::Path::new(&path), &bytes).map_err(err)
+}
+
+#[tauri::command]
+pub fn remove_attachment(core: Ctx, id: String, name: String) -> R<()> {
+    core.touch();
+    let id = parse(&id)?;
+    core.change(|v| v.modify(|db| model::remove_attachment(db, id, &name)))
+}
+
+#[tauri::command]
+pub async fn sync_now(core: Ctx<'_>) -> R<Value> {
+    core.touch();
+    let outcome = core.sync_now(None)?;
+    Ok(json!(outcome))
+}
+
+#[tauri::command]
+pub async fn sync_with_new_password(core: Ctx<'_>, password: Zeroizing<String>) -> R<Value> {
+    let key = MasterKey::from_password(&password);
+    let outcome = core.sync_now(Some(&key))?;
+    Ok(json!(outcome))
+}
+
+#[tauri::command]
+pub fn status(core: Ctx) -> Value {
+    core.status_json()
+}
+
+#[tauri::command]
+pub fn set_remote(core: Ctx, repo: String) -> R<()> {
+    core.touch();
+    let remote = remote_from(&repo);
+    if core.is_unlocked() {
+        core.with(|v| v.update_settings(|s| s.remote = Some(remote.clone())))?;
+        core.signal(SyncSignal::Now);
+        Ok(())
+    } else {
+        let mut s = vault_core::config::Settings::load(&core.paths).map_err(err)?;
+        s.remote = Some(remote);
+        s.save(&core.paths).map_err(err)
+    }
+}
+
+#[tauri::command]
+pub async fn github_device_start(core: Ctx<'_>, client_id: Option<String>) -> R<Value> {
+    let settings = core.settings();
+    let client_id = client_id
+        .filter(|c| !c.trim().is_empty())
+        .or(settings.github_client_id.clone())
+        .ok_or("Нужен Client ID приложения GitHub (см. README)")?;
+    let code = github::start_device_flow(&client_id).map_err(err)?;
+    let mut s = vault_core::config::Settings::load(&core.paths).unwrap_or_default();
+    s.github_client_id = Some(client_id.clone());
+    s.save(&core.paths).map_err(err)?;
+    *DEVICE.lock().unwrap() = Some((client_id, code.clone()));
+    Ok(json!({"user_code": code.user_code, "verification_uri": code.verification_uri, "expires_in": code.expires_in}))
+}
+
+static DEVICE: std::sync::Mutex<Option<(String, github::DeviceCode)>> = std::sync::Mutex::new(None);
+
+#[tauri::command]
+pub async fn github_device_wait(core: Ctx<'_>) -> R<()> {
+    let (client_id, code) = DEVICE.lock().unwrap().clone().ok_or("вход не начат")?;
+    let token = github::wait_for_device_token(&client_id, &code).map_err(err)?;
+    finish_login(&core, &token)
+}
+
+#[tauri::command]
+pub async fn github_set_token(core: Ctx<'_>, token: Zeroizing<String>) -> R<()> {
+    finish_login(&core, token.trim())
+}
+
+fn finish_login(core: &Core, token: &str) -> R<()> {
+    if let Some(slug) = core.settings().remote.as_ref().and_then(|r| r.github_slug()) {
+        github::check_repo(token, &slug).map_err(err)?;
+    }
+    TokenStore::save(token).map_err(err)?;
+    core.signal(SyncSignal::Now);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn github_logout() -> R<()> {
+    TokenStore::delete().map_err(err)
+}
+
+#[tauri::command]
+pub async fn backup(core: Ctx<'_>, dir: String) -> R<String> {
+    core.touch();
+    let path = core.with(|v| v.backup_to(std::path::Path::new(&dir)))?;
+    Ok(path.display().to_string())
+}
+
+#[derive(Deserialize)]
+pub struct SettingsPatch {
+    autolock_minutes: Option<u64>,
+    clipboard_seconds: Option<u64>,
+    sync_interval_minutes: Option<u64>,
+    device_name: Option<String>,
+}
+
+#[tauri::command]
+pub fn update_settings(core: Ctx, patch: SettingsPatch) -> R<()> {
+    core.touch();
+    core.with(|v| {
+        v.update_settings(|s| {
+            if let Some(m) = patch.autolock_minutes {
+                s.autolock_minutes = m.min(24 * 60);
+            }
+            if let Some(c) = patch.clipboard_seconds {
+                s.clipboard_seconds = c.clamp(5, 600);
+            }
+            if let Some(i) = patch.sync_interval_minutes {
+                s.sync_interval_minutes = i.clamp(1, 24 * 60);
+            }
+            if let Some(d) = &patch.device_name {
+                if !d.trim().is_empty() {
+                    s.device_name = d.trim().to_string();
+                }
+            }
+        })
+    })
+}
+
+#[tauri::command]
+pub async fn change_master_password(core: Ctx<'_>, current: Zeroizing<String>, new: Zeroizing<String>) -> R<()> {
+    core.touch();
+    let ok = core.with(|v| Ok(v.key().same_as(&MasterKey::from_password(&current))))?;
+    if !ok {
+        return Err("Текущий мастер-пароль неверный".into());
+    }
+    core.with(|v| v.change_master_password(&new))?;
+    if core.quick_unlock_state().is_some() {
+        let _ = core.set_quick_unlock(true);
+    }
+    core.signal(SyncSignal::Now);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn pairing_answer(core: Ctx, request: u64, accept: bool) {
+    core.answer_pairing(request, accept);
+}
+
+#[tauri::command]
+pub fn pairings(app: tauri::AppHandle) -> Value {
+    match app.try_state::<Arc<vault_bridge::Bridge>>() {
+        Some(b) => json!(b.pairings()),
+        None => json!([]),
+    }
+}
+
+#[tauri::command]
+pub fn unpair(app: tauri::AppHandle, client_id: String) -> R<()> {
+    let bridge = app.try_state::<Arc<vault_bridge::Bridge>>().ok_or("мост не запущен")?;
+    bridge.unpair(&client_id).map_err(err)
+}
+
+#[tauri::command]
+pub fn hide_quick(app: tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("quick") {
+        let _ = w.hide();
+    }
+}
+
+#[tauri::command]
+pub fn show_main(app: tauri::AppHandle) {
+    crate::show_main(&app);
+}
+
+#[tauri::command]
+pub fn data_dir() -> R<String> {
+    Paths::from_env().map(|p| p.home.display().to_string()).map_err(err)
+}

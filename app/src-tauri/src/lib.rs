@@ -1,0 +1,310 @@
+//! Vault desktop app: windows, menu-bar icon, global shortcut, background
+//! threads (auto-lock, sync, clipboard clearing) and the browser bridge.
+
+mod commands;
+pub mod core;
+
+use std::{sync::Arc, time::Duration};
+
+use serde_json::{json, Value};
+use tauri::{
+    image::Image,
+    menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
+    tray::TrayIconBuilder,
+    AppHandle, Emitter, Manager, RunEvent, WindowEvent,
+};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use vault_core::{config::Paths, Vault};
+
+use crate::core::{Core, SyncSignal};
+
+const QUICK_SHORTCUT: Shortcut = Shortcut {
+    mods: Modifiers::ALT,
+    key: Code::Space,
+    id: 0,
+};
+
+pub fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+fn toggle_quick(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("quick") else { return };
+    if w.is_visible().unwrap_or(false) {
+        let _ = w.hide();
+        return;
+    }
+    let core = app.state::<Arc<Core>>();
+    if !core.is_unlocked() {
+        // locked: ask for the password in the main window first
+        show_main(app);
+        let _ = app.emit("vault://unlock-request", json!({}));
+        return;
+    }
+    let _ = w.center();
+    let _ = w.show();
+    let _ = w.set_focus();
+    let _ = app.emit_to("quick", "vault://quick-open", json!({}));
+}
+
+/// The browser bridge talks to the vault through this.
+struct BridgeBackend {
+    core: Arc<Core>,
+    app: AppHandle,
+}
+
+impl vault_bridge::Backend for BridgeBackend {
+    fn is_locked(&self) -> bool {
+        !self.core.is_unlocked()
+    }
+    fn request_unlock(&self) {
+        let app = self.app.clone();
+        let _ = self.app.run_on_main_thread(move || {
+            show_main(&app);
+            let _ = app.emit("vault://unlock-request", json!({}));
+        });
+    }
+    fn confirm_pairing(&self, name: &str, code: &str) -> bool {
+        let app = self.app.clone();
+        let _ = self.app.run_on_main_thread(move || show_main(&app));
+        self.core.ask_pairing(name, code)
+    }
+    fn with_vault(&self, f: &mut dyn FnMut(&mut Vault)) -> bool {
+        let mut guard = self.core.vault();
+        match guard.as_mut() {
+            Some(v) => {
+                f(v);
+                true
+            }
+            None => false,
+        }
+    }
+    fn changed(&self) {
+        let _ = self.core.with(|v| v.save().map(|_| ()));
+        self.core.signal(SyncSignal::Changed);
+        self.core.emit("vault://changed", json!({}));
+    }
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let menu = tray_menu(app)?;
+    let icon = Image::from_bytes(include_bytes!("../icons/tray.png"))?;
+    TrayIconBuilder::with_id("main")
+        .icon(icon)
+        .icon_as_template(true)
+        .tooltip("Vault")
+        .menu(&menu)
+        .show_menu_on_left_click(true)
+        .on_menu_event(|app, event| {
+            let id = event.id().as_ref().to_string();
+            let core = app.state::<Arc<Core>>();
+            match id.as_str() {
+                "open" => show_main(app),
+                "quick" => toggle_quick(app),
+                "sync" => core.signal(SyncSignal::Now),
+                "lock" => core.lock("manual"),
+                "quit" => {
+                    core.lock("quit");
+                    app.exit(0);
+                }
+                other if other.starts_with("recent:") => {
+                    let entry = &other["recent:".len()..];
+                    if let Err(e) = core.copy_field(entry, "password") {
+                        let _ = app.emit("vault://warning", json!({ "message": e }));
+                    }
+                }
+                _ => {}
+            }
+            refresh_tray(app);
+        })
+        .build(app)?;
+    Ok(())
+}
+
+fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let core = app.state::<Arc<Core>>();
+    let unlocked = core.is_unlocked();
+    let status = core.status_json()["text"].as_str().unwrap_or_default().to_string();
+    let menu = Menu::new(app)?;
+    menu.append(&MenuItem::with_id(app, "status", status, false, None::<&str>)?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    if unlocked {
+        let recent = core.recent();
+        let sub = Submenu::with_id(app, "recent", "Последние (копировать пароль)", !recent.is_empty())?;
+        for s in recent {
+            let label = if s.username.is_empty() {
+                s.title.clone()
+            } else {
+                format!("{} — {}", s.title, s.username)
+            };
+            sub.append(&MenuItem::with_id(app, format!("recent:{}", s.id), label, true, None::<&str>)?)?;
+        }
+        menu.append(&sub)?;
+    }
+    menu.append(&MenuItem::with_id(app, "quick", "Быстрый поиск  ⌥Space", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "open", "Открыть Vault", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "sync", "Синхронизировать", unlocked, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "lock", "Заблокировать", unlocked, None::<&str>)?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&MenuItem::with_id(app, "quit", "Выйти из Vault", true, None::<&str>)?)?;
+    Ok(menu)
+}
+
+pub fn refresh_tray(app: &AppHandle) {
+    if let (Some(tray), Ok(menu)) = (app.tray_by_id("main"), tray_menu(app)) {
+        let _ = tray.set_menu(Some(menu));
+    }
+}
+
+pub fn run() {
+    let paths = Paths::from_env().expect("data directory");
+    let _ = paths.ensure_home();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if shortcut == &QUICK_SHORTCUT && event.state() == ShortcutState::Pressed {
+                        toggle_quick(app);
+                    }
+                })
+                .build(),
+        )
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let emit_handle = handle.clone();
+            let emit: core::Emit = Arc::new(move |event: &str, payload: Value| {
+                let _ = emit_handle.emit(event, payload);
+                if matches!(event, "vault://locked" | "vault://unlocked" | "vault://status") {
+                    let h = emit_handle.clone();
+                    let _ = emit_handle.run_on_main_thread(move || {
+                        refresh_tray(&h);
+                        if let Some(q) = h.get_webview_window("quick") {
+                            if !h.state::<Arc<Core>>().is_unlocked() {
+                                let _ = q.hide();
+                            }
+                        }
+                    });
+                }
+            });
+            let core = Core::new(paths.clone(), emit);
+            app.manage(core.clone());
+
+            // sync scheduler
+            let (tx, rx) = std::sync::mpsc::channel();
+            core.set_sync_sender(tx);
+            let c = core.clone();
+            std::thread::spawn(move || c.run_sync_scheduler(rx));
+
+            // auto-lock and clipboard clearing
+            let c = core.clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(1));
+                c.clear_clipboard_if_ours(false);
+                c.autolock_tick();
+            });
+
+            // lock on sleep / screen lock, sync after wake (macOS)
+            let c = core.clone();
+            vault_macos::observe_system_events(move |event| match event {
+                vault_macos::SystemEvent::WillSleep => c.lock("sleep"),
+                vault_macos::SystemEvent::ScreenLocked => c.lock("screen-locked"),
+                vault_macos::SystemEvent::DidWake => c.signal(SyncSignal::Now),
+                vault_macos::SystemEvent::ScreenUnlocked => {}
+            });
+
+            // browser bridge
+            let backend = Arc::new(BridgeBackend {
+                core: core.clone(),
+                app: handle.clone(),
+            });
+            match vault_bridge::Bridge::new(&vault_bridge::bridge_dir(&paths.home), backend) {
+                Ok(bridge) => {
+                    let bridge = Arc::new(bridge);
+                    #[cfg(unix)]
+                    if let Err(e) = vault_bridge::serve_unix(bridge.clone(), &vault_bridge::socket_path(&paths.home)) {
+                        vault_core::config::log_event(&paths, &format!("bridge socket error: {}", e.kind()));
+                    }
+                    app.manage(bridge);
+                }
+                Err(_) => vault_core::config::log_event(&paths, "bridge init failed"),
+            }
+
+            build_tray(&handle)?;
+            if let Err(e) = app.global_shortcut().register(QUICK_SHORTCUT) {
+                vault_core::config::log_event(&paths, &format!("shortcut not registered: {e}"));
+            }
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Regular);
+            Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            // closing the main window keeps the app in the menu bar
+            WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+            WindowEvent::Focused(false) if window.label() == "quick" => {
+                let _ = window.hide();
+            }
+            _ => {}
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::app_info,
+            commands::activity,
+            commands::check_master_password,
+            commands::create_vault,
+            commands::clone_vault,
+            commands::import_vault,
+            commands::unlock,
+            commands::unlock_touch_id,
+            commands::lock,
+            commands::set_quick_unlock,
+            commands::entries,
+            commands::recent,
+            commands::entry,
+            commands::save_entry,
+            commands::delete_entry,
+            commands::restore_entry,
+            commands::history,
+            commands::history_version,
+            commands::restore_version,
+            commands::copy_field,
+            commands::copy_text,
+            commands::totp_code,
+            commands::generate,
+            commands::add_attachment,
+            commands::save_attachment,
+            commands::remove_attachment,
+            commands::sync_now,
+            commands::sync_with_new_password,
+            commands::status,
+            commands::set_remote,
+            commands::github_device_start,
+            commands::github_device_wait,
+            commands::github_set_token,
+            commands::github_logout,
+            commands::backup,
+            commands::update_settings,
+            commands::change_master_password,
+            commands::pairing_answer,
+            commands::pairings,
+            commands::unpair,
+            commands::hide_quick,
+            commands::show_main,
+            commands::data_dir,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building Vault")
+        .run(|app, event| {
+            if let RunEvent::ExitRequested { .. } = event {
+                app.state::<Arc<Core>>().lock("quit");
+            }
+        });
+}
