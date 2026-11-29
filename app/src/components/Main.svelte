@@ -112,7 +112,7 @@
 
 <div class="layout">
   <header class="topbar">
-    <strong class="brand">Vault</strong>
+    <strong class="brand">Sandiq</strong>
     <span class="status" class:err={!!status?.error} title={status?.error ?? ""}>{status?.text}</span>
     <span class="grow"></span>
     <button class="icon" onclick={syncNow} disabled={syncing}>{syncing ? "Синхронизация…" : "Синхронизировать"}</button>

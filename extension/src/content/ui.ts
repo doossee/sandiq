@@ -136,7 +136,7 @@ export class PageUi {
       if (!this.host.isConnected) this.doc.documentElement.appendChild(this.host);
       return this.root;
     }
-    const host = this.doc.createElement('vault-extension-ui');
+    const host = this.doc.createElement('sandiq-extension-ui');
     host.setAttribute('style', HOST_STYLE);
     const root = host.attachShadow({ mode: 'closed' });
     const style = this.doc.createElement('style');
@@ -190,8 +190,8 @@ export class PageUi {
       if (this.icons.has(field)) continue;
       const b = el(this.doc, 'button', 'icon');
       b.type = 'button';
-      b.title = 'Vault';
-      b.setAttribute('aria-label', 'Vault: выбрать запись');
+      b.title = 'Sandiq';
+      b.setAttribute('aria-label', 'Sandiq: выбрать запись');
       b.tabIndex = -1;
       b.innerHTML = LOGO; // static markup
       b.addEventListener('mousedown', (e) => e.isTrusted && e.preventDefault());
@@ -251,7 +251,7 @@ export class PageUi {
     menu.setAttribute('role', 'menu');
     const head = el(this.doc, 'div', 'head');
     head.innerHTML = LOGO; // static markup
-    head.appendChild(this.doc.createTextNode('Vault'));
+    head.appendChild(this.doc.createTextNode('Sandiq'));
     menu.appendChild(head);
     if (content.loading) {
       const m = el(this.doc, 'div', 'msg');
@@ -332,11 +332,11 @@ export class PageUi {
     this.hideBar();
     const bar = el(this.doc, 'div', 'panel bar');
     bar.setAttribute('role', 'dialog');
-    bar.setAttribute('aria-label', 'Vault');
+    bar.setAttribute('aria-label', 'Sandiq');
     const head = el(this.doc, 'div', 'head');
     head.style.padding = '0';
     head.innerHTML = LOGO; // static markup
-    head.appendChild(this.doc.createTextNode('Vault'));
+    head.appendChild(this.doc.createTextNode('Sandiq'));
     bar.appendChild(head);
     bar.appendChild(el(this.doc, 'div', 'text', content.text));
     if (content.detail) bar.appendChild(el(this.doc, 'div', 'detail', content.detail));

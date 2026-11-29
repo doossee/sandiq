@@ -57,13 +57,13 @@ function streamPort(input: Readable, output: Writable, close: () => void): PortL
   };
 }
 
-/** Connects straight to the app socket (skipping vault-native-host). */
+/** Connects straight to the app socket (skipping sandiq-native-host). */
 export function unixSocketPort(path: string): PortLike {
   const sock = net.createConnection(path);
   return streamPort(sock, sock, () => sock.destroy());
 }
 
-/** Talks through a spawned vault-native-host, exactly like the browser does. */
+/** Talks through a spawned sandiq-native-host, exactly like the browser does. */
 export function childProcessPort(child: ChildProcess): PortLike {
   return streamPort(child.stdout!, child.stdin!, () => child.kill());
 }

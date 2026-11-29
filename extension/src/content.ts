@@ -1,4 +1,4 @@
-// Content script (all frames). Finds login fields, shows the Vault icon in
+// Content script (all frames). Finds login fields, shows the Sandiq icon in
 // them, fills only on a user action (icon + choice, keyboard shortcut, popup),
 // and offers to save credentials after a login form is submitted.
 import {
@@ -27,7 +27,7 @@ import { PageUi, type MenuContent } from './content/ui.ts';
 
 declare global {
   interface Window {
-    __vaultExtensionLoaded?: boolean;
+    __sandiqExtensionLoaded?: boolean;
   }
 }
 
@@ -35,23 +35,23 @@ const TEXT = {
   noEntries: 'Нет записей для этого сайта',
   noOtpEntries: 'Нет кода 2FA для этого сайта',
   foreignFrame: 'Это окно другого сайта внутри страницы — подставлять сюда нельзя.',
-  locked: 'Vault заблокирован.',
-  unlock: 'Разблокировать Vault',
-  unlocking: 'Введите мастер-пароль в окне Vault…',
-  notPaired: 'Браузер не подключён к Vault. Нажмите на значок Vault на панели браузера и выберите «Подключить».',
-  pairing: 'Подтвердите подключение в окне Vault.',
-  appNotRunning: 'Приложение Vault не запущено.',
-  hostMissing: 'Не установлен компонент vault-native-host (см. README расширения).',
+  locked: 'Sandiq заблокирован.',
+  unlock: 'Разблокировать Sandiq',
+  unlocking: 'Введите мастер-пароль в окне Sandiq…',
+  notPaired: 'Браузер не подключён к Sandiq. Нажмите на значок Sandiq на панели браузера и выберите «Подключить».',
+  pairing: 'Подтвердите подключение в окне Sandiq.',
+  appNotRunning: 'Приложение Sandiq не запущено.',
+  hostMissing: 'Не установлен компонент sandiq-native-host (см. README расширения).',
   insecureNote: 'Страница открыта без HTTPS',
   insecureConfirm:
     'Эта страница открыта без защищённого соединения (http://). Пароль могут перехватить. Всё равно подставить?',
   noOtpField: 'Не найдено поле для кода 2FA',
-  error: 'Ошибка Vault',
+  error: 'Ошибка Sandiq',
 };
 
 function main(): void {
-  if (window.__vaultExtensionLoaded) return;
-  window.__vaultExtensionLoaded = true;
+  if (window.__sandiqExtensionLoaded) return;
+  window.__sandiqExtensionLoaded = true;
 
   const ui = new PageUi(document);
   const isTop = window === window.top;
@@ -436,7 +436,7 @@ function main(): void {
     ui.setBarStatus('Сохранение…');
     const r = await send<{ status: string; code?: string }>({ type: 'save-decision', token: offer.token, save: true });
     if (r.status === 'ok') {
-      ui.setBarStatus(offer.kind === 'changed' ? 'Пароль обновлён' : 'Пароль сохранён в Vault', 2500);
+      ui.setBarStatus(offer.kind === 'changed' ? 'Пароль обновлён' : 'Пароль сохранён в Sandiq', 2500);
     } else if (r.status === 'locked') {
       ui.setBarStatus(TEXT.locked, undefined, {
         label: TEXT.unlock,

@@ -83,4 +83,4 @@ export type PopupState =
   | { state: 'host-missing' }
   | { state: 'error'; code?: string; message?: string };
 
-export const HOST_NAME = 'com.vault.host';
+export const HOST_NAME = 'app.sandiq.host';

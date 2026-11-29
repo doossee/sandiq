@@ -1,14 +1,14 @@
 // Keys, pairing code and message encryption — docs/browser-protocol.md.
-// Must match crates/vault-bridge/src/crypto.rs byte for byte.
+// Must match crates/sandiq-bridge/src/crypto.rs byte for byte.
 import { x25519 } from '@noble/curves/ed25519.js';
 import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { randomBytes } from '@noble/hashes/utils.js';
 
-export const KEY_INFO = 'vault-browser-v1 key';
-export const SAS_INFO = 'vault-browser-v1 sas';
-export const AAD_PREFIX = 'vault-browser-v1';
+export const KEY_INFO = 'sandiq-browser-v1 key';
+export const SAS_INFO = 'sandiq-browser-v1 sas';
+export const AAD_PREFIX = 'sandiq-browser-v1';
 
 export type Direction = 'e2a' | 'a2e';
 

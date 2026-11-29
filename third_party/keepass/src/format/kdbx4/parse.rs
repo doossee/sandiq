@@ -80,7 +80,7 @@ pub(crate) fn decrypt_kdbx4(
     let db_key = db_key.clone().perform_challenge(&outer_header.kdf_seed)?;
 
     // derive master key from composite key, transform_seed, transform_rounds and master_seed
-    // Vault patch: every intermediate key is wiped when it goes out of scope.
+    // Sandiq patch: every intermediate key is wiped when it goes out of scope.
     let key_elements = zeroize::Zeroizing::new(db_key.get_key_elements()?);
     let composite_key = {
         let refs: Vec<&[u8]> = key_elements.iter().map(|v| &v[..]).collect();

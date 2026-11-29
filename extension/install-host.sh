@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Registers vault-native-host as the Native Messaging host "com.vault.host"
-# for the Vault extension in Chrome, Chromium and Edge (macOS and Linux).
+# Registers sandiq-native-host as the Native Messaging host "app.sandiq.host"
+# for the Sandiq extension in Chrome, Chromium and Edge (macOS and Linux).
 #
-#   ./install-host.sh /path/to/vault-native-host          browsers found on this computer
-#   ./install-host.sh --all /path/to/vault-native-host    every known browser folder
-#   ./install-host.sh --dir DIR /path/to/vault-native-host
+#   ./install-host.sh /path/to/sandiq-native-host          browsers found on this computer
+#   ./install-host.sh --all /path/to/sandiq-native-host    every known browser folder
+#   ./install-host.sh --dir DIR /path/to/sandiq-native-host
 #                                                         only DIR (e.g. <profile>/NativeMessagingHosts)
 #   ./install-host.sh --uninstall                         remove the manifests again
 #
 # The manifest only lets this extension (fixed ID below) start the host.
 set -euo pipefail
 
-HOST_NAME="com.vault.host"
+HOST_NAME="app.sandiq.host"
 EXTENSION_ID="bhlpibdigffbkniamnjlcohffbebnhfo"
 
 usage() {
@@ -45,14 +45,14 @@ done
 if [ "$mode" = install ]; then
   [ -n "$host_path" ] || usage
   if [ ! -f "$host_path" ] || [ ! -x "$host_path" ]; then
-    echo "Нет исполняемого файла: $host_path (соберите: cargo build -p vault-bridge --bins)" >&2
+    echo "Нет исполняемого файла: $host_path (соберите: cargo build -p sandiq-bridge --bins)" >&2
     exit 1
   fi
   # Chrome needs an absolute path
   host_abs="$(cd "$(dirname "$host_path")" && pwd -P)/$(basename "$host_path")"
   case "$host_abs" in
     *'"'* | *'\'* | *$'\n'*)
-      echo "Путь к vault-native-host не должен содержать кавычки, обратную косую черту или перевод строки." >&2
+      echo "Путь к sandiq-native-host не должен содержать кавычки, обратную косую черту или перевод строки." >&2
       exit 1
       ;;
   esac
@@ -113,7 +113,7 @@ manifest=$(
   cat <<EOF
 {
   "name": "$HOST_NAME",
-  "description": "Vault: связь расширения браузера с приложением Vault",
+  "description": "Sandiq: связь расширения браузера с приложением Sandiq",
   "path": "$host_abs",
   "type": "stdio",
   "allowed_origins": ["chrome-extension://$EXTENSION_ID/"]

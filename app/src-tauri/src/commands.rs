@@ -5,7 +5,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::{Manager, State};
-use vault_core::{
+use sandiq_core::{
     config::Paths,
     generator::{self, PassphraseSpec, PasswordSpec},
     github::{self, TokenStore},
@@ -26,7 +26,7 @@ pub fn app_info(core: Ctx) -> Value {
     json!({
         "initialized": core.paths.is_initialized(),
         "unlocked": core.is_unlocked(),
-        "touch_id_available": vault_macos::biometry_available(),
+        "touch_id_available": sandiq_macos::biometry_available(),
         "quick_unlock": core.quick_unlock_state().is_some(),
         "quick_unlock_usable": core.quick_unlock_usable(),
         "device_name": settings.device_name,
@@ -67,10 +67,10 @@ pub async fn clone_vault(core: Ctx<'_>, repo: String, password: Zeroizing<String
 
 #[tauri::command]
 pub async fn import_vault(core: Ctx<'_>, path: String, password: Zeroizing<String>, repo: Option<String>) -> R<()> {
-    let mut settings = vault_core::config::Settings::load(&core.paths).unwrap_or_default();
+    let mut settings = sandiq_core::config::Settings::load(&core.paths).unwrap_or_default();
     settings.remote = repo.filter(|r| !r.trim().is_empty()).map(|r| remote_from(&r));
     let kdf = KdfParams::calibrate(std::time::Duration::from_secs(1));
-    let vault = vault_core::Vault::import_file(core.paths.clone(), settings, std::path::Path::new(&path), &password, kdf)
+    let vault = sandiq_core::Vault::import_file(core.paths.clone(), settings, std::path::Path::new(&path), &password, kdf)
         .map_err(err)?;
     *core.vault() = Some(vault);
     core.touch();
@@ -220,7 +220,7 @@ pub fn save_attachment(core: Ctx, id: String, name: String, path: String) -> R<(
     core.touch();
     let id = parse(&id)?;
     let bytes = Zeroizing::new(core.with(|v| model::attachment_bytes(v.db(), id, &name))?);
-    vault_core::store::write_atomic(std::path::Path::new(&path), &bytes).map_err(err)
+    sandiq_core::store::write_atomic(std::path::Path::new(&path), &bytes).map_err(err)
 }
 
 #[tauri::command]
@@ -258,7 +258,7 @@ pub fn set_remote(core: Ctx, repo: String) -> R<()> {
         core.signal(SyncSignal::Now);
         Ok(())
     } else {
-        let mut s = vault_core::config::Settings::load(&core.paths).map_err(err)?;
+        let mut s = sandiq_core::config::Settings::load(&core.paths).map_err(err)?;
         s.remote = Some(remote);
         s.save(&core.paths).map_err(err)
     }
@@ -272,7 +272,7 @@ pub async fn github_device_start(core: Ctx<'_>, client_id: Option<String>) -> R<
         .or(settings.github_client_id.clone())
         .ok_or("Нужен Client ID приложения GitHub (см. README)")?;
     let code = github::start_device_flow(&client_id).map_err(err)?;
-    let mut s = vault_core::config::Settings::load(&core.paths).unwrap_or_default();
+    let mut s = sandiq_core::config::Settings::load(&core.paths).unwrap_or_default();
     s.github_client_id = Some(client_id.clone());
     s.save(&core.paths).map_err(err)?;
     *DEVICE.lock().unwrap() = Some((client_id, code.clone()));
@@ -375,7 +375,7 @@ pub fn pairing_answer(core: Ctx, request: u64, accept: bool) {
 
 #[tauri::command]
 pub fn pairings(app: tauri::AppHandle) -> Value {
-    match app.try_state::<Arc<vault_bridge::Bridge>>() {
+    match app.try_state::<Arc<sandiq_bridge::Bridge>>() {
         Some(b) => json!(b.pairings()),
         None => json!([]),
     }
@@ -383,15 +383,15 @@ pub fn pairings(app: tauri::AppHandle) -> Value {
 
 #[tauri::command]
 pub fn unpair(app: tauri::AppHandle, client_id: String) -> R<()> {
-    let bridge = app.try_state::<Arc<vault_bridge::Bridge>>().ok_or("мост не запущен")?;
+    let bridge = app.try_state::<Arc<sandiq_bridge::Bridge>>().ok_or("мост не запущен")?;
     bridge.unpair(&client_id).map_err(err)
 }
 
-/// Registers the bundled vault-native-host with the installed browsers.
+/// Registers the bundled sandiq-native-host with the installed browsers.
 #[tauri::command]
 pub fn install_browser_host() -> R<Vec<String>> {
-    use vault_bridge::install;
-    let host = install::find_host_binary().ok_or("vault-native-host не найден рядом с приложением")?;
+    use sandiq_bridge::install;
+    let host = install::find_host_binary().ok_or("sandiq-native-host не найден рядом с приложением")?;
     let written = install::install(&host, &[install::EXTENSION_ID]).map_err(err)?;
     if written.is_empty() {
         return Err("Не найден ни один браузер (Chrome, Edge, Chromium, Brave)".into());

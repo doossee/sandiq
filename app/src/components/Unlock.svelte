@@ -47,7 +47,7 @@
 
 <div class="center-screen">
   <form class="card" style="width:min(380px,100%)" onsubmit={unlock}>
-    <h1>Vault заблокирован</h1>
+    <h1>Sandiq заблокирован</h1>
     <p class="muted">{info.status.text}</p>
     <label for="mp">Мастер-пароль</label>
     <input id="mp" type="password" bind:value={password} bind:this={input} autocomplete="current-password" disabled={busy} />

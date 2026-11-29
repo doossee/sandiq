@@ -1,7 +1,7 @@
 // End-to-end: the built extension (dist/) in headless Chromium, the real
-// vault-native-host and the dev app (vault-bridge-dev) — acceptance criterion 7.
+// sandiq-native-host and the dev app (sandiq-bridge-dev) — acceptance criterion 7.
 //
-//   cargo build -p vault-bridge --bins    (repo root)
+//   cargo build -p sandiq-bridge --bins    (repo root)
 //   npm run e2e                            (builds dist/ first)
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -30,7 +30,7 @@ import {
 const EXTENSION_ID = 'bhlpibdigffbkniamnjlcohffbebnhfo';
 
 const SKIP = !binariesBuilt()
-  ? 'Rust binaries missing: run `cargo build -p vault-bridge --bins` in the repo root'
+  ? 'Rust binaries missing: run `cargo build -p sandiq-bridge --bins` in the repo root'
   : !loadPlaywright()
     ? 'Playwright is not installed (require("playwright") failed)'
     : !existsSync(path.join(DIST, 'manifest.json'))
@@ -51,7 +51,7 @@ function totp(base32: string, t = Date.now()): string {
   return String(n).padStart(6, '0');
 }
 
-describe('Vault extension in Chromium', { skip: SKIP }, () => {
+describe('Sandiq extension in Chromium', { skip: SKIP }, () => {
   let home = '';
   let userDataDir = '';
   let srv: DevServer;
@@ -61,10 +61,10 @@ describe('Vault extension in Chromium', { skip: SKIP }, () => {
   let extensionId = '';
 
   before(async () => {
-    home = tempVaultHome('vault-e2e-home-');
+    home = tempVaultHome('sandiq-e2e-home-');
     srv = await DevServer.start(home);
     sites = await startSites();
-    userDataDir = mkdtempSync(path.join(os.tmpdir(), 'vault-e2e-profile-'));
+    userDataDir = mkdtempSync(path.join(os.tmpdir(), 'sandiq-e2e-profile-'));
     ({ context, serviceWorker: sw, extensionId } = await launchBrowser({
       userDataDir,
       vaultHome: home,
@@ -163,7 +163,7 @@ describe('Vault extension in Chromium', { skip: SKIP }, () => {
       assert.equal(await uiText(context, page), '', 'menu closes after filling');
       // the UI host is a closed, zero-size, fixed element: invisible to the page's scripts and layout
       const host = await page.evaluate(() => {
-        const h = document.querySelector('vault-extension-ui') as HTMLElement;
+        const h = document.querySelector('sandiq-extension-ui') as HTMLElement;
         const r = h.getBoundingClientRect();
         return { position: getComputedStyle(h).position, w: r.width, h: r.height, open: h.shadowRoot !== null, parent: h.parentElement === document.documentElement };
       });
@@ -217,7 +217,7 @@ describe('Vault extension in Chromium', { skip: SKIP }, () => {
     const mark = srv.mark();
     await clickUi(context, page, (n) => n.text === 'Сохранить');
     await srv.waitFor(/^CHANGED$/m, 10_000, mark);
-    await waitForUiText(context, page, 'Пароль сохранён в Vault');
+    await waitForUiText(context, page, 'Пароль сохранён в Sandiq');
 
     // a later lookup finds the new entry
     await page.goto('https://news.ycombinator.com/login');
@@ -378,15 +378,15 @@ describe('Vault extension in Chromium', { skip: SKIP }, () => {
   test('app not running: the popup says so', async () => {
     await srv.stop();
     const popup = await openPopup();
-    await popup.waitForSelector('text=Vault не запущен', { timeout: 15_000 });
+    await popup.waitForSelector('text=Sandiq не запущен', { timeout: 15_000 });
     await popup.close();
   });
 
-  test('locked vault (VAULT_DEV_LOCKED=1): popup and field menu offer "Разблокировать Vault"', async () => {
-    srv = await DevServer.start(home, { VAULT_DEV_LOCKED: '1' });
+  test('locked vault (SANDIQ_DEV_LOCKED=1): popup and field menu offer "Разблокировать Sandiq"', async () => {
+    srv = await DevServer.start(home, { SANDIQ_DEV_LOCKED: '1' });
     const popup = await openPopup();
     const btn = await popup.waitForSelector('#unlock', { timeout: 15_000 });
-    assert.equal(await btn.innerText(), 'Разблокировать Vault');
+    assert.equal(await btn.innerText(), 'Разблокировать Sandiq');
     let mark = srv.mark();
     await popup.click('#unlock');
     await srv.waitFor(/unlock requested/, 10_000, mark);
@@ -395,9 +395,9 @@ describe('Vault extension in Chromium', { skip: SKIP }, () => {
     const page = await open('https://github.com/login');
     await iconsReady(page);
     await clickFieldIcon(page, page.locator('#password'));
-    await waitForUiText(context, page, 'Vault заблокирован');
+    await waitForUiText(context, page, 'Sandiq заблокирован');
     mark = srv.mark();
-    await clickUi(context, page, (n) => n.text === 'Разблокировать Vault');
+    await clickUi(context, page, (n) => n.text === 'Разблокировать Sandiq');
     await srv.waitFor(/unlock requested/, 10_000, mark);
     assert.deepEqual(await values(page, ['#login_field', '#password']), ['', '']);
     await page.close();

@@ -1,1 +1,1 @@
-fn main() { vault_app_lib::run() }
+fn main() { sandiq_app_lib::run() }

@@ -65,7 +65,7 @@
 
 <div class="center-screen">
   <div class="card" style="width: min(520px, 100%)">
-    <h1>Vault</h1>
+    <h1>Sandiq</h1>
     <p class="muted">Пароли в одном зашифрованном файле KeePass, синхронизация через ваш приватный репозиторий GitHub.</p>
 
     {#if mode === "choose"}
@@ -92,7 +92,7 @@
         <ol style="margin:6px 0 0; padding-left:18px">
           <li>Запишите мастер-пароль на бумаге и храните дома. Его потерю исправить нельзя.</li>
           <li>Копии vault.kdbx: этот Mac, GitHub, флешка (Настройки → Резервная копия).</li>
-          <li>Если Vault не запускается — откройте vault.kdbx в KeePassXC тем же паролем.</li>
+          <li>Если Sandiq не запускается — откройте vault.kdbx в KeePassXC тем же паролем.</li>
           <li>Если потерян доступ к GitHub — база есть на Mac и на флешке.</li>
         </ol>
       </div>

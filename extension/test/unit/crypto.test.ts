@@ -21,19 +21,19 @@ import {
 const hex = (s: string) => Uint8Array.from(Buffer.from(s.replace(/\s+/g, ''), 'hex'));
 const toHex = (b: Uint8Array) => Buffer.from(b).toString('hex');
 
-// Fixed keys and values produced by the Rust side (crates/vault-bridge):
-// app_key file = bytes 1..=32 in $VAULT_HOME/browser/app_key, client secret = 0x80..=0x9f.
-// vault-bridge-dev printed "PAIRING KAT CODE 188571" for this client, answered hello
+// Fixed keys and values produced by the Rust side (crates/sandiq-bridge):
+// app_key file = bytes 1..=32 in $SANDIQ_HOME/browser/app_key, client secret = 0x80..=0x9f.
+// sandiq-bridge-dev printed "PAIRING KAT CODE 800393" for this client, answered hello
 // with APP_PUB, and sealed RUST_REPLY for a `status` request with id 7.
 const APP_SECRET = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
 const CLIENT_SECRET = Uint8Array.from({ length: 32 }, (_, i) => 0x80 + i);
 const APP_PUB = 'B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=';
 const CLIENT_PUB = 'ST6C/HRGSlkmiBdiPSBTxeuOLMSpiLT+4XnsawENUx0=';
-const RUST_CODE = '188571';
+const RUST_CODE = '800393';
 const RUST_REPLY = {
   client_id: 'b3dc9776c50221e86e5737e1',
   nonce: 'C4iSfx0HBd0e+uDVOimhyEF8th6EXOOL',
-  data: 'N6n9ZHoDeXqKl6j2IT7g75Tk75F5+allIogFFMnl6sIaLJZ6so7tRjfB1QmXDL3+SA==',
+  data: 'DKyCON4zf1MY1GrqIEU9yrWD2lh6qHIGVbDFytn+AGvfRYcynWtGMvjOzJnlZto70g==',
   plaintext: { id: 7, locked: false, ok: true },
 };
 
@@ -103,12 +103,12 @@ test('code derivation follows the spec formula', () => {
     const b = generateKeyPair();
     const shared = x25519.getSharedSecret(a.secret, b.pub);
     const salt = new Uint8Array([...a.pub, ...b.pub]);
-    const sas = hkdf(sha256, shared, salt, utf8('vault-browser-v1 sas'), 4);
+    const sas = hkdf(sha256, shared, salt, utf8('sandiq-browser-v1 sas'), 4);
     const n = ((sas[0]! << 24) >>> 0) + (sas[1]! << 16) + (sas[2]! << 8) + sas[3]!;
     const { code, key } = deriveSession(a.secret, b.pub);
     assert.match(code, /^\d{6}$/);
     assert.equal(Number(code), n % 1_000_000);
-    assert.equal(toHex(key), toHex(hkdf(sha256, shared, salt, utf8('vault-browser-v1 key'), 32)));
+    assert.equal(toHex(key), toHex(hkdf(sha256, shared, salt, utf8('sandiq-browser-v1 key'), 32)));
   }
 });
 
@@ -123,7 +123,7 @@ test('seal/open round trip; tampering, wrong key, wrong AAD fail', () => {
   assert.throws(() => open(key, 'abc', 'e2a', nonce, toB64(bad)));
   assert.throws(() => open(hex('12'.repeat(32)), 'abc', 'e2a', nonce, data));
   assert.throws(() => open(key, 'abc', 'a2e', nonce, data));
-  assert.equal(fromUtf8(aad('abc', 'e2a')), 'vault-browser-v1|abc|e2a');
+  assert.equal(fromUtf8(aad('abc', 'e2a')), 'sandiq-browser-v1|abc|e2a');
   // fresh nonce every time
   assert.notEqual(seal(key, 'abc', 'e2a', msg).nonce, nonce);
 });

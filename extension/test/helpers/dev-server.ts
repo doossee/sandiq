@@ -1,4 +1,4 @@
-// Starts crates/vault-bridge's dev app (vault-bridge-dev) for tests.
+// Starts crates/sandiq-bridge's dev app (sandiq-bridge-dev) for tests.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -7,14 +7,14 @@ import { fileURLToPath } from 'node:url';
 
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 export const BIN_DIR = path.join(REPO_ROOT, 'target', 'debug');
-export const DEV_SERVER = path.join(BIN_DIR, 'vault-bridge-dev');
-export const NATIVE_HOST = path.join(BIN_DIR, 'vault-native-host');
+export const DEV_SERVER = path.join(BIN_DIR, 'sandiq-bridge-dev');
+export const NATIVE_HOST = path.join(BIN_DIR, 'sandiq-native-host');
 
 export function binariesBuilt(): boolean {
   return existsSync(DEV_SERVER) && existsSync(NATIVE_HOST);
 }
 
-export function tempVaultHome(prefix = 'vault-ext-'): string {
+export function tempVaultHome(prefix = 'sandiq-ext-'): string {
   return mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
@@ -36,7 +36,7 @@ export class DevServer {
   private constructor(vaultHome: string, env: NodeJS.ProcessEnv) {
     this.vaultHome = vaultHome;
     this.proc = spawn(DEV_SERVER, [], {
-      env: { ...process.env, ...env, VAULT_HOME: vaultHome },
+      env: { ...process.env, ...env, SANDIQ_HOME: vaultHome },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     const onData = (d: string) => {

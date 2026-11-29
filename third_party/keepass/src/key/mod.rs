@@ -131,7 +131,7 @@ fn parse_keyfile(buffer: &[u8]) -> Result<KeyElement, DatabaseKeyError> {
 /// A KeePass key, which might consist of a password and/or a keyfile
 #[derive(Debug, Clone, Default, PartialEq, Zeroize, ZeroizeOnDrop)]
 pub struct DatabaseKey {
-    /// A ready key component (e.g. SHA-256 of the password), used verbatim. (Vault patch)
+    /// A ready key component (e.g. SHA-256 of the password), used verbatim. (Sandiq patch)
     raw_component: Option<Vec<u8>>,
     password: Option<String>,
     keyfile: Option<Vec<u8>>,
@@ -144,7 +144,7 @@ pub struct DatabaseKey {
 impl DatabaseKey {
     /// Modify the database key to include a ready 32-byte key component, used
     /// as is (no hashing, no key file parsing). `SHA-256(password)` here opens a
-    /// database like the password itself. (Vault patch)
+    /// database like the password itself. (Sandiq patch)
     pub fn with_raw_component(mut self, component: Vec<u8>) -> Self {
         self.raw_component = Some(component);
         self

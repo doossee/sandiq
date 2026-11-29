@@ -1,8 +1,8 @@
 {
-  "name": "vault-extension",
+  "name": "sandiq-extension",
   "version": "0.3.0",
   "private": true,
-  "description": "Vault browser extension (Chrome/Edge, Manifest V3)",
+  "description": "Sandiq browser extension (Chrome/Edge, Manifest V3)",
   "license": "MIT",
   "type": "module",
   "engines": {

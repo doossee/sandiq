@@ -1,12 +1,12 @@
-# Vault — расширение для Chrome и Edge (v0.3)
+# Sandiq — расширение для Chrome и Edge (v0.3)
 
-Подставляет логины, пароли и коды 2FA из приложения Vault и предлагает сохранить
+Подставляет логины, пароли и коды 2FA из приложения Sandiq и предлагает сохранить
 новый пароль после входа на сайт. Manifest V3, TypeScript. Само расширение паролей
 не хранит: каждый раз спрашивает приложение по зашифрованному каналу
 (протокол — [`docs/browser-protocol.md`](../docs/browser-protocol.md)).
 
 ```
-расширение ──Native Messaging──▶ vault-native-host ──Unix-сокет──▶ приложение Vault
+расширение ──Native Messaging──▶ sandiq-native-host ──Unix-сокет──▶ приложение Sandiq
 ```
 
 ID расширения постоянный: **`bhlpibdigffbkniamnjlcohffbebnhfo`** (задаётся открытым
@@ -31,14 +31,14 @@ npm run build   # результат в extension/dist (в git не попада
 3. «Загрузить распакованное расширение» → папка `extension/dist`.
 4. Убедитесь, что ID — `bhlpibdigffbkniamnjlcohffbebnhfo`.
 
-## Установка vault-native-host
+## Установка sandiq-native-host
 
-Браузер сам запускает `vault-native-host`, когда расширению нужно приложение. Для этого
-браузеру нужен файл-манифест `com.vault.host.json` с путём к программе.
+Браузер сам запускает `sandiq-native-host`, когда расширению нужно приложение. Для этого
+браузеру нужен файл-манифест `app.sandiq.host.json` с путём к программе.
 
 ```sh
-cargo build -p vault-bridge --bins          # в корне репозитория (или --release)
-extension/install-host.sh "$PWD/target/debug/vault-native-host"
+cargo build -p sandiq-bridge --bins          # в корне репозитория (или --release)
+extension/install-host.sh "$PWD/target/debug/sandiq-native-host"
 ```
 
 Скрипт пишет манифест в папки браузеров, которые есть на компьютере:
@@ -57,15 +57,15 @@ extension/install-host.sh "$PWD/target/debug/vault-native-host"
 браузера, запущенного с `--user-data-dir`); `--uninstall` — удалить манифесты.
 В манифесте `allowed_origins` — только это расширение. После установки перезапустите браузер.
 
-`vault-native-host` находит приложение через сокет `<папка Vault>/browser.sock`
-(папка Vault: `$VAULT_HOME`, иначе `~/Library/Application Support/Vault` на macOS и
-`~/.local/share/Vault` на Linux). Если приложение не запущено, расширение пишет
-«Vault не запущен».
+`sandiq-native-host` находит приложение через сокет `<папка Sandiq>/browser.sock`
+(папка Sandiq: `$SANDIQ_HOME`, иначе `~/Library/Application Support/Sandiq` на macOS и
+`~/.local/share/Sandiq` на Linux). Если приложение не запущено, расширение пишет
+«Sandiq не запущен».
 
 ## Подключение (спаривание)
 
-1. Запустите приложение Vault.
-2. Нажмите значок Vault на панели браузера → «Подключить».
+1. Запустите приложение Sandiq.
+2. Нажмите значок Sandiq на панели браузера → «Подключить».
 3. Расширение покажет 6-значный код, приложение — окно «Подключить браузер? Код: …».
 4. Если коды совпадают, нажмите «Подключить» в приложении.
 
@@ -75,7 +75,7 @@ extension/install-host.sh "$PWD/target/debug/vault-native-host"
 
 ## Как пользоваться
 
-* **Значок в поле.** В полях логина и пароля появляется значок Vault. Клик по нему
+* **Значок в поле.** В полях логина и пароля появляется значок Sandiq. Клик по нему
   открывает список записей для этого сайта; выбор записи заполняет логин и пароль.
   Если записей нет — «Нет записей для этого сайта».
 * **Сочетания клавиш.** Ctrl+Shift+L (на Mac — ⌘+Shift+L) — заполнить логин и пароль
@@ -90,7 +90,7 @@ extension/install-host.sh "$PWD/target/debug/vault-native-host"
   <запись>?» с кнопками «Сохранить» и «Не сейчас». Запись создаётся или меняется
   только после «Сохранить». Если сайт сразу переходит на другую страницу, панель
   появится на следующей странице этой вкладки (в течение 30 секунд и только на том же сайте).
-* **База заблокирована** — в меню и в окне расширения кнопка «Разблокировать Vault»:
+* **База заблокирована** — в меню и в окне расширения кнопка «Разблокировать Sandiq»:
   приложение выходит на передний план и просит мастер-пароль / Touch ID.
 
 ## Что расширение делает и чего не делает
@@ -119,7 +119,7 @@ extension/install-host.sh "$PWD/target/debug/vault-native-host"
 * не ходит в сеть, не собирает статистику;
 * пока не умеет: генератор паролей, поля внутри shadow DOM веб-компонентов,
   запоминать логин между шагами двухшагового входа (сохранится пароль без логина или
-  с пустым логином), Windows (у `vault-native-host` нет транспорта), Firefox и Safari.
+  с пустым логином), Windows (у `sandiq-native-host` нет транспорта), Firefox и Safari.
 
 Разрешения: `nativeMessaging` — связь с приложением; `storage` — ключи;
 `http://*/*`, `https://*/*` — скрипт в страницах и адрес вкладки (`top_url`).
@@ -142,7 +142,7 @@ test/e2e/            Playwright + Chromium: расширение целиком
 ```
 
 ```sh
-cargo build -p vault-bridge --bins   # в корне репозитория: нужен для тестов совместимости и e2e
+cargo build -p sandiq-bridge --bins   # в корне репозитория: нужен для тестов совместимости и e2e
 npm test                             # tsc + модульные тесты
 npm run e2e                          # сборка + e2e в headless Chromium
 ```
@@ -150,10 +150,10 @@ npm run e2e                          # сборка + e2e в headless Chromium
 * `npm test` проверяет криптографию по векторам RFC 7748, RFC 5869 и
   draft-irtf-cfrg-xchacha, по значениям, которые выдал Rust (код 188571 и ответ,
   зашифрованный приложением, для фиксированных ключей), и в живую с
-  `vault-bridge-dev` — напрямую через сокет и через настоящий `vault-native-host`.
+  `sandiq-bridge-dev` — напрямую через сокет и через настоящий `sandiq-native-host`.
   Без собранных Rust-программ тесты совместимости пропускаются.
 * `npm run e2e` нужен Playwright с Chromium (`require('playwright')`). Тест сам
-  запускает `vault-bridge-dev` с временной `VAULT_HOME`, HTTPS-сервер с
+  запускает `sandiq-bridge-dev` с временной `SANDIQ_HOME`, HTTPS-сервер с
   самоподписанным сертификатом и браузер с отдельным профилем; все имена
   (`github.com`, `accounts.google.com`, `app.example.uz`, `evil.com`, …) направлены на
   127.0.0.1 (`--host-resolver-rules`), в настоящую сеть ничего не уходит.

@@ -84,7 +84,7 @@ impl Kdf for Argon2Kdf {
             version: self.version,
         };
 
-        // Vault patch: wipe the raw Argon2 output after copying it.
+        // Sandiq patch: wipe the raw Argon2 output after copying it.
         let key = zeroize::Zeroizing::new(argon2::hash_raw(composite_key, &self.salt, &config)?);
 
         key.as_slice()

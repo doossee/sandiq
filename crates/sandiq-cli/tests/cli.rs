@@ -1,0 +1,364 @@
+//! End-to-end tests of the `sandiq` binary, including compatibility with
+//! KeePassXC (acceptance criteria 1, 2 and 6). The KeePassXC tests are skipped
+//! when `keepassxc-cli` is not installed.
+
+use std::{
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+    time::Duration,
+};
+
+use assert_cmd::cargo::CommandCargoExt;
+use std::io::Write;
+
+const PW: &str = "correct horse battery staple tavern";
+
+fn vault(home: &Path, args: &[&str], stdin: &str) -> Output {
+    let mut cmd = Command::cargo_bin("sandiq").unwrap();
+    cmd.env("SANDIQ_HOME", home)
+        .env("SANDIQ_TEST_FAST_KDF", "1")
+        .env_remove("SANDIQ_GITHUB_TOKEN")
+        .arg("--password-stdin")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn ok(home: &Path, args: &[&str]) -> String {
+    let out = vault(home, args, &format!("{PW}\n{PW}\n"));
+    assert!(
+        out.status.success(),
+        "vault {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn keepassxc() -> Option<PathBuf> {
+    let out = Command::new("keepassxc-cli").arg("--version").output().ok()?;
+    out.status.success().then(|| PathBuf::from("keepassxc-cli"))
+}
+
+fn kpxc(args: &[&str], stdin: &str) -> String {
+    let mut child = Command::new("keepassxc-cli")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "keepassxc-cli {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+struct Env {
+    tmp: tempfile::TempDir,
+}
+
+impl Env {
+    fn new() -> Env {
+        let tmp = tempfile::tempdir().unwrap();
+        git2::Repository::init_bare(tmp.path().join("remote.git")).unwrap();
+        Env { tmp }
+    }
+    fn home(&self, name: &str) -> PathBuf {
+        self.tmp.path().join(name)
+    }
+    fn remote(&self) -> String {
+        self.tmp.path().join("remote.git").to_string_lossy().to_string()
+    }
+    fn db(&self, name: &str) -> PathBuf {
+        self.home(name).join("repo").join("vault.kdbx")
+    }
+}
+
+fn init_with_github_entry(env: &Env) -> PathBuf {
+    let home = env.home("mac1");
+    ok(&home, &["init", "--remote", &env.remote(), "--device", "Mac 1"]);
+    ok(
+        &home,
+        &[
+            "add",
+            "GitHub",
+            "-u",
+            "octo",
+            "--url",
+            "https://github.com/login",
+            "--url",
+            "api.github.com",
+            "--tag",
+            "dev",
+            "--otp",
+            "otpauth://totp/GitHub:octo?secret=JBSWY3DPEHPK3PXP&issuer=GitHub",
+            "--secret-field",
+            "Recovery=1111 2222",
+            "--field",
+            "Account=42",
+            "--notes",
+            "заметка",
+            "--group",
+            "Work",
+        ],
+    );
+    let file = env.tmp.path().join("key.env");
+    std::fs::write(&file, "TOKEN=123\n").unwrap();
+    ok(&home, &["attach", "github", file.to_str().unwrap()]);
+    home
+}
+
+#[test]
+fn get_add_edit_history_and_trash() {
+    let env = Env::new();
+    let home = init_with_github_entry(&env);
+    let pw1 = ok(&home, &["get", "github"]);
+    assert_eq!(pw1.len(), 20);
+    assert_eq!(ok(&home, &["get", "github", "-f", "username"]), "octo");
+    assert_eq!(ok(&home, &["get", "github", "-f", "Recovery"]), "1111 2222");
+    // typo and wrong keyboard layout
+    assert_eq!(ok(&home, &["get", "githbu"]), pw1);
+    assert_eq!(ok(&home, &["get", "пшерги"]), pw1);
+    let code = ok(&home, &["totp", "github"]);
+    assert_eq!(code.len(), 6);
+    assert!(code.chars().all(|c| c.is_ascii_digit()));
+
+    // edit → old password in history → restore
+    ok(&home, &["edit", "github", "--generate", "--words", "5"]);
+    let pw2 = ok(&home, &["get", "github"]);
+    assert_eq!(pw2.split('-').count(), 5);
+    let hist = ok(&home, &["history", "github", "--reveal"]);
+    assert!(hist.contains(&pw1), "{hist}");
+    ok(&home, &["history", "github", "--restore", "0"]);
+    assert_eq!(ok(&home, &["get", "github"]), pw1);
+
+    // trash
+    ok(&home, &["rm", "github"]);
+    let out = vault(&home, &["get", "github"], &format!("{PW}\n"));
+    assert_eq!(out.status.code(), Some(4), "not found after rm");
+    ok(&home, &["restore", "github"]);
+    assert_eq!(ok(&home, &["get", "github"]), pw1);
+
+    // wrong password
+    let out = vault(&home, &["ls"], "wrong password here\n");
+    assert_eq!(out.status.code(), Some(3));
+}
+
+#[test]
+fn second_computer_clones_and_syncs() {
+    let env = Env::new();
+    let mac1 = init_with_github_entry(&env);
+    let mac2 = env.home("mac2");
+    ok(&mac2, &["clone", &env.remote(), "--device", "Mac 2"]);
+    let pw = ok(&mac1, &["get", "github"]);
+    assert_eq!(ok(&mac2, &["get", "github"]), pw);
+    ok(&mac2, &["add", "Google", "-u", "me", "--url", "google.com"]);
+    ok(&mac1, &["sync"]);
+    assert!(ok(&mac1, &["ls"]).contains("Google"));
+    assert!(ok(&mac1, &["status"]).contains("Синхронизировано"));
+}
+
+#[test]
+fn file_from_vault_opens_in_keepassxc() {
+    if keepassxc().is_none() {
+        eprintln!("keepassxc-cli not installed, skipping");
+        return;
+    }
+    let env = Env::new();
+    let home = init_with_github_entry(&env);
+    let db = env.db("mac1");
+    let db = db.to_str().unwrap();
+    let pw = ok(&home, &["get", "github"]);
+    let show = kpxc(
+        &[
+            "show", "-q", "-s", "-a", "Title", "-a", "UserName", "-a", "Password", "-a", "URL", "-a", "KP2A_URL_1",
+            "-a", "Recovery", "-a", "Account", "-a", "Notes", "-a", "Tags", db, "Work/GitHub",
+        ],
+        &format!("{PW}\n"),
+    );
+    let lines: Vec<&str> = show.lines().collect();
+    assert_eq!(
+        lines,
+        vec![
+            "GitHub",
+            "octo",
+            pw.as_str(),
+            "https://github.com/login",
+            "api.github.com",
+            "1111 2222",
+            "42",
+            "заметка",
+            "dev"
+        ]
+    );
+    // TOTP: KeePassXC computes the same code as Sandiq (retry across a 30 s boundary)
+    let mut same = false;
+    for _ in 0..3 {
+        let theirs = kpxc(&["show", "-q", "-t", db, "Work/GitHub"], &format!("{PW}\n"));
+        let ours = ok(&home, &["totp", "github"]);
+        if theirs.trim() == ours.trim() {
+            same = true;
+            break;
+        }
+    }
+    assert!(same, "TOTP codes differ");
+    let att = kpxc(
+        &["attachment-export", "-q", "--stdout", db, "Work/GitHub", "key.env"],
+        &format!("{PW}\n"),
+    );
+    assert_eq!(att, "TOKEN=123\n");
+    let info = kpxc(&["db-info", "-q", db], &format!("{PW}\n"));
+    assert!(info.contains("KDF: Argon2id"), "{info}");
+}
+
+#[test]
+fn keepassxc_database_imports_without_loss() {
+    if keepassxc().is_none() {
+        eprintln!("keepassxc-cli not installed, skipping");
+        return;
+    }
+    let env = Env::new();
+    let src = env.tmp.path().join("kpxc.kdbx");
+    let src_s = src.to_str().unwrap();
+    // a database made by KeePassXC itself
+    kpxc(&["db-create", "-q", "-p", src_s], &format!("{PW}\n{PW}\n"));
+    kpxc(&["mkdir", "-q", src_s, "Bank"], &format!("{PW}\n"));
+    kpxc(
+        &["add", "-q", "-u", "ivan", "--url", "https://online.sberbank.ru", "-p", "--notes", "из KeePassXC", src_s, "Bank/Сбербанк"],
+        &format!("{PW}\nbank-secret-1\n"),
+    );
+    let blob = env.tmp.path().join("codes.txt");
+    std::fs::write(&blob, "recovery codes").unwrap();
+    kpxc(
+        &["attachment-import", "-q", src_s, "Bank/Сбербанк", "codes.txt", blob.to_str().unwrap()],
+        &format!("{PW}\n"),
+    );
+    // change the password once so there is history
+    kpxc(&["edit", "-q", "-p", src_s, "Bank/Сбербанк"], &format!("{PW}\nbank-secret-2\n"));
+    let before = kpxc(&["export", "-q", "-f", "xml", src_s], &format!("{PW}\n"));
+
+    let home = env.home("mac1");
+    ok(&home, &["init", "--import", src_s, "--remote", &env.remote()]);
+    assert_eq!(ok(&home, &["get", "сбербанк"]), "bank-secret-2");
+    let hist = ok(&home, &["history", "сбербанк", "--reveal"]);
+    assert!(hist.contains("bank-secret-1"), "{hist}");
+    let codes = ok(&home, &["attachment", "сбербанк", "codes.txt"]);
+    assert_eq!(codes, "recovery codes");
+
+    // and the file Sandiq keeps still opens in KeePassXC with the same contents
+    let db = env.db("mac1");
+    let after = kpxc(&["export", "-q", "-f", "xml", db.to_str().unwrap()], &format!("{PW}\n"));
+    // KDBX 3.1 (what keepassxc-cli creates) and KDBX 4 (what Sandiq writes after
+    // upgrading the KDF to Argon2id) export times and binaries differently;
+    // compare values, not representation.
+    let normalize = |s: &str| -> Vec<String> {
+        s.lines()
+            .map(|l| normalize_time(l.trim()))
+            .filter(|l| {
+                !l.starts_with("<Generator>")
+                    && !l.starts_with("<SettingsChanged>")
+                    && !l.contains("Binaries>")
+                    && !l.starts_with("<Binary ID=")
+                    && !l.contains("_LAST_MODIFIED")
+                    && !l.contains(" GMT<")
+            })
+            .collect()
+    };
+    let (mut b, mut a) = (normalize(&before), normalize(&after));
+    b.sort();
+    a.sort();
+    assert_eq!(b, a, "KeePassXC sees a different database after import");
+}
+
+#[test]
+fn killed_while_saving_never_corrupts_or_pushes_garbage() {
+    let env = Env::new();
+    let home = env.home("mac1");
+    ok(&home, &["init", "--remote", &env.remote()]);
+    ok(&home, &["add", "Keep me", "-u", "u"]);
+    // a big attachment makes each save take long enough to be interrupted
+    let big = env.tmp.path().join("big.bin");
+    let mut data = vec![0u8; 24 * 1024 * 1024];
+    for (i, b) in data.iter_mut().enumerate() {
+        *b = (i.wrapping_mul(2654435761) >> 13) as u8;
+    }
+    std::fs::write(&big, &data).unwrap();
+    for (i, delay_ms) in [50u64, 150, 300, 600, 900, 1300].iter().enumerate() {
+        let mut cmd = Command::cargo_bin("sandiq").unwrap();
+        cmd.env("SANDIQ_HOME", &home)
+            .env("SANDIQ_TEST_FAST_KDF", "1")
+            .args(["--password-stdin", "attach", "keep me", big.to_str().unwrap(), "--name", &format!("big{i}.bin")])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut child = cmd.spawn().unwrap();
+        child.stdin.take().unwrap().write_all(format!("{PW}\n").as_bytes()).unwrap();
+        std::thread::sleep(Duration::from_millis(*delay_ms));
+        let _ = child.kill(); // SIGKILL
+        let _ = child.wait();
+        // the database still opens and has the entry
+        let ls = ok(&home, &["ls"]);
+        assert!(ls.contains("Keep me"), "after kill at {delay_ms} ms: {ls}");
+        // every commit on the remote opens
+        let remote = git2::Repository::open_bare(env.remote()).unwrap();
+        let head = remote.refname_to_id("refs/heads/main").unwrap();
+        let mut walk = remote.revwalk().unwrap();
+        walk.push(head).unwrap();
+        for oid in walk {
+            let commit = remote.find_commit(oid.unwrap()).unwrap();
+            let tree = commit.tree().unwrap();
+            let blob = remote.find_blob(tree.get_name("vault.kdbx").unwrap().id()).unwrap();
+            sandiq_core::store::decrypt(blob.content(), &sandiq_core::MasterKey::from_password(PW))
+                .expect("every pushed version opens");
+        }
+    }
+    // no temp files left in the repository after the next run
+    let leftovers: Vec<_> = std::fs::read_dir(home.join("repo"))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+        .collect();
+    assert!(leftovers.is_empty());
+}
+
+#[test]
+fn generator_command() {
+    let env = Env::new();
+    let home = env.home("x");
+    let out = vault(&home, &["gen", "-l", "32"], "");
+    let pw = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(pw.trim_end().chars().count(), 32);
+    let out = vault(&home, &["gen", "--words", "6"], "");
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim_end().split('-').count(), 6);
+}
+
+/// `<X>base64 of 8-byte seconds since 0001-01-01</X>` → `<X>2026-01-01T00:00:00Z</X>`.
+fn normalize_time(line: &str) -> String {
+    use base64::Engine;
+    let Some(start) = line.find('>') else { return line.to_string() };
+    let Some(end) = line.rfind("</") else { return line.to_string() };
+    if end <= start {
+        return line.to_string();
+    }
+    let tag = &line[1..start];
+    if !(tag.ends_with("Time") || tag.ends_with("Changed")) {
+        return line.to_string();
+    }
+    let value = &line[start + 1..end];
+    if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(value) {
+        if bytes.len() == 8 {
+            let secs = i64::from_le_bytes(bytes.try_into().unwrap()) - 62_135_596_800;
+            let t = chrono::DateTime::from_timestamp(secs, 0).unwrap();
+            return format!("<{tag}>{}</{tag}>", t.format("%Y-%m-%dT%H:%M:%SZ"));
+        }
+    }
+    line.to_string()
+}

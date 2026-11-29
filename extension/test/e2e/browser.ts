@@ -43,7 +43,7 @@ export async function launchBrowser(opts: {
     headless: true,
     ignoreHTTPSErrors: true,
     viewport: { width: 1100, height: 800 },
-    env: { ...process.env, VAULT_HOME: opts.vaultHome },
+    env: { ...process.env, SANDIQ_HOME: opts.vaultHome },
     args: [
       `--disable-extensions-except=${DIST}`,
       `--load-extension=${DIST}`,
@@ -90,7 +90,7 @@ async function withUi<T>(context: BrowserContext, target: Page | Frame, fn: (nod
         out.push({ nodeId: n.nodeId, tag: n.localName, cls: attr(n, 'class'), style: attr(n, 'style'), text: textOf(n) });
       }
       for (const c of n.children ?? []) visit(c, inUi);
-      for (const s of n.shadowRoots ?? []) visit(s, inUi || n.localName === 'vault-extension-ui');
+      for (const s of n.shadowRoots ?? []) visit(s, inUi || n.localName === 'sandiq-extension-ui');
       // n.contentDocument (same-process child frames) is deliberately not visited
     };
     visit(root, false);
@@ -129,7 +129,7 @@ export async function waitFor<T>(what: string, fn: () => Promise<T | undefined |
 }
 
 export async function waitForUiText(context: BrowserContext, target: Page | Frame, text: string, timeoutMs = 10_000): Promise<string> {
-  return waitFor(`"${text}" in the Vault UI`, async () => {
+  return waitFor(`"${text}" in the Sandiq UI`, async () => {
     const t = await uiText(context, target);
     return t.includes(text) ? t : null;
   }, timeoutMs);
@@ -148,7 +148,7 @@ export async function visibleIcons(context: BrowserContext, target: Page | Frame
 export async function clickUi(context: BrowserContext, page: Page, match: (n: UiNode) => boolean): Promise<void> {
   const point = await withUi(context, page, async (nodes, session) => {
     const n = nodes.find((x) => x.tag === 'button' && match(x));
-    if (!n) throw new Error(`no such button in the Vault UI: ${nodes.map((x) => x.text).join(' / ')}`);
+    if (!n) throw new Error(`no such button in the Sandiq UI: ${nodes.map((x) => x.text).join(' / ')}`);
     const { model } = await session.send('DOM.getBoxModel', { nodeId: n.nodeId });
     const q: number[] = model.border;
     return { x: (q[0]! + q[2]! + q[4]! + q[6]!) / 4, y: (q[1]! + q[3]! + q[5]! + q[7]!) / 4 };
@@ -156,7 +156,7 @@ export async function clickUi(context: BrowserContext, page: Page, match: (n: Ui
   await page.mouse.click(point.x, point.y);
 }
 
-/** Clicks the Vault icon inside a field (works for fields in child frames too). */
+/** Clicks the Sandiq icon inside a field (works for fields in child frames too). */
 export async function clickFieldIcon(page: Page, field: any): Promise<void> {
   const box = await field.boundingBox();
   if (!box) throw new Error('field not visible');
@@ -177,7 +177,7 @@ export async function runCommand(serviceWorker: any, page: Page, name: 'fill-log
   await serviceWorker.evaluate(
     async ([url, cmd]: [string, string]) => {
       const [tab] = await chrome.tabs.query({ url });
-      await (globalThis as any).vaultRunCommand(cmd, tab);
+      await (globalThis as any).sandiqRunCommand(cmd, tab);
     },
     [page.url(), name],
   );

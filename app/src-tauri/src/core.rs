@@ -13,7 +13,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use vault_core::{
+use sandiq_core::{
     config::{Paths, RemoteConfig, Settings, State},
     github::{self, TokenStore},
     keepass::db::EntryId,
@@ -295,7 +295,7 @@ impl Core {
         if let Some(mut v) = vault {
             let _ = v.save();
             drop(v);
-            vault_core::wipe::scrub_stack();
+            sandiq_core::wipe::scrub_stack();
         }
         self.recent.lock().unwrap().clear();
         self.clear_clipboard_if_ours(true);
@@ -335,29 +335,29 @@ impl Core {
             return false;
         };
         let days = self.settings().quick_unlock_days.max(1) as u64;
-        !vault_macos::quick_unlock_expired(state.set_at, now_unix(), vault_macos::boot_time(), days)
+        !sandiq_macos::quick_unlock_expired(state.set_at, now_unix(), sandiq_macos::boot_time(), days)
     }
 
     fn enable_quick_unlock_with(&self, key: &MasterKey) -> Result<(), String> {
-        let mode = vault_macos::store(&key.component_bytes()).map_err(err)?;
+        let mode = sandiq_macos::store(&key.component_bytes()).map_err(err)?;
         let state = QuickUnlockState {
             set_at: now_unix(),
             mode: match mode {
-                vault_macos::QuickUnlockMode::KeychainBiometry => "keychain-biometry".into(),
-                vault_macos::QuickUnlockMode::TouchIdGate => "touch-id-gate".into(),
+                sandiq_macos::QuickUnlockMode::KeychainBiometry => "keychain-biometry".into(),
+                sandiq_macos::QuickUnlockMode::TouchIdGate => "touch-id-gate".into(),
             },
         };
         let bytes = serde_json::to_vec(&state).map_err(err)?;
-        vault_core::store::write_atomic(&self.quick_unlock_file(), &bytes).map_err(err)
+        sandiq_core::store::write_atomic(&self.quick_unlock_file(), &bytes).map_err(err)
     }
 
     pub fn set_quick_unlock(&self, enabled: bool) -> Result<(), String> {
         if !enabled {
-            vault_macos::clear();
+            sandiq_macos::clear();
             let _ = std::fs::remove_file(self.quick_unlock_file());
             return Ok(());
         }
-        if !vault_macos::biometry_available() {
+        if !sandiq_macos::biometry_available() {
             return Err("Touch ID недоступен на этом компьютере".into());
         }
         let key = self.with(|v| Ok(v.key().clone()))?;
@@ -371,11 +371,11 @@ impl Core {
             return Err("Нужен мастер-пароль (после перезагрузки и раз в неделю)".into());
         }
         let mode = if state.mode == "keychain-biometry" {
-            vault_macos::QuickUnlockMode::KeychainBiometry
+            sandiq_macos::QuickUnlockMode::KeychainBiometry
         } else {
-            vault_macos::QuickUnlockMode::TouchIdGate
+            sandiq_macos::QuickUnlockMode::TouchIdGate
         };
-        let bytes = vault_macos::load(mode, "разблокировать Vault").map_err(err)?;
+        let bytes = sandiq_macos::load(mode, "разблокировать Sandiq").map_err(err)?;
         let key = MasterKey::from_component(&bytes).ok_or("повреждённый ключ")?;
         drop(bytes);
         self.unlock_with_key(key)

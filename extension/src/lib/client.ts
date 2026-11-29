@@ -1,4 +1,4 @@
-// The extension side of the Vault protocol (docs/browser-protocol.md):
+// The extension side of the Sandiq protocol (docs/browser-protocol.md):
 // hello, pairing, encrypted requests over one Native Messaging port.
 // Transport-agnostic so the same code runs against the real app in tests.
 import {
@@ -253,7 +253,7 @@ export class VaultClient {
         timer: setTimeout(() => {
           const i = this.inflight.indexOf(f);
           if (i >= 0) this.inflight.splice(i, 1);
-          reject(new VaultError('timeout', 'Vault не ответил'));
+          reject(new VaultError('timeout', 'Sandiq не ответил'));
           // the stream is out of step now; start over on the next request
           this.dropConnection('timeout');
         }, timeoutMs),

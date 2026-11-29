@@ -9,7 +9,7 @@ pub(crate) mod icon;
 pub(crate) mod meta;
 pub(crate) mod times;
 pub(crate) mod value;
-pub(crate) mod vault_ext;
+pub(crate) mod sandiq_ext;
 
 use std::collections::HashMap;
 

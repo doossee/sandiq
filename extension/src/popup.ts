@@ -64,9 +64,9 @@ const FAILURE_TEXT: Record<string, string> = {
   'no-fields': 'На странице не найдено подходящих полей.',
   'no-content-script': 'Обновите страницу и попробуйте снова.',
   cancelled: '',
-  locked: 'Vault заблокирован.',
-  'not-paired': 'Браузер не подключён к Vault.',
-  'app-not-running': 'Приложение Vault не запущено.',
+  locked: 'Sandiq заблокирован.',
+  'not-paired': 'Браузер не подключён к Sandiq.',
+  'app-not-running': 'Приложение Sandiq не запущено.',
   'frame-not-allowed': 'Это окно другого сайта — подставлять нельзя.',
   'url-mismatch': 'Запись не для этого сайта.',
 };
@@ -83,22 +83,22 @@ function render(st: PopupState, id: number | undefined): void {
   switch (st?.state) {
     case 'app-not-running':
       show(
-        h('h2', {}, 'Vault не запущен'),
-        h('p', {}, 'Запустите приложение Vault на этом компьютере и нажмите «Повторить».'),
+        h('h2', {}, 'Sandiq не запущен'),
+        h('p', {}, 'Запустите приложение Sandiq на этом компьютере и нажмите «Повторить».'),
         button('Повторить', () => void refresh(), true),
       );
       return;
     case 'host-missing':
       show(
-        h('h2', {}, 'Нет связи с Vault'),
-        h('p', {}, 'Не установлен компонент vault-native-host. Запустите install-host.sh из папки расширения (см. README).'),
+        h('h2', {}, 'Нет связи с Sandiq'),
+        h('p', {}, 'Не установлен компонент sandiq-native-host. Запустите install-host.sh из папки расширения (см. README).'),
         button('Повторить', () => void refresh()),
       );
       return;
     case 'not-paired':
       show(
         h('h2', {}, 'Браузер не подключён'),
-        h('p', {}, 'Подключите этот браузер к Vault, чтобы подставлять пароли и коды.'),
+        h('p', {}, 'Подключите этот браузер к Sandiq, чтобы подставлять пароли и коды.'),
         button('Подключить', () => void pair(), true, 'pair'),
       );
       return;
@@ -108,9 +108,9 @@ function render(st: PopupState, id: number | undefined): void {
       return;
     case 'locked':
       show(
-        h('h2', {}, 'Vault заблокирован'),
-        h('p', {}, 'Разблокируйте Vault, чтобы увидеть записи для этого сайта.'),
-        button('Разблокировать Vault', () => void unlock(), true, 'unlock'),
+        h('h2', {}, 'Sandiq заблокирован'),
+        h('p', {}, 'Разблокируйте Sandiq, чтобы увидеть записи для этого сайта.'),
+        button('Разблокировать Sandiq', () => void unlock(), true, 'unlock'),
         statusLine(),
       );
       return;
@@ -121,7 +121,7 @@ function render(st: PopupState, id: number | undefined): void {
       const s = st as { code?: string; message?: string } | undefined;
       show(
         h('h2', {}, 'Ошибка'),
-        h('p', {}, `Vault ответил ошибкой: ${s?.code ?? s?.message ?? 'нет ответа'}`),
+        h('p', {}, `Sandiq ответил ошибкой: ${s?.code ?? s?.message ?? 'нет ответа'}`),
         button('Повторить', () => void refresh()),
       );
     }
@@ -175,10 +175,10 @@ async function act(type: 'popup-fill' | 'popup-totp', id: number, entry: string)
 
 function showCode(code: string): void {
   show(
-    h('h2', {}, 'Подключение к Vault'),
-    h('p', {}, 'Сверьте код с окном Vault на компьютере и нажмите там «Подключить».'),
+    h('h2', {}, 'Подключение к Sandiq'),
+    h('p', {}, 'Сверьте код с окном Sandiq на компьютере и нажмите там «Подключить».'),
     h('div', { class: 'code', id: 'pair-code' }, code),
-    h('p', { class: 'muted', id: 'status' }, 'Ждём подтверждения в Vault…'),
+    h('p', { class: 'muted', id: 'status' }, 'Ждём подтверждения в Sandiq…'),
   );
 }
 
@@ -197,12 +197,12 @@ async function pair(): Promise<void> {
 async function waitForPairing(): Promise<void> {
   const w = await send<{ state: string }>({ type: 'pair-wait' });
   if (w?.state === 'paired') {
-    show(h('p', { class: 'ok', id: 'paired' }, 'Браузер подключён к Vault'));
+    show(h('p', { class: 'ok', id: 'paired' }, 'Браузер подключён к Sandiq'));
     setTimeout(() => void refresh(), 800);
   } else if (w?.state === 'refused') {
     show(
       h('h2', {}, 'Подключение отклонено'),
-      h('p', {}, 'В окне Vault нажали «Отмена» или коды не совпали.'),
+      h('p', {}, 'В окне Sandiq нажали «Отмена» или коды не совпали.'),
       button('Попробовать ещё раз', () => void pair(), true),
     );
   } else {
@@ -213,7 +213,7 @@ async function waitForPairing(): Promise<void> {
 // ---------- unlock ----------
 
 async function unlock(): Promise<void> {
-  setStatus('Введите мастер-пароль в окне Vault…');
+  setStatus('Введите мастер-пароль в окне Sandiq…');
   await send({ type: 'popup-unlock' });
   const started = Date.now();
   const poll = async () => {

@@ -2,7 +2,7 @@ target/
 node_modules/
 dist/
 *.kdbx
-!crates/vault-core/tests/fixtures/*.kdbx
+!crates/sandiq-core/tests/fixtures/*.kdbx
 .DS_Store
 app/dist/
 app/node_modules/

@@ -70,7 +70,7 @@ pub fn dump_kdbx4(
     writer.write_all(&header_sha256)?;
 
     // derive master key from composite key, transform_seed, transform_rounds and master_seed
-    // Vault patch: every intermediate key is wiped when it goes out of scope.
+    // Sandiq patch: every intermediate key is wiped when it goes out of scope.
     let key_elements = zeroize::Zeroizing::new(db_key.get_key_elements()?);
     let composite_key = {
         let refs: Vec<&[u8]> = key_elements.iter().map(|v| &v[..]).collect();

@@ -1,5 +1,5 @@
-// Background service worker: the only place that talks to Vault.
-// One Native Messaging port to com.vault.host (vault-native-host), keys in
+// Background service worker: the only place that talks to Sandiq.
+// One Native Messaging port to app.sandiq.host (sandiq-native-host), keys in
 // chrome.storage.local, pending "save password?" credentials in memory only.
 import { VaultClient, VaultError, type PortLike, type StoredState, type ConnectionState } from './lib/client.ts';
 import { PendingSaves, type Offer, type PendingSave } from './lib/pending.ts';
@@ -361,4 +361,4 @@ chrome.tabs.onRemoved.addListener((tabId) => pending.clear(tabId));
 // For the end-to-end tests (headless Chromium does not deliver keyboard
 // shortcuts): the same path as chrome.commands. Reachable only from the
 // extension's own worker context.
-(globalThis as { vaultRunCommand?: typeof runCommand }).vaultRunCommand = runCommand;
+(globalThis as { sandiqRunCommand?: typeof runCommand }).sandiqRunCommand = runCommand;

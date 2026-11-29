@@ -1,8 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "Vault",
+  "productName": "Sandiq",
   "version": "0.2.0",
-  "identifier": "dev.vault.passwords",
+  "identifier": "app.sandiq.desktop",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Vault",
+        "title": "Sandiq",
         "url": "index.html",
         "width": 980,
         "height": 640,
@@ -24,7 +24,7 @@
       },
       {
         "label": "quick",
-        "title": "Vault — поиск",
+        "title": "Sandiq — поиск",
         "url": "quick.html",
         "width": 640,
         "height": 420,

@@ -1,7 +1,7 @@
 // The extension's protocol client against the real app side
-// (crates/vault-bridge, binary vault-bridge-dev), directly on the socket and
-// through the real vault-native-host. Build first:
-//   cargo build -p vault-bridge --bins
+// (crates/sandiq-bridge, binary sandiq-bridge-dev), directly on the socket and
+// through the real sandiq-native-host. Build first:
+//   cargo build -p sandiq-bridge --bins
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -11,7 +11,7 @@ import { fromB64, publicKeyOf, toB64 } from '../../src/lib/crypto.ts';
 import { DevServer, NATIVE_HOST, binariesBuilt, seedAppKey, tempVaultHome } from '../helpers/dev-server.ts';
 import { childProcessPort, unixSocketPort } from '../helpers/socket-port.ts';
 
-const SKIP = binariesBuilt() ? false : 'Rust binaries missing: run `cargo build -p vault-bridge --bins` in the repo root';
+const SKIP = binariesBuilt() ? false : 'Rust binaries missing: run `cargo build -p sandiq-bridge --bins` in the repo root';
 
 // Same fixed keys as crypto.test.ts: the app prints the code for them.
 const APP_SECRET = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
@@ -28,7 +28,7 @@ function store(initial: StoredState | null) {
   };
 }
 
-describe('interop with vault-bridge-dev', { skip: SKIP }, () => {
+describe('interop with sandiq-bridge-dev', { skip: SKIP }, () => {
   let home = '';
   let srv: DevServer;
   let st: ReturnType<typeof store>;
@@ -55,7 +55,7 @@ describe('interop with vault-bridge-dev', { skip: SKIP }, () => {
     const m = await srv.waitFor(/PAIRING (.+) CODE (\d{6})/, 10_000, mark);
     assert.equal(m[1], 'Chrome');
     assert.equal(m[2], h.code);
-    assert.equal(h.code, '188571', 'known answer for the fixed keys');
+    assert.equal(h.code, '800393', 'known answer for the fixed keys');
     assert.equal(st.get()!.appPub, toB64(publicKeyOf(APP_SECRET)));
   });
 
@@ -131,9 +131,9 @@ describe('interop with vault-bridge-dev', { skip: SKIP }, () => {
     assert.equal(f.password, 'hn-2');
   });
 
-  test('the same frames work through the real vault-native-host', async () => {
+  test('the same frames work through the real sandiq-native-host', async () => {
     const hostClient = new VaultClient({
-      connect: () => childProcessPort(spawn(NATIVE_HOST, [], { env: { ...process.env, VAULT_HOME: home }, stdio: ['pipe', 'pipe', 'inherit'] })),
+      connect: () => childProcessPort(spawn(NATIVE_HOST, [], { env: { ...process.env, SANDIQ_HOME: home }, stdio: ['pipe', 'pipe', 'inherit'] })),
       store: store(st.get()),
     });
     try {
@@ -145,11 +145,11 @@ describe('interop with vault-bridge-dev', { skip: SKIP }, () => {
     }
   });
 
-  test('vault-native-host without a running app answers app-not-running', async () => {
+  test('sandiq-native-host without a running app answers app-not-running', async () => {
     const empty = tempVaultHome();
     try {
       const c = new VaultClient({
-        connect: () => childProcessPort(spawn(NATIVE_HOST, [], { env: { ...process.env, VAULT_HOME: empty }, stdio: ['pipe', 'pipe', 'inherit'] })),
+        connect: () => childProcessPort(spawn(NATIVE_HOST, [], { env: { ...process.env, SANDIQ_HOME: empty }, stdio: ['pipe', 'pipe', 'inherit'] })),
         store: store(st.get()),
       });
       assert.deepEqual(await c.connectionState(), { state: 'app-not-running' });
@@ -192,7 +192,7 @@ describe('interop with a locked vault', { skip: SKIP }, () => {
       assert.equal(await (await c.startPairing('Chrome')).done, true);
       c.close();
       await srv.stop();
-      srv = await DevServer.start(home, { VAULT_DEV_LOCKED: '1' });
+      srv = await DevServer.start(home, { SANDIQ_DEV_LOCKED: '1' });
       c = new VaultClient({ connect: () => unixSocketPort(srv.socket), store: st });
       assert.deepEqual(await c.connectionState(), { state: 'locked' });
       await assert.rejects(c.request('lookup', { url: 'https://github.com/' }), (e: VaultError) => e.code === 'locked');

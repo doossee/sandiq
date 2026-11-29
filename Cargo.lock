@@ -3881,6 +3881,110 @@ dependencies = [
 ]
 
 [[package]]
+name = "sandiq-app"
+version = "0.2.0"
+dependencies = [
+ "arboard",
+ "chrono",
+ "sandiq-bridge",
+ "sandiq-core",
+ "sandiq-macos",
+ "serde",
+ "serde_json",
+ "sha2 0.11.2",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-global-shortcut",
+ "tauri-plugin-single-instance",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
+name = "sandiq-bridge"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chacha20poly1305",
+ "getrandom 0.4.3",
+ "hkdf",
+ "sandiq-core",
+ "serde",
+ "serde_json",
+ "sha2 0.11.2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
+name = "sandiq-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "assert_cmd",
+ "base64 0.23.1",
+ "chrono",
+ "clap",
+ "git2",
+ "hex",
+ "rpassword",
+ "sandiq-bridge",
+ "sandiq-core",
+ "serde_json",
+ "sha2 0.11.2",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
+name = "sandiq-core"
+version = "0.1.0"
+dependencies = [
+ "base32",
+ "chrono",
+ "dirs",
+ "gethostname",
+ "getrandom 0.4.3",
+ "git2",
+ "hex",
+ "hmac",
+ "keepass",
+ "keyring",
+ "psl",
+ "rust-argon2",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.11.2",
+ "strsim",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml 1.2.3+spec-1.1.0",
+ "ureq",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "sandiq-macos"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-local-authentication",
+ "security-framework 3.7.0",
+ "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
 name = "schemars"
 version = "0.8.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5346,110 +5450,6 @@ dependencies = [
  "js-sys",
  "serde_core",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "vault-app"
-version = "0.2.0"
-dependencies = [
- "arboard",
- "chrono",
- "serde",
- "serde_json",
- "sha2 0.11.2",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-global-shortcut",
- "tauri-plugin-single-instance",
- "tempfile",
- "vault-bridge",
- "vault-core",
- "vault-macos",
- "zeroize",
-]
-
-[[package]]
-name = "vault-bridge"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "chacha20poly1305",
- "getrandom 0.4.3",
- "hkdf",
- "serde",
- "serde_json",
- "sha2 0.11.2",
- "tempfile",
- "thiserror 2.0.21",
- "vault-core",
- "x25519-dalek",
- "zeroize",
-]
-
-[[package]]
-name = "vault-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "arboard",
- "assert_cmd",
- "base64 0.23.1",
- "chrono",
- "clap",
- "git2",
- "hex",
- "rpassword",
- "serde_json",
- "sha2 0.11.2",
- "tempfile",
- "vault-bridge",
- "vault-core",
- "zeroize",
-]
-
-[[package]]
-name = "vault-core"
-version = "0.1.0"
-dependencies = [
- "base32",
- "chrono",
- "dirs",
- "gethostname",
- "getrandom 0.4.3",
- "git2",
- "hex",
- "hmac",
- "keepass",
- "keyring",
- "psl",
- "rust-argon2",
- "serde",
- "serde_json",
- "sha1",
- "sha2 0.11.2",
- "strsim",
- "tempfile",
- "thiserror 2.0.21",
- "toml 1.2.3+spec-1.1.0",
- "ureq",
- "url",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "vault-macos"
-version = "0.1.0"
-dependencies = [
- "block2",
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
- "objc2-local-authentication",
- "security-framework 3.7.0",
- "thiserror 2.0.21",
- "zeroize",
 ]
 
 [[package]]

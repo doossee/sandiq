@@ -1,4 +1,4 @@
-//! Vault desktop app: windows, menu-bar icon, global shortcut, background
+//! Sandiq desktop app: windows, menu-bar icon, global shortcut, background
 //! threads (auto-lock, sync, clipboard clearing) and the browser bridge.
 
 mod commands;
@@ -14,7 +14,7 @@ use tauri::{
     AppHandle, Emitter, Manager, RunEvent, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
-use vault_core::{config::Paths, Vault};
+use sandiq_core::{config::Paths, Vault};
 
 use crate::core::{Core, SyncSignal};
 
@@ -57,7 +57,7 @@ struct BridgeBackend {
     app: AppHandle,
 }
 
-impl vault_bridge::Backend for BridgeBackend {
+impl sandiq_bridge::Backend for BridgeBackend {
     fn is_locked(&self) -> bool {
         !self.core.is_unlocked()
     }
@@ -96,7 +96,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     TrayIconBuilder::with_id("main")
         .icon(icon)
         .icon_as_template(true)
-        .tooltip("Vault")
+        .tooltip("Sandiq")
         .menu(&menu)
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| {
@@ -146,11 +146,11 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         menu.append(&sub)?;
     }
     menu.append(&MenuItem::with_id(app, "quick", "Быстрый поиск  ⌥Space", true, None::<&str>)?)?;
-    menu.append(&MenuItem::with_id(app, "open", "Открыть Vault", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "open", "Открыть Sandiq", true, None::<&str>)?)?;
     menu.append(&MenuItem::with_id(app, "sync", "Синхронизировать", unlocked, None::<&str>)?)?;
     menu.append(&MenuItem::with_id(app, "lock", "Заблокировать", unlocked, None::<&str>)?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
-    menu.append(&MenuItem::with_id(app, "quit", "Выйти из Vault", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "quit", "Выйти из Sandiq", true, None::<&str>)?)?;
     Ok(menu)
 }
 
@@ -212,11 +212,11 @@ pub fn run() {
 
             // lock on sleep / screen lock, sync after wake (macOS)
             let c = core.clone();
-            vault_macos::observe_system_events(move |event| match event {
-                vault_macos::SystemEvent::WillSleep => c.lock("sleep"),
-                vault_macos::SystemEvent::ScreenLocked => c.lock("screen-locked"),
-                vault_macos::SystemEvent::DidWake => c.signal(SyncSignal::Now),
-                vault_macos::SystemEvent::ScreenUnlocked => {}
+            sandiq_macos::observe_system_events(move |event| match event {
+                sandiq_macos::SystemEvent::WillSleep => c.lock("sleep"),
+                sandiq_macos::SystemEvent::ScreenLocked => c.lock("screen-locked"),
+                sandiq_macos::SystemEvent::DidWake => c.signal(SyncSignal::Now),
+                sandiq_macos::SystemEvent::ScreenUnlocked => {}
             });
 
             // browser bridge
@@ -224,21 +224,21 @@ pub fn run() {
                 core: core.clone(),
                 app: handle.clone(),
             });
-            match vault_bridge::Bridge::new(&vault_bridge::bridge_dir(&paths.home), backend) {
+            match sandiq_bridge::Bridge::new(&sandiq_bridge::bridge_dir(&paths.home), backend) {
                 Ok(bridge) => {
                     let bridge = Arc::new(bridge);
                     #[cfg(unix)]
-                    if let Err(e) = vault_bridge::serve_unix(bridge.clone(), &vault_bridge::socket_path(&paths.home)) {
-                        vault_core::config::log_event(&paths, &format!("bridge socket error: {}", e.kind()));
+                    if let Err(e) = sandiq_bridge::serve_unix(bridge.clone(), &sandiq_bridge::socket_path(&paths.home)) {
+                        sandiq_core::config::log_event(&paths, &format!("bridge socket error: {}", e.kind()));
                     }
                     app.manage(bridge);
                 }
-                Err(_) => vault_core::config::log_event(&paths, "bridge init failed"),
+                Err(_) => sandiq_core::config::log_event(&paths, "bridge init failed"),
             }
 
             build_tray(&handle)?;
             if let Err(e) = app.global_shortcut().register(QUICK_SHORTCUT) {
-                vault_core::config::log_event(&paths, &format!("shortcut not registered: {e}"));
+                sandiq_core::config::log_event(&paths, &format!("shortcut not registered: {e}"));
             }
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Regular);
@@ -303,7 +303,7 @@ pub fn run() {
             commands::data_dir,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building Vault")
+        .expect("error while building Sandiq")
         .run(|app, event| {
             if let RunEvent::ExitRequested { .. } = event {
                 app.state::<Arc<Core>>().lock("quit");

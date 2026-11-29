@@ -83,7 +83,7 @@
     <label for="cb">Очищать буфер обмена через, секунд</label>
     <input id="cb" type="number" min="5" max="600" bind:value={clipboard} />
     <button style="margin-top:8px" onclick={() => run(() => api.updateSettings({ autolock_minutes: autolock, clipboard_seconds: clipboard }), "Сохранено")}>Сохранить</button>
-    <p class="muted">Vault блокируется также при сне Mac и блокировке экрана.</p>
+    <p class="muted">Sandiq блокируется также при сне Mac и блокировке экрана.</p>
 
     {#if info.touch_id_available}
       <label class="check">
@@ -107,8 +107,8 @@
   <section>
     <h3>Браузеры</h3>
     <p class="muted">
-      Расширение Vault для Chrome и Edge подключается к приложению через Native Messaging.
-      <button class="link" onclick={() => run(async () => { const files = await api.installBrowserHost(); return files; }, "Готово: браузеры найдут Vault")}>Зарегистрировать в браузерах</button>
+      Расширение Sandiq для Chrome и Edge подключается к приложению через Native Messaging.
+      <button class="link" onclick={() => run(async () => { const files = await api.installBrowserHost(); return files; }, "Готово: браузеры найдут Sandiq")}>Зарегистрировать в браузерах</button>
     </p>
     {#if !pairings.length}<p class="muted">Нет подключённых расширений.</p>{/if}
     {#each pairings as p (p.client_id)}
@@ -121,7 +121,7 @@
 
   <section>
     <h3>Резервная копия</h3>
-    <p class="muted">Копия файла на флешку с проверкой, что она открывается. Vault напоминает раз в неделю.</p>
+    <p class="muted">Копия файла на флешку с проверкой, что она открывается. Sandiq напоминает раз в неделю.</p>
     <button onclick={backup}>Сохранить копию…</button>
   </section>
 

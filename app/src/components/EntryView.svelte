@@ -137,7 +137,7 @@
     {/if}
     <dt>Пароль</dt>
     <dd class="row">
-      <span class="grow mono">{reveal.password ? data.password : data.password ? dots : "—"}</span>
+      <span class="grow mono" class:masked={!reveal.password}>{reveal.password ? data.password : data.password ? dots : "—"}</span>
       <button class="icon" onclick={() => (reveal.password = !reveal.password)}>{reveal.password ? "Скрыть" : "Показать"}</button>
       <button class="icon primary" onclick={() => copy("password", "Пароль")}>Копировать</button>
     </dd>
@@ -156,7 +156,7 @@
     {#each data.fields as f (f.name)}
       <dt>{f.name}</dt>
       <dd class="row">
-        <span class="grow mono">{f.protected && !reveal[f.name] ? dots : f.value}</span>
+        <span class="grow mono" class:masked={f.protected && !reveal[f.name]}>{f.protected && !reveal[f.name] ? dots : f.value}</span>
         {#if f.protected}
           <button class="icon" onclick={() => (reveal[f.name] = !reveal[f.name])}>{reveal[f.name] ? "Скрыть" : "Показать"}</button>
         {/if}
@@ -238,6 +238,11 @@
     min-width: 0;
     overflow-wrap: anywhere;
   }
+  .masked {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: clip;
+  }
   .otp {
     font-size: 18px;
     letter-spacing: 2px;
@@ -247,6 +252,10 @@
   }
   .att {
     margin-bottom: 4px;
+    flex-wrap: wrap;
+  }
+  .att .grow {
+    min-width: 10ch;
   }
   .small {
     font-size: 12px;

@@ -24,7 +24,7 @@
       device_name: "MacBook Pro", remote: "owner/vault", github_connected: true, github_client_id: "Iv23liExample",
       backup_due: true, status: { text: "Синхронизировано 2 мин назад", pending: 0, offline: false, error: null },
       settings: { autolock_minutes: 10, clipboard_seconds: 30, sync_interval_minutes: 5 },
-      db_file: "/Users/me/Library/Application Support/Vault/repo/vault.kdbx",
+      db_file: "/Users/me/Library/Application Support/Sandiq/repo/vault.kdbx",
     }),
     entries: (a) => a.query ? entries.filter((e) => (e.title + e.username + e.urls.join()).toLowerCase().includes(a.query.toLowerCase())) : entries,
     recent: () => entries.slice(0, 3),

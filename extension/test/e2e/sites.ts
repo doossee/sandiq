@@ -138,9 +138,9 @@ export interface Sites {
 }
 
 export async function startSites(): Promise<Sites> {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'vault-e2e-cert-'));
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'sandiq-e2e-cert-'));
   execFileSync('openssl', [
-    'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=vault-e2e',
+    'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=sandiq-e2e',
     '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'cert.pem'),
   ], { stdio: 'ignore' });
   const tls = https.createServer({ key: readFileSync(path.join(dir, 'key.pem')), cert: readFileSync(path.join(dir, 'cert.pem')) }, handler);

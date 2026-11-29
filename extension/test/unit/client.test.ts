@@ -33,7 +33,7 @@ class FakeApp {
 
   handle(msg: any): any {
     this.frames.push(msg);
-    if (this.opts.notRunning) return { type: 'app-not-running', message: 'Vault не запущен' };
+    if (this.opts.notRunning) return { type: 'app-not-running', message: 'Sandiq не запущен' };
     if (this.opts.silent) return undefined;
     switch (msg.type) {
       case 'hello':
