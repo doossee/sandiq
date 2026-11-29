@@ -196,7 +196,7 @@ pub fn check_master_password(password: &str) -> Result<()> {
     }
     // a short chunk repeated: "abcdabcdabcdabcd"
     for period in 1..=chars.len() / 3 {
-        if chars.len() % period == 0 && chars.chunks(period).all(|c| c == &chars[..period]) {
+        if chars.len().is_multiple_of(period) && chars.chunks(period).all(|c| c == &chars[..period]) {
             return Err(Error::WeakPassword("пароль состоит из повторов".into()));
         }
     }
