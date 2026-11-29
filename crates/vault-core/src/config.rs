@@ -1,0 +1,261 @@
+//! Where things live on disk, settings, sync state and the event log.
+//!
+//! macOS: `~/Library/Application Support/Vault/`, Linux: `~/.local/share/Vault/`,
+//! Windows: `%APPDATA%\Vault\`. `VAULT_HOME` overrides it (tests, portable use).
+//!
+//! ```text
+//! Vault/
+//!   repo/            git working copy: vault.kdbx, .gitattributes
+//!   config.toml      settings (no secrets)
+//!   state.json       last sync time, last error, last backup (no secrets)
+//!   vault.log        events only: "sync ok", "push error 403"
+//!   lock             held while the file / repository is being changed
+//! ```
+
+use std::{
+    fs::{self, File, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    error::{Error, Result},
+    store,
+};
+
+pub const DB_FILE: &str = "vault.kdbx";
+
+#[derive(Debug, Clone)]
+pub struct Paths {
+    pub home: PathBuf,
+}
+
+impl Paths {
+    pub fn new(home: impl Into<PathBuf>) -> Self {
+        Paths { home: home.into() }
+    }
+
+    /// `VAULT_HOME` or the platform data directory.
+    pub fn from_env() -> Result<Self> {
+        if let Some(h) = std::env::var_os("VAULT_HOME").filter(|h| !h.is_empty()) {
+            return Ok(Paths::new(h));
+        }
+        let base = dirs::data_dir().ok_or_else(|| Error::Config("не найдена папка данных".into()))?;
+        Ok(Paths::new(base.join("Vault")))
+    }
+
+    pub fn repo_dir(&self) -> PathBuf {
+        self.home.join("repo")
+    }
+    pub fn db_file(&self) -> PathBuf {
+        self.repo_dir().join(DB_FILE)
+    }
+    pub fn config_file(&self) -> PathBuf {
+        self.home.join("config.toml")
+    }
+    pub fn state_file(&self) -> PathBuf {
+        self.home.join("state.json")
+    }
+    pub fn log_file(&self) -> PathBuf {
+        self.home.join("vault.log")
+    }
+    pub fn lock_file(&self) -> PathBuf {
+        self.home.join("lock")
+    }
+
+    pub fn ensure_home(&self) -> Result<()> {
+        fs::create_dir_all(&self.home)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&self.home, fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(())
+    }
+
+    pub fn is_initialized(&self) -> bool {
+        self.db_file().exists()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RemoteConfig {
+    /// `owner/repo` on GitHub, or any git URL (`file://`, `https://`).
+    pub url: String,
+    #[serde(default = "default_branch")]
+    pub branch: String,
+}
+
+fn default_branch() -> String {
+    "main".into()
+}
+
+impl RemoteConfig {
+    pub fn github(owner_repo: &str) -> Self {
+        RemoteConfig {
+            url: format!("https://github.com/{}.git", owner_repo.trim().trim_end_matches(".git")),
+            branch: default_branch(),
+        }
+    }
+
+    /// `owner/repo` if this is a github.com remote.
+    pub fn github_slug(&self) -> Option<String> {
+        let rest = self
+            .url
+            .strip_prefix("https://github.com/")
+            .or_else(|| self.url.strip_prefix("git@github.com:"))?;
+        Some(rest.trim_end_matches(".git").trim_end_matches('/').to_string())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Shown in commit messages ("MacBook Pro 2026-11-29 10:15").
+    pub device_name: String,
+    pub remote: Option<RemoteConfig>,
+    /// Client ID of the GitHub App used for "Sign in with GitHub" (device flow).
+    pub github_client_id: Option<String>,
+    pub autolock_minutes: u64,
+    pub clipboard_seconds: u64,
+    pub sync_interval_minutes: u64,
+    pub sync_debounce_seconds: u64,
+    pub trash_days: i64,
+    pub backup_reminder_days: i64,
+    /// Touch ID quick unlock expires after this many days (then master password).
+    pub quick_unlock_days: i64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            device_name: default_device_name(),
+            remote: None,
+            github_client_id: None,
+            autolock_minutes: 10,
+            clipboard_seconds: 30,
+            sync_interval_minutes: 5,
+            sync_debounce_seconds: 3,
+            trash_days: 30,
+            backup_reminder_days: 7,
+            quick_unlock_days: 7,
+        }
+    }
+}
+
+pub fn default_device_name() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("scutil").args(["--get", "ComputerName"]).output() {
+            let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if out.status.success() && !name.is_empty() {
+                return name;
+            }
+        }
+    }
+    gethostname::gethostname()
+        .to_string_lossy()
+        .trim_end_matches(".local")
+        .to_string()
+}
+
+impl Settings {
+    pub fn load(paths: &Paths) -> Result<Self> {
+        match fs::read_to_string(paths.config_file()) {
+            Ok(s) => toml::from_str(&s).map_err(|e| Error::Config(e.to_string())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub fn save(&self, paths: &Paths) -> Result<()> {
+        paths.ensure_home()?;
+        let s = toml::to_string_pretty(self).map_err(|e| Error::Config(e.to_string()))?;
+        store::write_atomic(&paths.config_file(), s.as_bytes())
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct State {
+    pub last_sync: Option<DateTime<Utc>>,
+    pub last_attempt: Option<DateTime<Utc>>,
+    pub last_error: Option<String>,
+    pub offline: bool,
+    pub last_backup: Option<DateTime<Utc>>,
+    pub last_purge: Option<DateTime<Utc>>,
+}
+
+impl State {
+    pub fn load(paths: &Paths) -> Self {
+        fs::read(paths.state_file())
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, paths: &Paths) -> Result<()> {
+        paths.ensure_home()?;
+        let bytes = serde_json::to_vec_pretty(self).map_err(|e| Error::Config(e.to_string()))?;
+        store::write_atomic(&paths.state_file(), &bytes)
+    }
+}
+
+/// Appends an event line to the log. Callers must never pass secrets or entry
+/// names; only events like "sync ok" or "push error 403".
+pub fn log_event(paths: &Paths, event: &str) {
+    let _ = (|| -> std::io::Result<()> {
+        fs::create_dir_all(&paths.home)?;
+        let path = paths.log_file();
+        if fs::metadata(&path).map(|m| m.len() > 512 * 1024).unwrap_or(false) {
+            let _ = fs::rename(&path, paths.home.join("vault.log.1"));
+        }
+        let mut options = OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut f = options.open(&path)?;
+        writeln!(f, "{} {}", Utc::now().format("%Y-%m-%dT%H:%M:%SZ"), event.replace('\n', " "))
+    })();
+}
+
+/// An exclusive lock on the Vault folder, released on drop. Keeps the app and
+/// the CLI from writing the file or the repository at the same time.
+pub struct DirLock {
+    _file: File,
+}
+
+impl DirLock {
+    pub fn acquire(paths: &Paths, timeout: Duration) -> Result<Self> {
+        paths.ensure_home()?;
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(paths.lock_file())?;
+        let start = Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(DirLock { _file: file }),
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    if start.elapsed() > timeout {
+                        return Err(Error::Locked);
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
+            }
+        }
+    }
+}
+
+pub fn path_display(p: &Path) -> String {
+    p.display().to_string()
+}
