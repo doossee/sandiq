@@ -27,7 +27,7 @@ KeePassXC (Mac, Windows, Linux), KeePassDX (Android) и KeePassium (iPhone).
 | Приложение (Tauri 2: Rust + Svelte/TypeScript) | `app/` | собирается и запускается на Linux; на Mac не запускалось (см. ниже) |
 | Touch ID, блокировка при сне и блокировке экрана | `crates/vault-macos` | написано, проверено компилятором под `aarch64-apple-darwin`, на Mac не запускалось |
 | Связь с расширением (спаривание, шифрование, Native Messaging) | `crates/vault-bridge`, [протокол](docs/browser-protocol.md) | готово, покрыто тестами |
-| Расширение Chrome / Edge | `extension/` | см. [extension/README.md](extension/README.md) |
+| Расширение Chrome / Edge (Manifest V3) | `extension/` | готово: 47 юнит-тестов и 16 e2e-тестов в Chromium с настоящим хостом; см. [extension/README.md](extension/README.md) |
 | Библиотека KDBX | `third_party/keepass` | keepass-rs 0.17.0 с небольшими правками, см. [VAULT_PATCHES.md](third_party/keepass/VAULT_PATCHES.md) |
 
 ## Сборка на Mac
@@ -145,6 +145,24 @@ vault passwd                    сменить мастер-пароль
   снова мастер-пароль.
 * Вверху окна — статус: «Синхронизировано 2 мин назад», «Нет сети — 3 изменения ждут», «Ошибка: …».
 
+## Расширение браузера
+
+ID расширения: `bhlpibdigffbkniamnjlcohffbebnhfo`. Сборка и установка — в
+[extension/README.md](extension/README.md). Коротко:
+
+```bash
+cd extension && npm ci && npm run build
+```
+
+Chrome → `chrome://extensions` → «Режим разработчика» → «Загрузить распакованное» → `extension/dist`.
+Затем зарегистрируйте хост: в приложении «Настройки → Браузеры → Зарегистрировать в браузерах»
+или `vault browser-host`. В расширении нажмите «Подключить», сверьте 6 цифр с окном Vault.
+
+Расширение подставляет пароль только по вашему действию (значок в поле, ⌘⇧L, выбор в списке),
+не подставляет во фрейм чужого сайта, на `http://` — только после подтверждения; после входа
+с новым паролем предлагает «Сохранить пароль?»; ⌘⇧K — вставить код 2FA. Пароли в хранилище
+браузера не попадают. Протокол: [docs/browser-protocol.md](docs/browser-protocol.md).
+
 ## Как работает синхронизация
 
 * Каждое сохранение — атомарная запись файла и локальный commit «<имя Mac> <время>».
@@ -190,12 +208,15 @@ vault passwd                    сменить мастер-пароль
 | 4 | Одновременные правки: разные записи — обе; одна запись — поздняя, другая в истории | `tests/sync.rs` и 17 тестов `tests/merge.rs` | ✅ |
 | 5 | 5 правок без сети → все 5 на сервере | `tests/sync.rs::offline_changes_queue_up_and_go_out_later` | ✅ |
 | 6 | Обрыв записи не портит базу и не отправляет битый файл | `tests/cli.rs::killed_while_saving_…` (SIGKILL в 6 моментах) и `tests/sync.rs::interrupted_write_…` | ✅ |
-| 7 | Автозаполнение на github.com, google.com, app.example.uz; не на `example.uz.evil.com` и не в чужом iframe | протокол и проверки адресов на стороне приложения: `crates/vault-bridge/tests/protocol.rs`, `urlmatch` | ✅ на уровне протокола; браузерный e2e — см. extension/README.md |
+| 7 | Автозаполнение на github.com, google.com, app.example.uz; не на `example.uz.evil.com` и не в чужом iframe | e2e в Chromium: расширение + `vault-native-host` + тестовое приложение (`extension/test/e2e`); проверки на стороне приложения — `crates/vault-bridge/tests/protocol.rs`, `urlmatch` | ✅ (Chromium на Linux) |
 | 8 | После автоблокировки ключа нет в памяти, буфер очищен | `tests/memory.rs` (скан памяти процесса), `app/src-tauri/src/core.rs` тесты буфера и автоблокировки | ✅ на Linux; на Mac дамп не снимался |
 | 9 | Тесты: KDBX 4, слияние, разбор адресов | `cargo test --workspace` | ✅ |
 
 Не проверено здесь (нужен Mac): запуск `Vault.app`, Touch ID, реакция на сон и блокировку
-экрана, глобальная клавиша ⌥Space, иконка в строке меню на macOS, вход через настоящий GitHub.
+экрана, глобальная клавиша ⌥Space, иконка в строке меню на macOS, вход через настоящий GitHub,
+расширение в Chrome/Edge на Mac (проверялся Chromium на Linux; сочетания клавиш расширения
+headless-браузер не доставляет — в тестах вызывается тот же обработчик команды), настоящее
+окно спаривания в приложении (в e2e его подтверждает тестовый сервер).
 
 ## Тесты
 
@@ -204,7 +225,13 @@ cargo test --workspace
 ```
 
 С `keepassxc-cli` в PATH дополнительно выполняются тесты совместимости с KeePassXC
-(без него они пропускаются). Интерфейс приложения:
+(без него они пропускаются). Расширение (e2e нужен Chromium с Playwright):
+
+```bash
+cargo build -p vault-bridge --bins && cd extension && npm ci && npm test && npm run e2e
+```
+
+Интерфейс приложения:
 
 ```bash
 cd app && npm ci && npm run check && npm run build && node tests/screens.mjs /tmp/screens
