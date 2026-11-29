@@ -14,6 +14,17 @@
   let error = $state("");
   let weak = $state<string | null>(null);
   let suggestion = $state("");
+  let repos = $state<string[]>([]);
+
+  $effect(() => {
+    if (mode === "clone" && info.github_connected && !repos.length) {
+      api.githubRepos().then((r) => {
+        repos = r;
+        if (!repo && r.length === 1) repo = r[0];
+        else if (!repo) repo = r.find((x) => x.endsWith("/vault")) ?? "";
+      }).catch(() => {});
+    }
+  });
 
   async function suggest() {
     const r = await api.generate({ kind: "passphrase", passphrase: { words: 5, separator: "-" } });
@@ -103,7 +114,10 @@
         <GitHubConnect clientId={info.github_client_id} onConnected={onDone} />
       {:else}
         <label for="repo2">Репозиторий</label>
-        <input id="repo2" placeholder="owner/vault" bind:value={repo} />
+        <input id="repo2" placeholder="owner/vault" bind:value={repo} list="repos" />
+        <datalist id="repos">
+          {#each repos as r (r)}<option value={r}></option>{/each}
+        </datalist>
         <label for="pw3">Мастер-пароль</label>
         <input id="pw3" type="password" bind:value={password} />
         {#if error}<div class="error">{error}</div>{/if}

@@ -302,6 +302,14 @@ fn finish_login(core: &Core, token: &str) -> R<()> {
     Ok(())
 }
 
+/// Private repositories the GitHub token can see (for "choose a repository").
+#[tauri::command]
+pub async fn github_repos() -> R<Vec<String>> {
+    let token = TokenStore::load().ok_or("GitHub не подключён")?;
+    let repos = github::list_repos(&token).map_err(err)?;
+    Ok(repos.into_iter().filter(|r| r.private).map(|r| r.full_name).collect())
+}
+
 #[tauri::command]
 pub fn github_logout() -> R<()> {
     TokenStore::delete().map_err(err)

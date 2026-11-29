@@ -3,6 +3,7 @@
 
 pub mod crypto;
 pub mod frame;
+pub mod install;
 
 use std::{
     collections::{HashMap, VecDeque},

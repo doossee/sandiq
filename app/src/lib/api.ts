@@ -119,6 +119,7 @@ export const api = {
   githubDeviceWait: () => invoke<void>("github_device_wait"),
   githubSetToken: (token: string) => invoke<void>("github_set_token", { token }),
   githubLogout: () => invoke<void>("github_logout"),
+  githubRepos: () => invoke<string[]>("github_repos"),
   backup: (dir: string) => invoke<string>("backup", { dir }),
   updateSettings: (patch: Record<string, unknown>) => invoke<void>("update_settings", { patch }),
   changeMasterPassword: (current: string, next: string) =>
