@@ -1,1 +1,980 @@
-fn main() {}
+//! `vault` — the command-line client.
+//!
+//! ```text
+//! vault init --repo you/vault        создать базу и подключить репозиторий
+//! vault clone you/vault              первый запуск на новом компьютере
+//! vault get github                   пароль в stdout (для скриптов)
+//! vault get github -c                пароль в буфер обмена на 30 с
+//! vault add GitHub -u me --url github.com --generate
+//! vault sync                         синхронизировать с GitHub
+//! ```
+
+mod clipboard;
+mod prompt;
+
+use std::{
+    io::{IsTerminal, Write},
+    path::PathBuf,
+};
+
+use anyhow::{anyhow, bail, Context, Result};
+use clap::{Args, Parser, Subcommand};
+use keepass::db::EntryId;
+use vault_core::{
+    config::{Paths, RemoteConfig, Settings},
+    generator::{self, PassphraseSpec, PasswordSpec},
+    github::{self, TokenStore},
+    keepass,
+    model::{self, CustomField, EntryData},
+    search,
+    store::KdfParams,
+    totp, Error, MasterKey, SyncOutcome, Vault,
+};
+use zeroize::Zeroizing;
+
+#[derive(Parser)]
+#[command(name = "vault", version, about = "Менеджер паролей: база KDBX 4, синхронизация через GitHub")]
+struct Cli {
+    /// Read the master password from the first line of stdin (for scripts and tests).
+    #[arg(long, global = true)]
+    password_stdin: bool,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Создать новую базу (или взять существующий файл KeePass) на этом компьютере
+    Init {
+        /// Репозиторий GitHub: owner/vault
+        #[arg(long)]
+        repo: Option<String>,
+        /// Любой git-адрес вместо GitHub (file://, https://...)
+        #[arg(long, conflicts_with = "repo")]
+        remote: Option<String>,
+        /// Начать с существующего файла .kdbx (например, из KeePassXC)
+        #[arg(long)]
+        import: Option<PathBuf>,
+        /// Имя компьютера для сообщений коммитов
+        #[arg(long)]
+        device: Option<String>,
+    },
+    /// Первый запуск на новом компьютере: скачать базу из репозитория
+    Clone {
+        /// owner/vault или git-адрес
+        repo: String,
+        #[arg(long)]
+        device: Option<String>,
+    },
+    /// Войти в GitHub (код на github.com/login/device) или сохранить токен
+    Login {
+        /// Ввести fine-grained токен вместо входа через браузер
+        #[arg(long)]
+        token: bool,
+        /// Client ID приложения GitHub для входа по коду
+        #[arg(long)]
+        client_id: Option<String>,
+    },
+    /// Удалить токен GitHub с этого компьютера
+    Logout,
+    /// Подключить или сменить репозиторий для синхронизации
+    Remote {
+        /// owner/vault или git-адрес
+        repo: String,
+    },
+    /// Список записей (или поиск)
+    Ls {
+        query: Option<String>,
+        /// Показать и корзину
+        #[arg(long)]
+        trash: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Пароль (или другое поле) записи в stdout или в буфер обмена
+    Get {
+        query: String,
+        /// password, username, url, notes, totp или имя своего поля
+        #[arg(short, long, default_value = "password")]
+        field: String,
+        /// Скопировать в буфер обмена (очистится через 30 с)
+        #[arg(short, long)]
+        copy: bool,
+    },
+    /// Показать запись
+    Show {
+        query: String,
+        /// Показать пароль и скрытые поля
+        #[arg(long)]
+        reveal: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Добавить запись
+    Add {
+        title: String,
+        #[command(flatten)]
+        fields: EntryArgs,
+        /// Группа, например Work/Servers
+        #[arg(long)]
+        group: Option<String>,
+    },
+    /// Изменить запись
+    Edit {
+        query: String,
+        #[arg(long)]
+        title: Option<String>,
+        #[command(flatten)]
+        fields: EntryArgs,
+        /// Убрать все адреса перед добавлением новых
+        #[arg(long)]
+        replace_urls: bool,
+    },
+    /// Удалить запись в корзину (повторно — насовсем)
+    Rm {
+        query: String,
+        /// Не спрашивать подтверждение при удалении насовсем
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Вернуть запись из корзины
+    Restore { query: String },
+    /// История изменений записи; --restore N возвращает версию N
+    History {
+        query: String,
+        #[arg(long)]
+        restore: Option<usize>,
+        #[arg(long)]
+        reveal: bool,
+    },
+    /// Приложить файл к записи
+    Attach {
+        query: String,
+        file: PathBuf,
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Сохранить вложение в файл (или в stdout)
+    Attachment {
+        query: String,
+        name: String,
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+    /// Удалить вложение из записи
+    Detach { query: String, name: String },
+    /// Сгенерировать пароль
+    Gen {
+        #[command(flatten)]
+        spec: GenArgs,
+        #[arg(short, long)]
+        copy: bool,
+    },
+    /// Код 2FA записи
+    Totp {
+        query: String,
+        #[arg(short, long)]
+        copy: bool,
+    },
+    /// Синхронизировать с GitHub
+    Sync,
+    /// Состояние синхронизации
+    Status,
+    /// Сохранить копию базы (например, на флешку) и проверить, что она открывается
+    Backup { dir: PathBuf },
+    /// Сменить мастер-пароль
+    Passwd,
+    /// Служебная: держит буфер обмена и очищает его (запускается самим vault)
+    #[command(name = "__clipboard", hide = true)]
+    ClipboardHelper { seconds: u64 },
+}
+
+#[derive(Args, Default)]
+struct EntryArgs {
+    #[arg(short, long)]
+    username: Option<String>,
+    /// Адрес сайта (можно несколько раз)
+    #[arg(long = "url")]
+    urls: Vec<String>,
+    /// Метка (можно несколько раз)
+    #[arg(long = "tag")]
+    tags: Vec<String>,
+    #[arg(long)]
+    notes: Option<String>,
+    /// Ссылка otpauth://totp/... или секрет base32
+    #[arg(long)]
+    otp: Option<String>,
+    /// Своё поле NAME=VALUE (можно несколько раз)
+    #[arg(long = "field")]
+    fields: Vec<String>,
+    /// Скрытое своё поле NAME=VALUE
+    #[arg(long = "secret-field")]
+    secret_fields: Vec<String>,
+    /// Сгенерировать пароль
+    #[arg(short, long)]
+    generate: bool,
+    /// Ввести пароль (спросит дважды)
+    #[arg(short = 'p', long)]
+    ask_password: bool,
+    #[command(flatten)]
+    gen: GenArgs,
+}
+
+#[derive(Args, Default, Clone)]
+struct GenArgs {
+    /// Длина пароля
+    #[arg(short, long, default_value_t = 20)]
+    length: usize,
+    /// Без спецсимволов
+    #[arg(long)]
+    no_symbols: bool,
+    /// Пароль из слов через дефис (число слов)
+    #[arg(long)]
+    words: Option<usize>,
+}
+
+impl GenArgs {
+    fn generate(&self) -> Result<Zeroizing<String>> {
+        Ok(match self.words {
+            Some(words) => generator::generate_passphrase(&PassphraseSpec {
+                words,
+                ..Default::default()
+            })?,
+            None => generator::generate_password(&PasswordSpec {
+                length: self.length,
+                symbols: !self.no_symbols,
+                ..Default::default()
+            })?,
+        })
+    }
+}
+
+fn main() {
+    let cli = Cli::parse();
+    if let Err(e) = run(cli) {
+        eprintln!("Ошибка: {e:#}");
+        std::process::exit(match e.downcast_ref::<Error>() {
+            Some(Error::WrongKeyOrCorrupt) => 3,
+            Some(Error::NotFound(_)) => 4,
+            Some(Error::Ambiguous(_)) => 5,
+            Some(Error::Offline(_)) => 6,
+            _ => 1,
+        });
+    }
+}
+
+struct Ctx {
+    password_stdin: bool,
+    stdin_used: bool,
+}
+
+impl Ctx {
+    fn read_secret(&mut self, prompt_text: &str) -> Result<Zeroizing<String>> {
+        if self.password_stdin {
+            if self.stdin_used {
+                bail!("--password-stdin: пароль уже прочитан");
+            }
+            self.stdin_used = true;
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            let s = Zeroizing::new(line.trim_end_matches(['\r', '\n']).to_string());
+            line.zeroize_now();
+            return Ok(s);
+        }
+        prompt::secret(prompt_text)
+    }
+
+    fn unlock(&mut self, paths: &Paths) -> Result<Vault> {
+        let pw = self.read_secret("Мастер-пароль: ")?;
+        Ok(Vault::unlock(paths.clone(), &pw)?)
+    }
+}
+
+trait ZeroizeNow {
+    fn zeroize_now(&mut self);
+}
+impl ZeroizeNow for String {
+    fn zeroize_now(&mut self) {
+        use zeroize::Zeroize;
+        self.zeroize();
+    }
+}
+
+fn remote_from(repo: &str) -> RemoteConfig {
+    if repo.contains("://") || repo.starts_with('/') || repo.starts_with("git@") {
+        RemoteConfig {
+            url: repo.to_string(),
+            branch: "main".into(),
+        }
+    } else {
+        RemoteConfig::github(repo)
+    }
+}
+
+fn run(cli: Cli) -> Result<()> {
+    let paths = Paths::from_env()?;
+    let mut ctx = Ctx {
+        password_stdin: cli.password_stdin,
+        stdin_used: false,
+    };
+    match cli.command {
+        Command::Init {
+            repo,
+            remote,
+            import,
+            device,
+        } => cmd_init(&mut ctx, &paths, repo.or(remote), import, device),
+        Command::Clone { repo, device } => cmd_clone(&mut ctx, &paths, &repo, device),
+        Command::Login { token, client_id } => cmd_login(&mut ctx, &paths, token, client_id),
+        Command::Logout => {
+            TokenStore::delete()?;
+            println!("Токен GitHub удалён с этого компьютера.");
+            Ok(())
+        }
+        Command::Remote { repo } => {
+            let mut settings = Settings::load(&paths)?;
+            settings.remote = Some(remote_from(&repo));
+            settings.save(&paths)?;
+            println!("Репозиторий: {}", settings.remote.unwrap().url);
+            println!("Синхронизируйте: vault sync");
+            Ok(())
+        }
+        Command::Ls { query, trash, json } => {
+            let vault = ctx.unlock(&paths)?;
+            cmd_ls(&vault, query.as_deref(), trash, json)
+        }
+        Command::Get { query, field, copy } => {
+            let vault = ctx.unlock(&paths)?;
+            let id = resolve(&vault, &query)?;
+            let value = field_value(&vault, id, &field)?;
+            output_secret(&vault, &value, copy, &field)
+        }
+        Command::Show { query, reveal, json } => {
+            let vault = ctx.unlock(&paths)?;
+            let id = resolve(&vault, &query)?;
+            cmd_show(&vault, id, reveal, json)
+        }
+        Command::Add { title, fields, group } => {
+            let mut vault = ctx.unlock(&paths)?;
+            let mut data = EntryData::default();
+            data.title = title;
+            apply_args(&mut ctx, &mut data, &fields, false)?;
+            if data.password.is_empty() && !fields.ask_password {
+                data.password = fields.gen.generate()?.to_string();
+            }
+            let id = vault.modify(|db| {
+                let g = group.as_deref().map(|p| model::ensure_group_path(db, p));
+                model::add_entry(db, g, &data)
+            })?;
+            vault.save()?;
+            println!("Добавлено: {} ({})", data.title, id.uuid());
+            after_change(&mut vault)
+        }
+        Command::Edit {
+            query,
+            title,
+            fields,
+            replace_urls,
+        } => {
+            let mut vault = ctx.unlock(&paths)?;
+            let id = resolve(&vault, &query)?;
+            let mut data = model::read_entry(&vault.db().entry(id).unwrap());
+            if let Some(t) = title {
+                data.title = t;
+            }
+            if replace_urls {
+                data.urls.clear();
+            }
+            apply_args(&mut ctx, &mut data, &fields, true)?;
+            let changed = vault.modify(|db| model::update_entry(db, id, &data))?;
+            if !changed {
+                println!("Ничего не изменилось.");
+                return Ok(());
+            }
+            vault.save()?;
+            println!("Сохранено: {}", data.title);
+            after_change(&mut vault)
+        }
+        Command::Rm { query, yes } => {
+            let mut vault = ctx.unlock(&paths)?;
+            let id = resolve_any(&vault, &query, true)?;
+            let title = title_of(&vault, id);
+            let in_trash = model::entry_in_trash(vault.db(), id);
+            if in_trash && !yes && !prompt::confirm(&format!("Удалить «{title}» насовсем?"))? {
+                return Ok(());
+            }
+            vault.modify(|db| model::delete_entry(db, id))?;
+            vault.save()?;
+            if in_trash {
+                println!("«{title}» удалена насовсем.");
+            } else {
+                println!("«{title}» в корзине (будет удалена через 30 дней). Вернуть: vault restore");
+            }
+            after_change(&mut vault)
+        }
+        Command::Restore { query } => {
+            let mut vault = ctx.unlock(&paths)?;
+            let id = resolve_any(&vault, &query, true)?;
+            if !model::entry_in_trash(vault.db(), id) {
+                bail!("запись не в корзине");
+            }
+            vault.modify(|db| model::restore_entry(db, id))?;
+            vault.save()?;
+            println!("«{}» восстановлена.", title_of(&vault, id));
+            after_change(&mut vault)
+        }
+        Command::History { query, restore, reveal } => {
+            let mut vault = ctx.unlock(&paths)?;
+            let id = resolve(&vault, &query)?;
+            match restore {
+                Some(n) => {
+                    vault.modify(|db| model::restore_history_version(db, id, n))?;
+                    vault.save()?;
+                    println!("Версия {n} снова текущая; прежняя — в истории.");
+                    after_change(&mut vault)
+                }
+                None => {
+                    let items = model::history_of(vault.db(), id)?;
+                    if items.is_empty() {
+                        println!("Истории нет.");
+                    }
+                    for item in items {
+                        let when = item
+                            .modified
+                            .map(|t| t.format("%Y-%m-%d %H:%M").to_string())
+                            .unwrap_or_default();
+                        let pw = if reveal {
+                            model::history_version(vault.db(), id, item.index)?.password.clone()
+                        } else if item.password_differs {
+                            "другой пароль".into()
+                        } else {
+                            "тот же пароль".into()
+                        };
+                        println!("{:>3}  {when}  {}  {}  [{pw}]", item.index, item.title, item.username);
+                    }
+                    Ok(())
+                }
+            }
+        }
+        Command::Attach { query, file, name } => {
+            let mut vault = ctx.unlock(&paths)?;
+            let id = resolve(&vault, &query)?;
+            let bytes = std::fs::read(&file).with_context(|| format!("не читается {}", file.display()))?;
+            let name = name.unwrap_or_else(|| {
+                file.file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "file".into())
+            });
+            vault.modify(|db| model::add_attachment(db, id, &name, bytes))?;
+            vault.save()?;
+            println!("Вложение «{name}» добавлено.");
+            after_change(&mut vault)
+        }
+        Command::Attachment { query, name, output } => {
+            let vault = ctx.unlock(&paths)?;
+            let id = resolve(&vault, &query)?;
+            let bytes = Zeroizing::new(model::attachment_bytes(vault.db(), id, &name)?);
+            match output {
+                Some(path) => {
+                    vault_core::store::write_atomic(&path, &bytes)?;
+                    eprintln!("Сохранено в {} (права 600)", path.display());
+                }
+                None => std::io::stdout().write_all(&bytes)?,
+            }
+            Ok(())
+        }
+        Command::Detach { query, name } => {
+            let mut vault = ctx.unlock(&paths)?;
+            let id = resolve(&vault, &query)?;
+            vault.modify(|db| model::remove_attachment(db, id, &name))?;
+            vault.save()?;
+            println!("Вложение «{name}» удалено (осталось в истории записи).");
+            after_change(&mut vault)
+        }
+        Command::Gen { spec, copy } => {
+            let pw = spec.generate()?;
+            if copy {
+                clipboard::copy_with_timeout(&pw, Settings::load(&paths)?.clipboard_seconds)?;
+                eprintln!("Скопировано.");
+            } else {
+                println!("{}", pw.as_str());
+            }
+            let bits = match spec.words {
+                Some(words) => generator::passphrase_entropy_bits(&PassphraseSpec {
+                    words,
+                    ..Default::default()
+                }),
+                None => generator::password_entropy_bits(&PasswordSpec {
+                    length: spec.length,
+                    symbols: !spec.no_symbols,
+                    ..Default::default()
+                }),
+            };
+            if std::io::stderr().is_terminal() {
+                eprintln!("Стойкость: {bits:.0} бит");
+            }
+            Ok(())
+        }
+        Command::Totp { query, copy } => {
+            let vault = ctx.unlock(&paths)?;
+            let id = resolve(&vault, &query)?;
+            let value = field_value(&vault, id, "totp")?;
+            output_secret(&vault, &value, copy, "totp")
+        }
+        Command::Sync => {
+            let mut vault = ctx.unlock(&paths)?;
+            cmd_sync(&mut ctx, &mut vault)
+        }
+        Command::Status => {
+            let vault = ctx.unlock(&paths)?;
+            let status = vault.status();
+            println!("{}", status.describe(chrono::Utc::now()));
+            if let Some(r) = &vault.settings().remote {
+                println!("Репозиторий: {}", r.url);
+            }
+            println!("Файл: {}", paths.db_file().display());
+            if vault.backup_due() {
+                println!("Пора сделать резервную копию: vault backup /Volumes/<флешка>");
+            }
+            Ok(())
+        }
+        Command::Backup { dir } => {
+            let mut vault = ctx.unlock(&paths)?;
+            let path = vault.backup_to(&dir)?;
+            println!("Копия сохранена и проверена: {}", path.display());
+            Ok(())
+        }
+        Command::Passwd => {
+            let mut vault = ctx.unlock(&paths)?;
+            let new = ask_new_master_password(&mut ctx)?;
+            vault.change_master_password(&new)?;
+            println!("Мастер-пароль изменён. На других компьютерах при синхронизации спросит новый.");
+            after_change(&mut vault)
+        }
+        Command::ClipboardHelper { seconds } => clipboard::helper_main(seconds),
+    }
+}
+
+fn ask_new_master_password(ctx: &mut Ctx) -> Result<Zeroizing<String>> {
+    if ctx.password_stdin {
+        // second line of stdin
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        let pw = Zeroizing::new(line.trim_end_matches(['\r', '\n']).to_string());
+        generator::check_master_password(&pw)?;
+        return Ok(pw);
+    }
+    eprintln!("Мастер-пароль: не меньше 5 случайных слов или 16 символов.");
+    eprintln!("Пример (сгенерирован сейчас): {}", generator::generate_passphrase(&PassphraseSpec::default())?.as_str());
+    loop {
+        let a = prompt::secret("Новый мастер-пароль: ")?;
+        if let Err(e) = generator::check_master_password(&a) {
+            eprintln!("{e}");
+            continue;
+        }
+        let b = prompt::secret("Ещё раз: ")?;
+        if *a != *b {
+            eprintln!("Не совпадает, ещё раз.");
+            continue;
+        }
+        return Ok(a);
+    }
+}
+
+fn print_recovery_notice() {
+    eprintln!();
+    eprintln!("ВАЖНО — восстановление доступа:");
+    eprintln!("  1. Запишите мастер-пароль на бумаге и храните дома. Его потерю исправить нельзя.");
+    eprintln!("  2. Копии vault.kdbx: этот компьютер, GitHub, флешка (vault backup <папка>).");
+    eprintln!("  3. Если Vault не запускается — откройте vault.kdbx в KeePassXC тем же паролем.");
+    eprintln!("  4. Если потерян доступ к GitHub — база есть на компьютере и на флешке.");
+    eprintln!();
+}
+
+fn cmd_init(ctx: &mut Ctx, paths: &Paths, repo: Option<String>, import: Option<PathBuf>, device: Option<String>) -> Result<()> {
+    let mut settings = Settings::load(paths)?;
+    if let Some(d) = device {
+        settings.device_name = d;
+    }
+    settings.remote = repo.as_deref().map(remote_from);
+    let kdf = if std::env::var_os("VAULT_TEST_FAST_KDF").is_some() {
+        KdfParams::insecure_for_tests()
+    } else {
+        eprintln!("Подбираю параметры Argon2id (около секунды)...");
+        KdfParams::calibrate(std::time::Duration::from_secs(1))
+    };
+    let mut vault = match import {
+        Some(file) => {
+            let pw = ctx.read_secret("Мастер-пароль файла: ")?;
+            Vault::import_file(paths.clone(), settings, &file, &pw, kdf)?
+        }
+        None => {
+            let pw = ask_new_master_password(ctx)?;
+            Vault::create(paths.clone(), settings, &pw, kdf)?
+        }
+    };
+    println!("База создана: {}", paths.db_file().display());
+    print_recovery_notice();
+    if vault.settings().remote.is_some() {
+        cmd_sync(ctx, &mut vault)?;
+    }
+    Ok(())
+}
+
+fn cmd_clone(ctx: &mut Ctx, paths: &Paths, repo: &str, device: Option<String>) -> Result<()> {
+    let mut settings = Settings::load(paths)?;
+    if let Some(d) = device {
+        settings.device_name = d;
+    }
+    let remote = remote_from(repo);
+    if let Some(slug) = remote.github_slug() {
+        let token = TokenStore::load().ok_or_else(|| anyhow!("сначала войдите: vault login"))?;
+        github::check_repo(&token, &slug)?;
+    }
+    settings.remote = Some(remote);
+    let pw = ctx.read_secret("Мастер-пароль: ")?;
+    let vault = Vault::clone_remote(paths.clone(), settings, &github::git_auth(), &pw)?;
+    println!(
+        "Готово: {} записей. Файл: {}",
+        model::list_entries(vault.db(), false).len(),
+        paths.db_file().display()
+    );
+    Ok(())
+}
+
+fn cmd_login(ctx: &mut Ctx, paths: &Paths, use_token: bool, client_id: Option<String>) -> Result<()> {
+    let mut settings = Settings::load(paths)?;
+    let token: Zeroizing<String> = if use_token {
+        eprintln!("Fine-grained токен: github.com → Settings → Developer settings → Personal access tokens →");
+        eprintln!("Fine-grained → Repository access: Only select repositories → ваш vault;");
+        eprintln!("Permissions → Contents: Read and write.");
+        ctx.read_secret("Токен: ")?
+    } else {
+        let client_id = client_id
+            .or(settings.github_client_id.clone())
+            .ok_or_else(|| anyhow!("нужен Client ID приложения GitHub (--client-id), см. README, или vault login --token"))?;
+        let code = github::start_device_flow(&client_id)?;
+        eprintln!("Откройте {} и введите код: {}", code.verification_uri, code.user_code);
+        let t = github::wait_for_device_token(&client_id, &code)?;
+        settings.github_client_id = Some(client_id);
+        settings.save(paths)?;
+        t
+    };
+    if let Some(slug) = settings.remote.as_ref().and_then(|r| r.github_slug()) {
+        let info = github::check_repo(&token, &slug)?;
+        if !info.permissions.map(|p| p.push).unwrap_or(true) {
+            bail!("у токена нет права записи в {slug}");
+        }
+        eprintln!("Доступ к {slug} есть.");
+    }
+    TokenStore::save(&token)?;
+    println!("Токен сохранён в связке ключей.");
+    Ok(())
+}
+
+fn cmd_sync(ctx: &mut Ctx, vault: &mut Vault) -> Result<()> {
+    let auth = github::git_auth();
+    let outcome = match vault.sync(&auth, None) {
+        Err(Error::RemoteKeyMismatch) => {
+            eprintln!("Мастер-пароль базы на GitHub изменили на другом компьютере.");
+            let pw = ctx.read_secret("Новый мастер-пароль: ")?;
+            vault.sync(&auth, Some(&MasterKey::from_password(&pw)))?
+        }
+        other => other?,
+    };
+    print_outcome(&outcome);
+    for w in vault.take_warnings() {
+        eprintln!("Внимание: {w}");
+    }
+    Ok(())
+}
+
+fn print_outcome(outcome: &SyncOutcome) {
+    match outcome {
+        SyncOutcome::NoRemote => println!("Синхронизация не настроена (vault remote owner/vault)."),
+        SyncOutcome::UpToDate => println!("Синхронизировано, изменений нет."),
+        SyncOutcome::Pushed { commits } => println!("Отправлено изменений: {commits}."),
+        SyncOutcome::Pulled => println!("Получены изменения с другого компьютера."),
+        SyncOutcome::Merged { report } => {
+            println!(
+                "Слито с изменениями другого компьютера (взято записей: {}, правок с двух сторон: {}).",
+                report.taken_from_remote, report.conflicts
+            );
+        }
+        SyncOutcome::Offline { pending } => println!("Нет сети — изменений ждут отправки: {pending}."),
+    }
+}
+
+/// After a change: try to sync quietly, never fail the command because of the network.
+fn after_change(vault: &mut Vault) -> Result<()> {
+    if vault.settings().remote.is_none() {
+        return Ok(());
+    }
+    match vault.sync(&github::git_auth(), None) {
+        Ok(SyncOutcome::Offline { pending }) => eprintln!("Нет сети — изменений ждут отправки: {pending}."),
+        Ok(_) => eprintln!("Синхронизировано."),
+        Err(e) => eprintln!("Сохранено локально; синхронизация не удалась: {e}"),
+    }
+    for w in vault.take_warnings() {
+        eprintln!("Внимание: {w}");
+    }
+    Ok(())
+}
+
+fn apply_args(ctx: &mut Ctx, data: &mut EntryData, a: &EntryArgs, editing: bool) -> Result<()> {
+    if let Some(u) = &a.username {
+        data.username = u.clone();
+    }
+    for u in &a.urls {
+        if !data.urls.contains(u) {
+            data.urls.push(u.clone());
+        }
+    }
+    for t in &a.tags {
+        if !data.tags.contains(t) {
+            data.tags.push(t.clone());
+        }
+    }
+    if let Some(n) = &a.notes {
+        data.notes = n.clone();
+    }
+    if let Some(o) = &a.otp {
+        data.otp = if o.trim().is_empty() || o.starts_with("otpauth://") {
+            o.trim().to_string()
+        } else {
+            // bare secret → URI
+            totp::Totp::parse(o)?;
+            format!(
+                "otpauth://totp/{}?secret={}",
+                url_escape(&data.title),
+                o.replace(' ', "").to_uppercase()
+            )
+        };
+    }
+    for (list, protected) in [(&a.fields, false), (&a.secret_fields, true)] {
+        for f in list {
+            let (name, value) = f
+                .split_once('=')
+                .ok_or_else(|| anyhow!("поле должно быть в виде ИМЯ=ЗНАЧЕНИЕ: {f}"))?;
+            data.fields.retain(|x| x.name != name);
+            if !value.is_empty() {
+                data.fields.push(CustomField {
+                    name: name.to_string(),
+                    value: value.to_string(),
+                    protected,
+                });
+            }
+        }
+    }
+    if a.generate {
+        data.password = a.gen.generate()?.to_string();
+    } else if a.ask_password {
+        let p1 = ctx.read_secret("Пароль записи: ")?;
+        if !ctx.password_stdin {
+            let p2 = prompt::secret("Ещё раз: ")?;
+            if *p1 != *p2 {
+                bail!("пароли не совпадают");
+            }
+        }
+        data.password = p1.to_string();
+    } else if editing {
+        // keep the current password
+    }
+    Ok(())
+}
+
+fn url_escape(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_string() } else { format!("%{:02X}", c as u32 & 0xff) })
+        .collect()
+}
+
+fn title_of(vault: &Vault, id: EntryId) -> String {
+    vault
+        .db()
+        .entry(id)
+        .and_then(|e| e.get_title().map(String::from))
+        .unwrap_or_default()
+}
+
+fn resolve(vault: &Vault, query: &str) -> Result<EntryId> {
+    resolve_any(vault, query, false)
+}
+
+/// Finds one entry: by UUID, by exact title, or by search if the best hit is clear.
+fn resolve_any(vault: &Vault, query: &str, include_trash: bool) -> Result<EntryId> {
+    let db = vault.db();
+    if let Some(id) = model::parse_entry_id(query) {
+        if db.entry(id).is_some() {
+            return Ok(id);
+        }
+    }
+    let q = query.trim().to_lowercase();
+    let exact: Vec<EntryId> = db
+        .iter_all_entries()
+        .filter(|e| include_trash || !model::entry_in_trash(db, e.id()))
+        .filter(|e| e.get_title().map(|t| t.to_lowercase() == q).unwrap_or(false))
+        .map(|e| e.id())
+        .collect();
+    if exact.len() == 1 {
+        return Ok(exact[0]);
+    }
+    let candidates: Vec<EntryId> = if exact.len() > 1 {
+        exact
+    } else {
+        let mut hits = search::search(db, query, 10);
+        if include_trash && hits.is_empty() {
+            // search skips the bin; look there by title
+            hits = db
+                .iter_all_entries()
+                .filter(|e| model::entry_in_trash(db, e.id()))
+                .filter(|e| e.get_title().map(|t| t.to_lowercase().contains(&q)).unwrap_or(false))
+                .map(|e| search::Hit { id: e.id(), score: 1.0 })
+                .collect();
+        }
+        match hits.as_slice() {
+            [] => return Err(Error::NotFound(query.to_string()).into()),
+            [one] => return Ok(one.id),
+            [a, b, ..] if a.score >= b.score + 15.0 => return Ok(a.id),
+            many => many.iter().map(|h| h.id).collect(),
+        }
+    };
+    eprintln!("Подходят несколько записей:");
+    for id in &candidates {
+        if let Some(s) = model::summarize(db, *id) {
+            eprintln!("  {}  {}  {}  {}", s.id, s.title, s.username, s.urls.first().cloned().unwrap_or_default());
+        }
+    }
+    Err(Error::Ambiguous(query.to_string()).into())
+}
+
+fn field_value(vault: &Vault, id: EntryId, field: &str) -> Result<Zeroizing<String>> {
+    let entry = vault.db().entry(id).ok_or_else(|| Error::NotFound(id.to_string()))?;
+    let data = model::read_entry(&entry);
+    let v = match field.to_lowercase().as_str() {
+        "password" | "pass" | "p" => data.password.clone(),
+        "username" | "user" | "login" | "u" => data.username.clone(),
+        "url" => data.urls.first().cloned().unwrap_or_default(),
+        "notes" => data.notes.clone(),
+        "title" => data.title.clone(),
+        "totp" | "otp" | "2fa" => {
+            let t = totp::totp_of(&entry)?;
+            t.code_now().code
+        }
+        _ => data
+            .fields
+            .iter()
+            .find(|f| f.name.eq_ignore_ascii_case(field))
+            .map(|f| f.value.clone())
+            .ok_or_else(|| Error::NotFound(format!("поле «{field}»")))?,
+    };
+    Ok(Zeroizing::new(v))
+}
+
+fn output_secret(vault: &Vault, value: &str, copy: bool, field: &str) -> Result<()> {
+    if copy {
+        let secs = vault.settings().clipboard_seconds;
+        clipboard::copy_with_timeout(value, secs)?;
+        eprintln!("Скопировано ({field}); буфер очистится через {secs} с.");
+    } else {
+        let mut out = std::io::stdout();
+        out.write_all(value.as_bytes())?;
+        if out.is_terminal() {
+            out.write_all(b"\n")?;
+        }
+    }
+    Ok(())
+}
+
+fn cmd_ls(vault: &Vault, query: Option<&str>, trash: bool, json: bool) -> Result<()> {
+    let db = vault.db();
+    let list: Vec<model::EntrySummary> = match query {
+        Some(q) => search::search(db, q, 50)
+            .into_iter()
+            .filter_map(|h| model::summarize(db, h.id))
+            .collect(),
+        None => model::list_entries(db, trash),
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&list)?);
+        return Ok(());
+    }
+    for s in &list {
+        let group = if s.group.is_empty() { String::new() } else { format!("{}/", s.group.join("/")) };
+        let mut flags = String::new();
+        if s.has_otp {
+            flags.push_str(" [2FA]");
+        }
+        if !s.attachments.is_empty() {
+            flags.push_str(&format!(" [{} влож.]", s.attachments.len()));
+        }
+        if s.in_trash {
+            flags.push_str(" [корзина]");
+        }
+        println!(
+            "{group}{}  {}  {}{flags}",
+            s.title,
+            s.username,
+            s.urls.first().cloned().unwrap_or_default()
+        );
+    }
+    if list.is_empty() {
+        eprintln!("Ничего не найдено.");
+    }
+    Ok(())
+}
+
+fn cmd_show(vault: &Vault, id: EntryId, reveal: bool, json: bool) -> Result<()> {
+    let db = vault.db();
+    let entry = db.entry(id).unwrap();
+    let mut data = model::read_entry(&entry);
+    let summary = model::summarize(db, id).unwrap();
+    if !reveal {
+        if !data.password.is_empty() {
+            data.password = "••••••••".into();
+        }
+        for f in data.fields.iter_mut().filter(|f| f.protected) {
+            f.value = "••••••••".into();
+        }
+        if !data.otp.is_empty() {
+            data.otp = "(есть)".into();
+        }
+    }
+    if json {
+        let v = serde_json::json!({ "summary": summary, "data": &data });
+        println!("{}", serde_json::to_string_pretty(&v)?);
+        return Ok(());
+    }
+    println!("Название:  {}", data.title);
+    if !summary.group.is_empty() {
+        println!("Группа:    {}", summary.group.join("/"));
+    }
+    println!("Логин:     {}", data.username);
+    println!("Пароль:    {}", data.password);
+    for (i, u) in data.urls.iter().enumerate() {
+        println!("{}{u}", if i == 0 { "Адрес:     " } else { "           " });
+    }
+    if !data.tags.is_empty() {
+        println!("Метки:     {}", data.tags.join(", "));
+    }
+    if !data.otp.is_empty() {
+        println!("2FA:       {}", data.otp);
+    }
+    for f in &data.fields {
+        println!("{}: {}", f.name, f.value);
+    }
+    for a in &summary.attachments {
+        println!("Вложение:  {} ({} байт)", a.name, a.size);
+    }
+    if !data.notes.is_empty() {
+        println!("Заметка:\n{}", data.notes);
+    }
+    if let Some(m) = summary.modified {
+        println!("Изменена:  {}", m.format("%Y-%m-%d %H:%M UTC"));
+    }
+    if summary.in_trash {
+        println!("(в корзине)");
+    }
+    Ok(())
+}

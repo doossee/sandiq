@@ -70,15 +70,24 @@ pub fn dump_kdbx4(
     writer.write_all(&header_sha256)?;
 
     // derive master key from composite key, transform_seed, transform_rounds and master_seed
-    let key_elements = db_key.get_key_elements()?;
-    let key_elements: Vec<&[u8]> = key_elements.iter().map(|v| &v[..]).collect();
-    let composite_key = crypt::calculate_sha256(&key_elements);
-    let transformed_key = kdf.transform_key(&composite_key)?;
-    let master_key = crypt::calculate_sha256(&[&master_seed, &transformed_key]);
+    // Vault patch: every intermediate key is wiped when it goes out of scope.
+    let key_elements = zeroize::Zeroizing::new(db_key.get_key_elements()?);
+    let composite_key = {
+        let refs: Vec<&[u8]> = key_elements.iter().map(|v| &v[..]).collect();
+        zeroize::Zeroizing::new(crypt::calculate_sha256(&refs))
+    };
+    let transformed_key = zeroize::Zeroizing::new(kdf.transform_key(&composite_key)?);
+    drop(composite_key);
+    drop(key_elements);
+    let master_key = zeroize::Zeroizing::new(crypt::calculate_sha256(&[&master_seed, &transformed_key]));
 
     // verify credentials
-    let hmac_key = crypt::calculate_sha512(&[&master_seed, &transformed_key, &hmac_block_stream::HMAC_KEY_END]);
-    let header_hmac_key = hmac_block_stream::get_hmac_block_key(u64::MAX, &hmac_key);
+    let hmac_key = zeroize::Zeroizing::new(crypt::calculate_sha512(&[
+        &master_seed,
+        &transformed_key,
+        &hmac_block_stream::HMAC_KEY_END,
+    ]));
+    let header_hmac_key = zeroize::Zeroizing::new(hmac_block_stream::get_hmac_block_key(u64::MAX, &hmac_key));
 
     #[allow(clippy::expect_used)] // HMAC key is always correctly sized, so this can't fail
     let header_hmac =

@@ -253,7 +253,7 @@ pub fn trim_history(db: &Database, entry: &mut Entry, max_items: isize, max_size
         return;
     };
     // newest first
-    versions.sort_by(|a, b| b.times.last_modification.cmp(&a.times.last_modification));
+    versions.sort_by_key(|v| std::cmp::Reverse(v.times.last_modification));
     if max_items >= 0 {
         versions.truncate(max_items as usize);
     }
@@ -564,7 +564,7 @@ pub fn list_entries(db: &Database, include_trash: bool) -> Vec<EntrySummary> {
         .filter_map(|e| summarize(db, e.id()))
         .filter(|s| include_trash || !s.in_trash)
         .collect();
-    v.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+    v.sort_by_key(|s| s.title.to_lowercase());
     v
 }
 

@@ -131,6 +131,8 @@ fn parse_keyfile(buffer: &[u8]) -> Result<KeyElement, DatabaseKeyError> {
 /// A KeePass key, which might consist of a password and/or a keyfile
 #[derive(Debug, Clone, Default, PartialEq, Zeroize, ZeroizeOnDrop)]
 pub struct DatabaseKey {
+    /// A ready key component (e.g. SHA-256 of the password), used verbatim. (Vault patch)
+    raw_component: Option<Vec<u8>>,
     password: Option<String>,
     keyfile: Option<Vec<u8>>,
     #[cfg(feature = "challenge_response")]
@@ -140,6 +142,14 @@ pub struct DatabaseKey {
 }
 
 impl DatabaseKey {
+    /// Modify the database key to include a ready 32-byte key component, used
+    /// as is (no hashing, no key file parsing). `SHA-256(password)` here opens a
+    /// database like the password itself. (Vault patch)
+    pub fn with_raw_component(mut self, component: Vec<u8>) -> Self {
+        self.raw_component = Some(component);
+        self
+    }
+
     /// Modify the database key to include a password
     pub fn with_password(mut self, password: &str) -> Self {
         self.password = Some(password.to_string());
@@ -204,6 +214,10 @@ impl DatabaseKey {
     pub(crate) fn get_key_elements(&self) -> Result<KeyElements, DatabaseKeyError> {
         let mut out = Vec::new();
 
+        if let Some(c) = &self.raw_component {
+            out.push(c.clone());
+        }
+
         if let Some(p) = &self.password {
             out.push(calculate_sha256(&[p.as_bytes()]).to_vec());
         }
@@ -230,7 +244,7 @@ impl DatabaseKey {
 
     /// Returns true if the database key is not associated with any key component.
     pub fn is_empty(&self) -> bool {
-        if self.password.is_some() || self.keyfile.is_some() {
+        if self.raw_component.is_some() || self.password.is_some() || self.keyfile.is_some() {
             return false;
         }
         #[cfg(feature = "challenge_response")]
@@ -339,6 +353,7 @@ mod key_tests {
         assert_eq!(ke.len(), 1);
 
         assert!(DatabaseKey {
+            raw_component: None,
             password: None,
             keyfile: None,
             #[cfg(feature = "challenge_response")]

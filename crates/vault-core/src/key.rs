@@ -3,25 +3,51 @@
 //! The master password itself is never stored. What we keep in memory (and, for
 //! Touch ID, in the Keychain) is the KDBX password component `SHA-256(password)`:
 //! KeePass computes the composite key as `SHA-256(SHA-256(password))` for a
-//! password-only database, and KDBX accepts a raw 32-byte key component in the
-//! same slot as a key file, so this hash opens the database exactly like the
-//! password does (see the `hash_opens_like_password` test), without revealing
-//! the password itself.
+//! password-only database, so handing this hash to the KDBX code as a ready
+//! key component opens the database exactly like the password does (see the
+//! `password_hash_opens_like_password` test), without revealing the password.
 
 use keepass::DatabaseKey;
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-#[derive(Clone, Zeroize, ZeroizeOnDrop)]
+/// The 32 key bytes live in one heap allocation: moving a `MasterKey` copies
+/// only the pointer, so no stray copies of the key are left on the stack.
 pub struct MasterKey {
-    component: [u8; 32],
+    component: Box<[u8; 32]>,
 }
+
+impl Clone for MasterKey {
+    fn clone(&self) -> Self {
+        let mut component = Box::new([0u8; 32]);
+        component.copy_from_slice(&self.component[..]);
+        MasterKey { component }
+    }
+}
+
+impl Drop for MasterKey {
+    fn drop(&mut self) {
+        self.component.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for MasterKey {}
 
 impl MasterKey {
     pub fn from_password(password: &str) -> Self {
-        let digest = Sha256::digest(password.as_bytes());
-        let mut component = [0u8; 32];
+        let key = Self::hash(password);
+        crate::wipe::scrub_stack();
+        key
+    }
+
+    #[inline(never)]
+    fn hash(password: &str) -> Self {
+        let mut hasher = Sha256::new();
+        hasher.update(password.as_bytes());
+        let mut digest = hasher.finalize();
+        let mut component = Box::new([0u8; 32]);
         component.copy_from_slice(&digest);
+        digest.as_mut_slice().zeroize();
         MasterKey { component }
     }
 
@@ -31,7 +57,7 @@ impl MasterKey {
         if bytes.len() != 32 {
             return None;
         }
-        let mut component = [0u8; 32];
+        let mut component = Box::new([0u8; 32]);
         component.copy_from_slice(bytes);
         Some(MasterKey { component })
     }
@@ -42,11 +68,8 @@ impl MasterKey {
     }
 
     pub(crate) fn database_key(&self) -> DatabaseKey {
-        // A 32-byte key file is used verbatim as a key component.
-        let bytes = Zeroizing::new(self.component.to_vec());
-        DatabaseKey::new()
-            .with_keyfile(&mut bytes.as_slice())
-            .expect("reading from a slice cannot fail")
+        // The DatabaseKey wipes its copy when dropped.
+        DatabaseKey::new().with_raw_component(self.component.to_vec())
     }
 
     /// Constant-time equality.

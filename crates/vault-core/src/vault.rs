@@ -135,6 +135,13 @@ impl Vault {
 
     /// Creates a new empty database (after checking the master password rule).
     pub fn create(paths: Paths, settings: Settings, password: &str, kdf: KdfParams) -> Result<Vault> {
+        let r = Self::create_impl(paths, settings, password, kdf);
+        crate::wipe::scrub_stack();
+        r
+    }
+
+    #[inline(never)]
+    fn create_impl(paths: Paths, settings: Settings, password: &str, kdf: KdfParams) -> Result<Vault> {
         generator::check_master_password(password)?;
         let mut db = Database::with_config(store::new_database_config(kdf));
         let now = keepass::db::Times::now();
@@ -152,6 +159,13 @@ impl Vault {
     /// Starts from an existing KeePass file (e.g. from KeePassXC). The file is
     /// kept as is, except that a non-Argon2id KDF is upgraded to Argon2id.
     pub fn import_file(paths: Paths, settings: Settings, file: &Path, password: &str, kdf: KdfParams) -> Result<Vault> {
+        let r = Self::import_file_impl(paths, settings, file, password, kdf);
+        crate::wipe::scrub_stack();
+        r
+    }
+
+    #[inline(never)]
+    fn import_file_impl(paths: Paths, settings: Settings, file: &Path, password: &str, kdf: KdfParams) -> Result<Vault> {
         let key = MasterKey::from_password(password);
         let mut db = store::read_file(file, &key)?;
         if KdfParams::from_config(&db.config).is_none() {
@@ -196,6 +210,13 @@ impl Vault {
 
     /// First run on a new computer: clone the repository and unlock the file.
     pub fn clone_remote(paths: Paths, settings: Settings, auth: &Auth, password: &str) -> Result<Vault> {
+        let r = Self::clone_remote_impl(paths, settings, auth, password);
+        crate::wipe::scrub_stack();
+        r
+    }
+
+    #[inline(never)]
+    fn clone_remote_impl(paths: Paths, settings: Settings, auth: &Auth, password: &str) -> Result<Vault> {
         let remote = settings
             .remote
             .clone()
@@ -253,10 +274,24 @@ impl Vault {
     // ------------------------------------------------------------ opening
 
     pub fn unlock(paths: Paths, password: &str) -> Result<Vault> {
+        let r = Self::unlock_impl(paths, password);
+        crate::wipe::scrub_stack();
+        r
+    }
+
+    #[inline(never)]
+    fn unlock_impl(paths: Paths, password: &str) -> Result<Vault> {
         Self::open(paths, MasterKey::from_password(password))
     }
 
     pub fn open(paths: Paths, key: MasterKey) -> Result<Vault> {
+        let r = Self::open_impl(paths, key);
+        crate::wipe::scrub_stack();
+        r
+    }
+
+    #[inline(never)]
+    fn open_impl(paths: Paths, key: MasterKey) -> Result<Vault> {
         if !paths.is_initialized() {
             return Err(Error::NotFound(format!(
                 "база не найдена в {} — выполните init или clone",
@@ -383,6 +418,13 @@ impl Vault {
 
     /// Picks up changes another process committed (no-op if none).
     pub fn reload(&mut self) -> Result<Option<MergeReport>> {
+        let r = self.reload_impl();
+        crate::wipe::scrub_stack();
+        r
+    }
+
+    #[inline(never)]
+    fn reload_impl(&mut self) -> Result<Option<MergeReport>> {
         let _lock = lock(&self.paths)?;
         let repo = self.open_repo()?;
         if let Some(w) = absorb_external_change(&self.paths, &self.settings, &repo, &self.key)? {
@@ -398,6 +440,13 @@ impl Vault {
     /// Encrypts, checks, writes the file atomically and commits it locally.
     /// Returns the merge report if another process had committed meanwhile.
     pub fn save(&mut self) -> Result<Option<MergeReport>> {
+        let r = self.save_impl();
+        crate::wipe::scrub_stack();
+        r
+    }
+
+    #[inline(never)]
+    fn save_impl(&mut self) -> Result<Option<MergeReport>> {
         if !self.dirty {
             return Ok(None);
         }
@@ -425,6 +474,13 @@ impl Vault {
     /// Synchronises with the remote. `new_key` is the master password of the
     /// remote file if it was changed on another computer.
     pub fn sync(&mut self, auth: &Auth, new_key: Option<&MasterKey>) -> Result<SyncOutcome> {
+        let r = self.sync_impl(auth, new_key);
+        crate::wipe::scrub_stack();
+        r
+    }
+
+    #[inline(never)]
+    fn sync_impl(&mut self, auth: &Auth, new_key: Option<&MasterKey>) -> Result<SyncOutcome> {
         if self.settings.remote.is_none() {
             self.save()?;
             return Ok(SyncOutcome::NoRemote);
@@ -622,6 +678,13 @@ impl Vault {
 
     /// Re-encrypts the database with a new master password.
     pub fn change_master_password(&mut self, new_password: &str) -> Result<()> {
+        let r = self.change_master_password_impl(new_password);
+        crate::wipe::scrub_stack();
+        r
+    }
+
+    #[inline(never)]
+    fn change_master_password_impl(&mut self, new_password: &str) -> Result<()> {
         generator::check_master_password(new_password)?;
         self.save()?;
         let _lock = lock(&self.paths)?;

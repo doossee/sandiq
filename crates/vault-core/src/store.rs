@@ -123,6 +123,13 @@ pub fn new_database_config(kdf: KdfParams) -> DatabaseConfig {
 
 /// Decrypts a database from bytes.
 pub fn decrypt(bytes: &[u8], key: &MasterKey) -> Result<Database> {
+    let result = decrypt_inner(bytes, key);
+    crate::wipe::scrub_stack();
+    result
+}
+
+#[inline(never)]
+fn decrypt_inner(bytes: &[u8], key: &MasterKey) -> Result<Database> {
     Database::parse(bytes, key.database_key()).map_err(map_open_error)
 }
 
@@ -145,10 +152,18 @@ fn map_open_error(e: DatabaseOpenError) -> Error {
 pub fn encrypt(db: &mut Database, key: &MasterKey) -> Result<Vec<u8>> {
     db.rebuild_references();
     db.meta.generator = Some("Vault".to_string());
+    let bytes = encrypt_inner(db, key);
+    crate::wipe::scrub_stack();
+    let bytes = bytes?;
+    verify(&bytes, key, db)?;
+    Ok(bytes)
+}
+
+#[inline(never)]
+fn encrypt_inner(db: &Database, key: &MasterKey) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     db.save(&mut bytes, key.database_key())
         .map_err(|e| Error::Save(e.to_string()))?;
-    verify(&bytes, key, db)?;
     Ok(bytes)
 }
 

@@ -84,6 +84,7 @@ path = "src/lib.rs"
 
 [dependencies.aes]
 version = "0.9"
+features = ["zeroize"]
 
 [dependencies.anyhow]
 version = "1"
@@ -104,9 +105,11 @@ version = "1"
 
 [dependencies.cbc]
 version = "0.2"
+features = ["zeroize"]
 
 [dependencies.chacha20]
 version = "0.10"
+features = ["zeroize"]
 
 [dependencies.challenge_response]
 version = "0.5"
@@ -126,6 +129,7 @@ default-features = false
 [dependencies.cipher]
 version = "0.5"
 features = [
+    "zeroize",
     "block-padding",
     "alloc",
 ]
@@ -150,9 +154,11 @@ version = "1"
 
 [dependencies.hmac]
 version = "0.13"
+features = ["zeroize"]
 
 [dependencies.hybrid-array]
 version = "0.4"
+features = ["zeroize"]
 
 [dependencies.indexmap]
 version = "2"
@@ -171,6 +177,7 @@ version = "3.0"
 
 [dependencies.salsa20]
 version = "0.11"
+features = ["zeroize"]
 
 [dependencies.secrecy]
 version = "0.10.3"
@@ -189,6 +196,7 @@ optional = true
 
 [dependencies.sha2]
 version = "0.11"
+features = ["zeroize"]
 
 [dependencies.thiserror]
 version = "2"
@@ -199,6 +207,7 @@ optional = true
 
 [dependencies.twofish]
 version = "0.8"
+features = ["zeroize"]
 
 [dependencies.url]
 version = "2.2"

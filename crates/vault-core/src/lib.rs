@@ -4,6 +4,7 @@
 pub mod config;
 pub mod error;
 pub mod generator;
+pub mod github;
 pub mod key;
 pub mod merge;
 pub mod model;
@@ -13,6 +14,7 @@ pub mod store;
 pub mod totp;
 pub mod urlmatch;
 pub mod vault;
+pub mod wipe;
 
 pub use error::{Error, Result};
 pub use keepass;

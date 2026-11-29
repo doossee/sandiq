@@ -31,7 +31,10 @@ uuid = { version = "1.26.1", features = ["v4"] }
 zeroize = { version = "1.9.2", features = ["derive"] }
 
 [dev-dependencies]
+getrandom = "0.4"
+sha2 = "0.11.0"
 tempfile = "3.27.0"
+zeroize = "1.9.2"
 
 # The GitHub token lives in the OS credential store.
 [target.'cfg(target_os = "macos")'.dependencies]
