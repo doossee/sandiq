@@ -40,9 +40,19 @@ fn toggle_quick(app: &AppHandle) {
     }
     let core = app.state::<Arc<Core>>();
     if !core.is_unlocked() {
-        // locked: ask for the password in the main window first
+        // locked: ask for the password in the main window first; the unlock
+        // screen reopens search once the vault is open
         show_main(app);
-        let _ = app.emit("vault://unlock-request", json!({}));
+        let _ = app.emit("vault://unlock-request", json!({ "source": "quick" }));
+        return;
+    }
+    show_quick(app);
+}
+
+/// Shows the quick search window (the vault must be unlocked).
+pub fn show_quick(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("quick") else { return };
+    if !app.state::<Arc<Core>>().is_unlocked() {
         return;
     }
     let _ = w.center();
@@ -65,7 +75,7 @@ impl sandiq_bridge::Backend for BridgeBackend {
         let app = self.app.clone();
         let _ = self.app.run_on_main_thread(move || {
             show_main(&app);
-            let _ = app.emit("vault://unlock-request", json!({}));
+            let _ = app.emit("vault://unlock-request", json!({ "source": "browser" }));
         });
     }
     fn confirm_pairing(&self, name: &str, code: &str) -> bool {
@@ -298,8 +308,12 @@ pub fn run() {
             commands::pairings,
             commands::unpair,
             commands::install_browser_host,
+            commands::counts,
+            commands::snooze_backup,
+            commands::open_in_main,
             commands::hide_quick,
             commands::show_main,
+            commands::show_quick,
             commands::data_dir,
         ])
         .build(tauri::generate_context!())

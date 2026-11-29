@@ -1,0 +1,36 @@
+// One icon set drawn for Sandiq: 16 px grid, 1.5 px stroke, round caps (design/system.md).
+export const ICON_PATHS: Record<string, string> = {
+  search: '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/>',
+  copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/>',
+  eye: '<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>',
+  eyeOff: '<path d="M6.3 3.7A6.6 6.6 0 0 1 8 3.5c4 0 6.5 4.5 6.5 4.5a11 11 0 0 1-1.9 2.4M4.4 4.9A10.6 10.6 0 0 0 1.5 8S4 12.5 8 12.5c1.2 0 2.3-.4 3.2-1"/><path d="M6.6 6.6a2 2 0 0 0 2.8 2.8"/><path d="M2 2l12 12"/>',
+  sync: '<path d="M13.5 8a5.5 5.5 0 0 1-9.8 3.4"/><path d="M2.5 8a5.5 5.5 0 0 1 9.8-3.4"/><path d="M12.5 1.8v3h-3"/><path d="M3.5 14.2v-3h3"/>',
+  check: '<path d="M3.5 8.5 6.5 11.5 12.5 4.5"/>',
+  checkCircle: '<circle cx="8" cy="8" r="6.5"/><path d="M5.3 8.2 7.1 10l3.6-4"/>',
+  offline: '<path d="M4.6 12.5h6.9a3 3 0 0 0 .5-6 4.1 4.1 0 0 0-7.3-1.4A3.5 3.5 0 0 0 4.6 12.5z"/><path d="M2 2l12 12"/>',
+  alert: '<circle cx="8" cy="8" r="6.5"/><path d="M8 4.8v3.7"/><path d="M8 11.1v.1"/>',
+  lock: '<rect x="3.5" y="7" width="9" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>',
+  sliders: '<path d="M2 4.5h1.6M7 4.5h7"/><circle cx="5.3" cy="4.5" r="1.7"/><path d="M2 11.5h7M12.4 11.5H14"/><circle cx="10.7" cy="11.5" r="1.7"/>',
+  dice: '<rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><circle class="ico-fill" cx="5.6" cy="5.6" r="1"/><circle class="ico-fill" cx="8" cy="8" r="1"/><circle class="ico-fill" cx="10.4" cy="10.4" r="1"/>',
+  plus: '<path d="M8 3v10M3 8h10"/>',
+  trash: '<path d="M2.8 4.5h10.4"/><path d="M6.3 4.5V3h3.4v1.5"/><path d="M4.4 4.5l.6 8.6a1 1 0 0 0 1 .9h4a1 1 0 0 0 1-.9l.6-8.6"/>',
+  restore: '<path d="M3.5 6.5H10a3 3 0 0 1 0 6H6.5"/><path d="M5.8 4.2 3.5 6.5l2.3 2.3"/>',
+  clock: '<circle cx="8" cy="8" r="6.5"/><path d="M8 4.6V8l2.4 1.5"/>',
+  clip: '<path d="M11.3 6.2 6.9 10.6a1.3 1.3 0 0 1-1.8-1.8l4.9-4.9a2.6 2.6 0 0 1 3.7 3.7l-5.2 5.2a3.9 3.9 0 0 1-5.5-5.5l4.6-4.6"/>',
+  save: '<path d="M8 2.5v7.5"/><path d="M4.8 7 8 10.2 11.2 7"/><path d="M3 13.5h10"/>',
+  edit: '<path d="M10.2 2.8a1.5 1.5 0 0 1 2.1 0l.9.9a1.5 1.5 0 0 1 0 2.1L6 13l-3.3.8.8-3.3z"/>',
+  close: '<path d="M4 4l8 8M12 4l-8 8"/>',
+  folder: '<path d="M2 4.6a1.1 1.1 0 0 1 1.1-1.1h2.8l1.5 1.5h5.5A1.1 1.1 0 0 1 14 6.1v5.8a1.1 1.1 0 0 1-1.1 1.1H3.1A1.1 1.1 0 0 1 2 11.9z"/>',
+  drive: '<rect x="2" y="5" width="12" height="6" rx="1.5"/><path d="M4.5 8h3.5"/><circle class="ico-fill" cx="11.2" cy="8" r=".9"/>',
+  chevronRight: '<path d="M6 3.5 10.5 8 6 12.5"/>',
+  chevronDown: '<path d="M3.5 6 8 10.5 12.5 6"/>',
+  arrowUp: '<path d="M8 13V3.5M4 7.5l4-4 4 4"/>',
+  arrowDown: '<path d="M8 3v9.5M4 8.5l4 4 4-4"/>',
+  spinner: '<path d="M8 1.75a6.25 6.25 0 1 1-6.25 6.25" />',
+  capslock: '<path d="M8 2.5 13 8h-2.8v3H5.8V8H3z"/><path d="M5.8 13.5h4.4"/>',
+  finger: '<path d="M4.2 3.6A5.8 5.8 0 0 1 13.4 8"/><path d="M2.4 6.3A5.8 5.8 0 0 0 2.2 8v1.5"/><path d="M5 12.8A9 9 0 0 0 5.6 8a2.4 2.4 0 0 1 4.8 0"/><path d="M8 8v1.2a9.6 9.6 0 0 1-1.1 4.5"/><path d="M10.6 10.3a12 12 0 0 1-.8 3.4"/><path d="M13.6 10.2a14 14 0 0 1-.4 2"/>',
+  key: '<circle cx="5.5" cy="10.5" r="3"/><path d="M7.6 8.4 13 3"/><path d="M11 5l1.5 1.5"/>',
+  keyhole: '<circle cx="8" cy="6.5" r="2.5"/><path d="M7 8.5 6.3 13h3.4L9 8.5"/>'
+};
+
+export type IconName = keyof typeof ICON_PATHS;

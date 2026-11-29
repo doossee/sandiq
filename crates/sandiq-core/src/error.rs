@@ -27,6 +27,8 @@ pub enum Error {
     Git(String),
     #[error("GitHub: {0}")]
     GitHub(String),
+    #[error("репозиторий не найден или у входа в GitHub нет к нему доступа")]
+    RepoNotFound,
     #[error("нет сети: {0}")]
     Offline(String),
     #[error("база на сервере зашифрована другим мастер-паролем; введите пароль от неё")]

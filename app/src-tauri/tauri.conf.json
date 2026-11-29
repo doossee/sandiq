@@ -20,7 +20,8 @@
         "height": 640,
         "minWidth": 720,
         "minHeight": 480,
-        "center": true
+        "center": true,
+        "zoomHotkeysEnabled": true
       },
       {
         "label": "quick",
@@ -34,7 +35,8 @@
         "skipTaskbar": true,
         "resizable": false,
         "visible": false,
-        "center": true
+        "center": true,
+        "zoomHotkeysEnabled": true
       }
     ],
     "security": {

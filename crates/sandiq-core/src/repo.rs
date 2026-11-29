@@ -77,7 +77,7 @@ fn map_net_error(e: git2::Error, tried_auth: bool) -> Error {
         return Error::GitHub("нет доступа к репозиторию: войдите в GitHub заново".into());
     }
     if msg.contains("not found") && msg.contains("repository") || msg.contains("404") {
-        return Error::GitHub("репозиторий не найден или нет доступа".into());
+        return Error::RepoNotFound;
     }
     match e.class() {
         ErrorClass::Net | ErrorClass::Ssl | ErrorClass::Os | ErrorClass::Http => Error::Offline(e.message().to_string()),

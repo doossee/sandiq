@@ -7,7 +7,7 @@ import { readFileSync, existsSync, statSync } from "node:fs";
 import { join, extname } from "node:path";
 
 const dist = new URL("../dist/", import.meta.url).pathname;
-const mock = readFileSync(new URL("./mock-tauri.js", import.meta.url), "utf8");
+const mockFile = new URL("./mock-tauri.js", import.meta.url);
 const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml" };
 const port = Number(process.argv[2] || 4173);
 
@@ -15,7 +15,7 @@ createServer((req, res) => {
   const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
   if (path === "/__mock-tauri.js") {
     res.writeHead(200, { "content-type": types[".js"] });
-    return res.end(mock);
+    return res.end(readFileSync(mockFile, "utf8")); // read per request: edits show up without a restart
   }
   const file = join(dist, path === "/" ? "index.html" : path);
   if (!file.startsWith(dist) || !existsSync(file) || statSync(file).isDirectory()) {

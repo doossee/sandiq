@@ -26,6 +26,7 @@ GitHub, Telegram; many come from KeePassXC. — **told** (role) / product list *
 ## Devices and conditions
 macOS desktop first, keyboard and trackpad, keyboard-first in the quick search. Linux builds later. — **told** (spec 2.4)
 Windows: main 980 × 640, minimum 720 × 480; quick search 640 × 420, no frame, always on top, closes on blur.
+Both windows allow ⌘+ / ⌘− zoom (`zoomHotkeysEnabled`).
 — **found** `app/src-tauri/tauri.conf.json`. Review widths: 720, 980 and 1280 for the main window; 640 for quick search.
 No phones (the mobile story is KeePassDX / KeePassium on the same file). — **told** (spec 2.4)
 
@@ -39,31 +40,30 @@ WCAG 2.2 AA. — **assumed** (default; nothing in CI). Screen reader: VoiceOver.
 ## Platforms and design system
 Tauri 2 webview (WebKit on macOS) + Svelte 5. — **found** `app/package.json`, `app/src-tauri/Cargo.toml`
 Own components, no library: Welcome, Unlock, Main (list + detail), EntryView, EntryEdit, Generator, Settings,
-GitHubConnect, PairingDialog, NewPasswordDialog, Quick. — **found** `app/src/`
-Fonts: system stack (`-apple-system`, `BlinkMacSystemFont`, `Segoe UI`, `Roboto`), mono `ui-monospace, SF Mono, Menlo`.
-Body 14 px, line-height 1.45. Themes: light and dark, following the system (`prefers-color-scheme`); no in-app switch.
-— **found** `app/src/styles.css`
+GitHubConnect, Dialog (shared accessible modal), PairingDialog, NewPasswordDialog, Quick, Icon (one 16 px stroke set).
+— **found** `app/src/`
+Visual system: `design/system.md` (roles, type 12 / 14 / 18 / 24, 4 px spacing, controls 28 px, fields 32 px,
+radii 4 / 6 / 10). Fonts: system stack, mono `ui-monospace, SF Mono, Menlo`. Themes: light and dark, following the
+system (`prefers-color-scheme`); no in-app switch. — **found** `app/src/styles.css`
 
-| Role | Light | Dark | Source |
+| Role | Light | Dark | Token |
 |---|---|---|---|
-| background | #f6f7f9 | #15171b | `styles.css --bg` |
-| surface | #ffffff | #1d2026 | `--panel` |
-| surface 2 | #f0f2f5 | #252931 | `--panel-2` |
-| text | #1c1f24 | #e8eaed | `--text` |
-| secondary text | #6a717c | #9aa1ab | `--muted` |
-| border | #dde1e6 | #333842 | `--border` |
-| accent / button | #2b5ea8 on #fff | #5b8fd8 on #0e1116 | `--accent`, `--accent-text` |
-| accent soft (selection) | #e6eef9 | #23324a | `--accent-soft` |
-| danger | #b3261e | #f2827a | `--danger` |
-| warning surface | #fff4d6 | #3a3320 | `--warn-soft` |
-| focus ring | #6a9be0 | #7aa7e6 | `--focus` |
+| content surface | #ffffff | #1c1d21 | `--surface-content` |
+| sidebar / footer | #f4f5f7 | #232529 | `--surface-side` |
+| hover / pressed | #e9ebef / #dfe2e7 | #2e3136 / #383b41 | `--surface-hover`, `--surface-pressed` |
+| text | #1b1e23 | #e9ebee | `--text-primary` |
+| secondary text | #5d6470 | #a4abb6 | `--text-secondary` |
+| divider | #e2e4e8 | #34373d | `--line-divider` |
+| field / control border | #848b96 | #737b87 | `--line-control` |
+| accent fill (primary button, selected row) | #2a5db0 | #3b6fca | `--accent-fill` |
+| accent text (links) | #2a5db0 | #8db4f2 | `--accent-text` |
+| focus ring | #2a5db0 | #8db4f2 | `--focus` |
+| danger / warning / success | #b42318 / #8a5300 / #22703a | #f59b92 / #e8b85c / #7fcf98 | `--danger`, `--warning`, `--success` |
 
-Radius 8 / 6 px. No spacing scale. — **found** `styles.css`
-
-Open contrast issues (measured on the tokens, WCAG 1.4.3 / 1.4.11):
-- secondary text on surface 2, light: 4.39 : 1 (needs 4.5);
-- text-field border on surface: 1.31 : 1 light, 1.39 : 1 dark (needs 3 : 1 for the field boundary);
-- focus ring on surface, light: 2.85 : 1 (needs 3 : 1).
+Contrast: the three issues open before the redesign (secondary text on hover surface, field borders, focus ring) are
+closed; `measure.mjs` finds 0 text-contrast failures at 320–1280 px in both themes. — **found** (review after the redesign)
+Known measurement artefact: fields wrapped in `.field` (search, unlock, quick search) draw their border and focus ring
+on the wrapper, so `measure.mjs` reports "field boundary 0:1" and "no visible focus" for the bare input.
 
 ## Brand
 Name Sandiq (Uzbek for "chest"). App icon: white keyhole on a blue rounded square. Nothing is fixed: the icon and the
@@ -80,6 +80,9 @@ feel); KeePassXC (what many users come from: list of entries, details on the rig
 - Fill and copy only on a user action; nothing secret on screen or disk unless asked. — **told** (spec 4.5, 5)
 
 ## Decisions already taken
+- Hover tips stay pointer-transparent and are dismissed with Esc: a hoverable tip over the next row would take the
+  click meant for that row's copy button (wrong secret copied). Trade-off against WCAG 1.4.13 "hoverable", taken on
+  purpose by the implementer; the owner has not confirmed it yet. — **assumed**
 - Quick search keys: ⌥Space opens; Enter copies the password, ⌘Enter the login, ⌘T the 2FA code. — **told** (spec 4.2)
 - Clipboard is cleared after 30 s, only if it still holds what Sandiq copied. — **told** (spec 4.2)
 - Auto-lock after 10 minutes, on sleep and screen lock. — **told** (spec 4.1)

@@ -1,60 +1,139 @@
-// Fake Tauri IPC for looking at the UI in a plain browser (tests only).
+// Fake Tauri IPC for looking at the UI in a plain browser (tests and design review only).
+// URL parameters:
+//   state=welcome|locked|main|quick   window=main|quick
+//   data=long|empty   status=offline|error|auth|none   backup=0   bin=1 (two entries already in the bin)
+//   reason=inactivity|sleep|screen-locked|manual   touch=none|expired|ok (ok: Touch ID unlocks; default: prompt is cancelled)
+//   status=repo (repository not found)   copyfail=1 (copying fails)   backupfail=1 (backup fails)
 (() => {
   const params = new URLSearchParams(location.search);
   const state = {
     initialized: params.get("state") !== "welcome",
     unlocked: params.get("state") === "main" || params.get("state") === "quick",
+    snoozed: params.get("backup") === "0",
+    remote: params.get("status") === "none" ? null : "owner/vault",
+    settings: { autolock_minutes: 10, clipboard_seconds: 30, sync_interval_minutes: 5 },
+    device: "MacBook Pro",
+    github: true,
   };
+  const wait = (ms, v) => new Promise((r) => setTimeout(() => r(v), ms));
+  const day = (d) => `2026-11-${String(d).padStart(2, "0")}T10:00:00`;
   const entries = [
-    { id: "a1", title: "GitHub", username: "octo", urls: ["https://github.com/login"], tags: ["dev"], group: ["Work"], has_password: true, has_otp: true, attachments: [{ name: "recovery-codes.txt", size: 312 }], in_trash: false, modified: "2026-11-28T09:12:00" },
-    { id: "a2", title: "Google", username: "me@gmail.com", urls: ["https://accounts.google.com"], tags: [], group: [], has_password: true, has_otp: false, attachments: [], in_trash: false, modified: "2026-11-20T18:01:00" },
-    { id: "a3", title: "Example admin", username: "admin", urls: ["https://app.example.uz"], tags: ["work"], group: ["Work"], has_password: true, has_otp: false, attachments: [{ name: ".env", size: 1840 }], in_trash: false, modified: "2026-11-25T10:00:00" },
-    { id: "a4", title: "Hetzner", username: "root", urls: ["https://console.hetzner.cloud"], tags: ["servers"], group: ["Work", "Servers"], has_password: true, has_otp: true, attachments: [], in_trash: false, modified: "2026-10-02T08:00:00" },
-    { id: "a5", title: "Сбербанк", username: "ivan", urls: ["https://online.sberbank.ru"], tags: ["банк"], group: [], has_password: true, has_otp: false, attachments: [], in_trash: false, modified: "2026-09-11T12:00:00" },
+    { id: "a1", title: "GitHub", username: "octo", urls: ["https://github.com/login"], tags: ["dev"], group: ["Work"], has_password: true, has_otp: true, attachments: [{ name: "recovery-codes.txt", size: 312 }], in_trash: false, trashed_at: null, modified: "2026-11-28T09:12:00" },
+    { id: "a2", title: "Google", username: "me@gmail.com", urls: ["https://accounts.google.com"], tags: [], group: [], has_password: true, has_otp: false, attachments: [], in_trash: false, trashed_at: null, modified: "2026-11-20T18:01:00" },
+    { id: "a3", title: "Example admin", username: "admin", urls: ["https://app.example.uz"], tags: ["work"], group: ["Work"], has_password: true, has_otp: false, attachments: [{ name: ".env", size: 1840 }], in_trash: false, trashed_at: null, modified: "2026-11-25T10:00:00" },
+    { id: "a4", title: "Hetzner", username: "root", urls: ["https://console.hetzner.cloud"], tags: ["servers"], group: ["Work", "Servers"], has_password: true, has_otp: true, attachments: [], in_trash: false, trashed_at: null, modified: "2026-10-02T08:00:00" },
+    { id: "a5", title: "Сбербанк", username: "ivan", urls: ["https://online.sberbank.ru"], tags: ["банк"], group: [], has_password: true, has_otp: false, attachments: [], in_trash: false, trashed_at: null, modified: "2026-09-11T12:00:00" },
   ];
-  // worst-case and empty data: ?data=long | ?data=empty
-  if (params.get("data") === "long") {
-    entries.unshift(
-      { id: "l1", title: "Корпоративный портал отдела закупок и логистики — тестовый стенд", username: "very.long.username+billing-notifications@example-company.example", urls: ["https://procurement-portal.internal.example-company.example/auth/sso/login?redirect=dashboard"], tags: ["работа", "закупки", "стенд"], group: ["Работа", "Отдел закупок", "Стенды"], has_password: true, has_otp: true, attachments: [{ name: "очень-длинное-имя-файла-с-ключами-восстановления-доступа.txt", size: 48213 }], in_trash: false, modified: "2026-11-27T21:40:00" },
+  if (params.get("bin") === "1") {
+    entries.push(
+      { id: "t1", title: "Old forum", username: "ivan_1999", urls: ["https://forum.example.org"], tags: [], group: [], has_password: true, has_otp: false, attachments: [], in_trash: true, trashed_at: day(20), modified: day(20) },
+      { id: "t2", title: "Dropbox", username: "me@gmail.com", urls: ["https://dropbox.com"], tags: [], group: [], has_password: true, has_otp: true, attachments: [], in_trash: true, trashed_at: day(3), modified: day(3) },
     );
-    for (let i = 0; i < 40; i++) entries.push({ id: "g" + i, title: "Сервис " + (i + 1), username: "user" + i + "@example.com", urls: ["https://service" + i + ".example.com"], tags: [], group: [], has_password: true, has_otp: i % 5 === 0, attachments: [], in_trash: false, modified: "2026-10-01T10:00:00" });
+  }
+  // worst-case and empty data
+  if (params.get("data") === "long") {
+    entries.unshift({ id: "l1", title: "Корпоративный портал отдела закупок и логистики — тестовый стенд", username: "very.long.username+billing-notifications@example-company.example", urls: ["https://procurement-portal.internal.example-company.example/auth/sso/login?redirect=dashboard"], tags: ["работа", "закупки", "стенд"], group: ["Работа", "Отдел закупок", "Стенды"], has_password: true, has_otp: true, attachments: [{ name: "очень-длинное-имя-файла-с-ключами-восстановления-доступа.txt", size: 48213 }], in_trash: false, trashed_at: null, modified: "2026-11-27T21:40:00" });
+    for (let i = 0; i < 40; i++) entries.push({ id: "g" + i, title: "Сервис " + (i + 1), username: "user" + i + "@example.com", urls: ["https://service" + i + ".example.com"], tags: [], group: [], has_password: true, has_otp: i % 5 === 0, attachments: [], in_trash: false, trashed_at: null, modified: "2026-10-01T10:00:00" });
   }
   if (params.get("data") === "empty") entries.length = 0;
+
   const statusParam = params.get("status");
   const status =
-    statusParam === "offline" ? { text: "Нет сети — 3 изменения ждут", pending: 3, offline: true, error: null }
-    : statusParam === "error" ? { text: "Ошибка: нет доступа к репозиторию: войдите в GitHub заново", pending: 1, offline: false, error: "нет доступа к репозиторию: войдите в GitHub заново" }
-    : { text: "Синхронизировано 2 мин назад", pending: 0, offline: false, error: null };
-  const data = {
-    a1: { title: "GitHub", username: "octo", password: "x$$9%[r_?[rHa#Q8@[%w", urls: ["https://github.com/login", "api.github.com"], notes: "Аккаунт для работы.\nКоды восстановления — во вложении.", tags: ["dev"], fields: [{ name: "Recovery", value: "1111 2222", protected: true }, { name: "Account id", value: "42", protected: false }], otp: "otpauth://totp/GitHub:octo?secret=JBSWY3DPEHPK3PXP" },
+    statusParam === "offline" ? { text: "Нет сети — 3 изменения ждут", pending: 3, offline: true, error: null, error_kind: "offline", remote: true }
+    : statusParam === "error" ? { text: "Ошибка синхронизации", pending: 1, offline: false, error: "сервер GitHub ответил 502, попробуйте позже", error_kind: "other", remote: true }
+    : statusParam === "auth" ? { text: "Ошибка синхронизации", pending: 2, offline: false, error: "GitHub: нет доступа к репозиторию owner/vault — войдите заново", error_kind: "auth", remote: true }
+    : statusParam === "repo" ? { text: "Ошибка синхронизации", pending: 1, offline: false, error: "репозиторий не найден или у входа в GitHub нет к нему доступа", error_kind: "repo", remote: true }
+    : statusParam === "none" ? { text: "Синхронизация не настроена", pending: 0, offline: false, error: null, error_kind: null, remote: false }
+    : { text: "Синхронизировано 2 мин назад", pending: 0, offline: false, error: null, error_kind: null, remote: true, last_sync: "2026-11-29T09:58:00" };
+
+  const base = {
+    a1: { password: "x$$9%[r_?[rHa#Q8@[%w", urls: ["https://github.com/login", "api.github.com"], notes: "Аккаунт для работы.\nКоды восстановления — во вложении.", fields: [{ name: "Recovery", value: "1111 2222", protected: true }, { name: "Account id", value: "42", protected: false }], otp: "otpauth://totp/GitHub:octo?secret=JBSWY3DPEHPK3PXP" },
   };
+  const dataOf = (e) => {
+    const b = base[e.id] || {};
+    return { title: e.title, username: e.username, password: b.password || "Tr0ub4dor&3-" + e.id, urls: b.urls || e.urls, notes: b.notes || "", tags: e.tags, fields: b.fields || [], otp: e.has_otp ? b.otp || base.a1.otp : "" };
+  };
+  const touch = params.get("touch");
+  const match = (e, q) => (e.title + " " + e.username + " " + e.urls.join(" ") + " " + e.tags.join(" ")).toLowerCase().includes(q.toLowerCase());
+
   const listeners = {};
   const callbacks = {};
   let nextCb = 1;
+  const emit = (event, payload) => (listeners[event] || []).forEach((id) => callbacks[id] && callbacks[id]({ event, payload, id }));
   const handlers = {
     app_info: () => ({
-      initialized: state.initialized, unlocked: state.unlocked, touch_id_available: true, quick_unlock: true, quick_unlock_usable: true,
-      device_name: "MacBook Pro", remote: "owner/vault", github_connected: true, github_client_id: "Iv23liExample",
-      backup_due: params.get("backup") !== "0", status,
-      settings: { autolock_minutes: 10, clipboard_seconds: 30, sync_interval_minutes: 5 },
+      initialized: state.initialized, unlocked: state.unlocked,
+      touch_id_available: touch !== "none", quick_unlock: touch !== "none", quick_unlock_usable: touch !== "expired" && touch !== "none",
+      device_name: state.device, remote: state.remote, github_connected: state.github, github_client_id: "Iv23liExample",
+      backup_due: !state.snoozed, last_backup: "2026-10-12T10:00:00", last_backup_path: null,
+      lock_reason: params.get("reason") || "inactivity", trash_days: 30, status,
+      settings: state.settings,
       db_file: "/Users/me/Library/Application Support/Sandiq/repo/vault.kdbx",
     }),
-    entries: (a) => a.query ? entries.filter((e) => (e.title + e.username + e.urls.join()).toLowerCase().includes(a.query.toLowerCase())) : entries,
-    recent: () => entries.slice(0, 3),
+    entries: (a) => entries.filter((e) => e.in_trash === !!a.trash && (!a.query || match(e, a.query))),
+    recent: () => entries.filter((e) => !e.in_trash).slice(0, 3),
+    counts: () => ({ all: entries.filter((e) => !e.in_trash).length, trash: entries.filter((e) => e.in_trash).length }),
     entry: (a) => {
       const summary = entries.find((e) => e.id === a.id);
-      return { summary, data: data[a.id] || { ...data.a1, title: summary.title, username: summary.username, urls: summary.urls, tags: summary.tags, otp: summary.has_otp ? data.a1.otp : "" } };
+      return { summary, data: dataOf(summary) };
     },
-    unlock: (a) => { if (a.password !== "correct horse battery staple tavern") throw "неверный мастер-пароль или файл повреждён"; state.unlocked = true; return null; },
+    save_entry: (a) => {
+      const id = a.id || "n" + Date.now();
+      const e = entries.find((x) => x.id === id);
+      const s = { title: a.data.title, username: a.data.username, urls: a.data.urls, tags: a.data.tags, has_otp: !!a.data.otp, has_password: !!a.data.password, modified: new Date().toISOString().slice(0, 19) };
+      if (e) Object.assign(e, s);
+      else entries.unshift({ id, group: [], attachments: [], in_trash: false, trashed_at: null, ...s });
+      emit("vault://changed", {});
+      return id;
+    },
+    delete_entry: (a) => {
+      const i = entries.findIndex((x) => x.id === a.id);
+      if (i < 0) return null;
+      if (entries[i].in_trash) entries.splice(i, 1);
+      else Object.assign(entries[i], { in_trash: true, trashed_at: new Date().toISOString().slice(0, 19) });
+      return null;
+    },
+    restore_entry: (a) => {
+      const e = entries.find((x) => x.id === a.id);
+      if (e) Object.assign(e, { in_trash: false, trashed_at: null });
+      return null;
+    },
+    unlock: (a) => {
+      if (a.password !== "correct horse battery staple tavern") throw "неверный мастер-пароль или файл повреждён";
+      state.unlocked = true;
+      return null;
+    },
+    unlock_touch_id: () => {
+      if (touch !== "ok") throw "Touch ID отменён";
+      state.unlocked = true;
+      return null;
+    },
+    lock: () => { state.unlocked = false; emit("vault://locked", { reason: "manual" }); return null; },
+    copy_field: () => { if (params.get("copyfail")) throw "буфер обмена занят другим приложением"; return 30; },
+    copy_text: () => { if (params.get("copyfail")) throw "буфер обмена занят другим приложением"; return 30; },
+    "plugin:dialog|open": () => "/Volumes/USB",
+    backup: () => wait(1200).then(() => { if (params.get("backupfail")) throw "на флешке нет места"; return "/Volumes/USB/vault-2026-11-29.kdbx"; }),
+    update_settings: (a) => {
+      const { device_name, ...rest } = a.patch;
+      if (device_name) state.device = device_name;
+      Object.assign(state.settings, rest);
+      return null;
+    },
+    set_remote: (a) => { state.remote = a.repo; return null; },
+    github_logout: () => { state.github = false; return null; },
     totp_code: () => ({ code: "426339", remaining: 17, period: 30 }),
     generate: (a) => a.req.kind === "passphrase" ? { password: "plank-oxidize-sushi-rumble-tavern", bits: 64.6 } : { password: "k7#Rq!vZ2m@Tn9$xWp4L", bits: 129 },
-    check_master_password: (a) => (a.password.length >= 16 ? null : "слабый мастер-пароль: нужно не меньше 5 случайных слов или 16 символов"),
+    check_master_password: (a) => (a.password.length >= 16 ? null : "Слишком короткий: нужно не меньше 5 случайных слов или 16 символов."),
     status: () => status,
+    sync_now: () => new Promise((r) => setTimeout(() => r(null), 600)),
+    snooze_backup: () => { state.snoozed = true; return null; },
     history: () => [
       { index: 0, modified: "2026-11-20T10:00:00", title: "GitHub", username: "octo", password_differs: true },
       { index: 1, modified: "2026-08-01T10:00:00", title: "GitHub", username: "octo", password_differs: true },
     ],
+    history_version: () => ({ ...dataOf(entries[0]), password: "old-Passw0rd-2025" }),
     pairings: () => [{ client_id: "c1", name: "Chrome на MacBook", created: "1764400000" }],
+    github_repos: () => ["owner/vault", "owner/dotfiles"],
     "plugin:event|listen": (a) => { (listeners[a.event] ||= []).push(a.handler); return a.handler; },
     "plugin:event|unlisten": () => null,
   };
@@ -69,5 +148,5 @@
     },
   };
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
-  window.__mockEmit = (event, payload) => (listeners[event] || []).forEach((id) => callbacks[id] && callbacks[id]({ event, payload, id }));
+  window.__mockEmit = emit;
 })();

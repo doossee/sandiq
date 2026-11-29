@@ -60,6 +60,8 @@ pub struct Core {
     next_pairing: AtomicU64,
     /// Serialises network sync runs.
     sync_running: Mutex<()>,
+    /// Why the vault was last locked ("inactivity", "sleep", "screen-locked", "manual", "quit").
+    lock_reason: Mutex<Option<String>>,
 }
 
 pub fn err(e: impl std::fmt::Display) -> String {
@@ -90,6 +92,7 @@ impl Core {
             pairing_waiters: Mutex::new(HashMap::new()),
             next_pairing: AtomicU64::new(1),
             sync_running: Mutex::new(()),
+            lock_reason: Mutex::new(None),
         })
     }
 
@@ -253,10 +256,12 @@ impl Core {
                     "pending": s.pending,
                     "offline": s.offline,
                     "error": s.last_error,
+                    "error_kind": s.last_error_kind,
                     "remote": s.remote_configured,
+                    "last_sync": s.last_sync,
                 })
             }
-            None => json!({"text": "Заблокировано", "pending": 0, "offline": false, "error": null}),
+            None => json!({"text": "Заблокировано", "pending": 0, "offline": false, "error": null, "error_kind": null}),
         }
     }
 
@@ -290,7 +295,22 @@ impl Core {
     }
 
     /// Locks: saves, forgets the key and the decrypted data, clears our clipboard.
+    pub fn lock_reason(&self) -> Option<String> {
+        self.lock_reason.lock().unwrap().clone()
+    }
+
+    /// Entries outside and inside the recycle bin.
+    pub fn counts(&self) -> (usize, usize) {
+        self.with(|v| {
+            let all = model::list_entries(v.db(), true);
+            let trash = all.iter().filter(|s| s.in_trash).count();
+            Ok((all.len() - trash, trash))
+        })
+        .unwrap_or((0, 0))
+    }
+
     pub fn lock(&self, reason: &str) {
+        *self.lock_reason.lock().unwrap() = Some(reason.to_string());
         let vault = self.vault().take();
         if let Some(mut v) = vault {
             let _ = v.save();
@@ -461,7 +481,7 @@ impl Core {
         self.with(|v| {
             let db = v.db();
             Ok(match query.map(str::trim).filter(|q| !q.is_empty()) {
-                Some(q) => search::search(db, q, 100)
+                Some(q) => search::search_in(db, q, 100, if trash { search::Scope::Trash } else { search::Scope::Active })
                     .into_iter()
                     .filter_map(|h| model::summarize(db, h.id))
                     .collect(),

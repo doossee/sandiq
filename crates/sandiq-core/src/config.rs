@@ -185,8 +185,14 @@ pub struct State {
     pub last_sync: Option<DateTime<Utc>>,
     pub last_attempt: Option<DateTime<Utc>>,
     pub last_error: Option<String>,
+    /// "auth", "offline", "key", "other": lets the UI offer the right fix.
+    pub last_error_kind: Option<String>,
     pub offline: bool,
     pub last_backup: Option<DateTime<Utc>>,
+    /// Where the last verified backup was written.
+    pub last_backup_path: Option<String>,
+    /// "Later" on the backup reminder: do not remind before this time.
+    pub backup_snoozed_until: Option<DateTime<Utc>>,
     pub last_purge: Option<DateTime<Utc>>,
 }
 

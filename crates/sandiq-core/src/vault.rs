@@ -54,6 +54,8 @@ pub struct SyncStatus {
     pub pending: usize,
     pub offline: bool,
     pub last_error: Option<String>,
+    /// "auth", "offline", "key", "other".
+    pub last_error_kind: Option<String>,
     pub unsaved: bool,
 }
 
@@ -646,6 +648,7 @@ impl Vault {
             pending: if self.settings.remote.is_some() { pending } else { 0 },
             offline: state.offline,
             last_error: state.last_error,
+            last_error_kind: state.last_error_kind,
             unsaved: self.dirty,
         }
     }
@@ -711,6 +714,8 @@ impl Vault {
         store::verify(&copy, &self.key, &self.db).map_err(|_| Error::VerifyFailed)?;
         let mut state = State::load(&self.paths);
         state.last_backup = Some(Utc::now());
+        state.last_backup_path = Some(target.display().to_string());
+        state.backup_snoozed_until = None;
         state.save(&self.paths)?;
         log_event(&self.paths, "backup written and verified");
         Ok(target)
@@ -718,10 +723,20 @@ impl Vault {
 
     pub fn backup_due(&self) -> bool {
         let state = State::load(&self.paths);
+        if state.backup_snoozed_until.map(|t| Utc::now() < t).unwrap_or(false) {
+            return false;
+        }
         state
             .last_backup
             .map(|t| Utc::now() - t > chrono::Duration::days(self.settings.backup_reminder_days))
             .unwrap_or(true)
+    }
+
+    /// "Later" on the backup reminder.
+    pub fn snooze_backup_reminder(&self, days: i64) -> Result<()> {
+        let mut state = State::load(&self.paths);
+        state.backup_snoozed_until = Some(Utc::now() + chrono::Duration::days(days.max(1)));
+        state.save(&self.paths)
     }
 }
 
@@ -740,12 +755,14 @@ pub fn record_sync_result(paths: &Paths, result: &Result<SyncOutcome>) {
         Ok(SyncOutcome::Offline { .. }) => {
             state.offline = true;
             state.last_error = None;
+            state.last_error_kind = None;
             log_event(paths, "sync: offline, changes queued");
         }
         Ok(SyncOutcome::NoRemote) => {}
         Ok(outcome) => {
             state.offline = false;
             state.last_error = None;
+            state.last_error_kind = None;
             state.last_sync = Some(Utc::now());
             let kind = match outcome {
                 SyncOutcome::Pushed { .. } => "pushed",
@@ -758,6 +775,16 @@ pub fn record_sync_result(paths: &Paths, result: &Result<SyncOutcome>) {
         Err(e) => {
             state.offline = false;
             state.last_error = Some(e.to_string());
+            state.last_error_kind = Some(
+                match e {
+                    Error::GitHub(_) => "auth",
+                    Error::RepoNotFound => "repo",
+                    Error::Offline(_) => "offline",
+                    Error::RemoteKeyMismatch => "key",
+                    _ => "other",
+                }
+                .to_string(),
+            );
             log_event(paths, &format!("sync error: {}", error_kind(e)));
         }
     }
@@ -776,6 +803,7 @@ fn error_kind(e: &Error) -> &'static str {
     match e {
         Error::Offline(_) => "offline",
         Error::GitHub(_) => "github access",
+        Error::RepoNotFound => "repo not found",
         Error::Git(_) => "git",
         Error::RemoteKeyMismatch => "remote key mismatch",
         Error::VerifyFailed => "verify failed",

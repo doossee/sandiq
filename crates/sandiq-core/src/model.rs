@@ -70,6 +70,8 @@ pub struct EntrySummary {
     pub has_otp: bool,
     pub attachments: Vec<AttachmentInfo>,
     pub in_trash: bool,
+    /// When it was moved to the recycle bin (None outside the bin).
+    pub trashed_at: Option<NaiveDateTime>,
     pub modified: Option<NaiveDateTime>,
 }
 
@@ -553,6 +555,7 @@ pub fn summarize(db: &Database, id: EntryId) -> Option<EntrySummary> {
         has_otp: crate::totp::otp_uri_of(&e).is_some(),
         attachments: attachments_of(db, &e),
         in_trash: is_in_trash(db, parent),
+        trashed_at: if is_in_trash(db, parent) { e.times.location_changed } else { None },
         modified: e.times.last_modification,
     })
 }

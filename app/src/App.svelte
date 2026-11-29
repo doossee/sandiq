@@ -7,16 +7,20 @@
   import Main from "./components/Main.svelte";
   import PairingDialog from "./components/PairingDialog.svelte";
   import NewPasswordDialog from "./components/NewPasswordDialog.svelte";
+  import Icon from "./components/Icon.svelte";
 
   let info = $state<AppInfo | null>(null);
   let loadError = $state("");
   let pairing = $state<{ request: number; name: string; code: string } | null>(null);
   let askNewPassword = $state(false);
+  // why the unlock screen was brought up from outside (⌥Space, the browser)
+  let unlockSource = $state<"quick" | "browser" | null>(null);
 
   async function refresh() {
     try {
       info = await api.info();
       loadError = "";
+      if (info.unlocked) unlockSource = null;
     } catch (e) {
       loadError = errorText(e);
     }
@@ -25,11 +29,15 @@
   onMount(() => {
     refresh();
     const subs = [
-      on("vault://locked", (p: { reason: string }) => {
+      on("vault://locked", () => {
+        unlockSource = null;
         refresh();
-        if (p.reason === "inactivity") toast("Заблокировано после бездействия");
       }),
       on("vault://unlocked", () => refresh()),
+      on("vault://unlock-request", (p: { source?: "quick" | "browser" }) => {
+        unlockSource = p?.source ?? null;
+        refresh();
+      }),
       on("vault://warning", (p: { message: string }) => toast(p.message, "error", 8000)),
       on("vault://pairing", (p: { request: number; name: string; code: string }) => (pairing = p)),
       on("vault://remote-key-changed", () => (askNewPassword = true)),
@@ -39,13 +47,15 @@
 </script>
 
 {#if loadError}
-  <div class="center-screen"><div class="error">{loadError}</div></div>
+  <div class="center-screen" role="alert"><p class="error"><Icon name="alert" /><span>Не удалось запустить Sandiq: {loadError}</span></p></div>
 {:else if !info}
-  <div class="center-screen muted">Загрузка…</div>
+  <div class="center-screen secondary" role="status">Загрузка…</div>
 {:else if !info.initialized}
   <Welcome {info} onDone={refresh} />
 {:else if !info.unlocked}
-  <Unlock {info} onDone={refresh} />
+  {#key unlockSource}
+    <Unlock {info} source={unlockSource} onDone={refresh} />
+  {/key}
 {:else}
   <Main {info} onChanged={refresh} />
 {/if}
@@ -54,8 +64,9 @@
   <PairingDialog
     request={pairing}
     onAnswer={async (accept) => {
-      if (pairing) await api.pairingAnswer(pairing.request, accept);
+      const p = pairing;
       pairing = null;
+      if (p) await api.pairingAnswer(p.request, accept).catch((e) => toast(errorText(e), "error"));
     }}
   />
 {/if}
@@ -66,6 +77,8 @@
 
 <div class="toasts" aria-live="polite">
   {#each toasts as t (t.id)}
-    <div class="toast" class:error={t.kind === "error"}>{t.text}</div>
+    <div class="note" class:is-alert={t.kind === "error"}>
+      <Icon name={t.kind === "error" ? "alert" : "checkCircle"} /><span>{t.text}</span>
+    </div>
   {/each}
 </div>

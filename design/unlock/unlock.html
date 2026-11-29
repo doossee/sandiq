@@ -1,0 +1,399 @@
+<!doctype html>
+<!-- Sandiq, unlock screen (main window, 980 x 640). States: ?state=default|wrong|caps|busy|notouch|expired|quick|offline|error. Correct password in this prototype: correct horse battery staple
+     Self-contained: system fonts, inline SVG, no libraries. Tokens are CSS custom properties (see ../system.md).
+     Light and dark follow prefers-color-scheme. Fictional data. -->
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sandiq — разблокировка</title>
+<style>
+/* ==== Sandiq — visual system (see design/system.md). Roles, not numbers. ==== */
+:root {
+  color-scheme: light dark;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* type: 12 / 14 / 18 / 24 */
+  --text-caption: 12px;  --lh-caption: 16px;
+  --text-body: 14px;     --lh-body: 20px;
+  --text-lead: 18px;     --lh-lead: 24px;
+  --text-title: 24px;    --lh-title: 30px;
+  --weight-regular: 400; --weight-medium: 500; --weight-strong: 600;
+
+  /* space: 4 px base */
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-12: 48px;
+
+  /* shape and size */
+  --radius-small: 4px; --radius-control: 6px; --radius-panel: 10px;
+  --control-h: 28px; --field-h: 32px; --toolbar-h: 44px;
+
+  /* light theme */
+  --surface-content: #ffffff;
+  --surface-side: #f4f5f7;
+  --surface-hover: #e9ebef;
+  --surface-pressed: #dfe2e7;
+  --surface-overlay: #ffffff;
+  --text-primary: #1b1e23;
+  --text-secondary: #5d6470;
+  --line-divider: #e2e4e8;
+  --line-control: #848b96;
+  --accent-fill: #2a5db0;
+  --accent-fill-hover: #234f97;
+  --on-accent: #ffffff;
+  --on-accent-secondary: #dfe7f6;
+  --accent-text: #2a5db0;
+  --accent-soft: #dbe5f6;
+  --focus: #2a5db0;
+  --danger: #b42318;   --danger-soft: #fdecea;
+  --warning: #8a5300;  --warning-soft: #fdf3dc;
+  --success: #22703a;  --success-soft: #e4f3e8;
+  --match: #fff0b3;
+  --shadow-overlay: 0 6px 24px rgba(20, 24, 31, .14), 0 1px 3px rgba(20, 24, 31, .10);
+
+  --motion-fast: 120ms; --motion: 180ms; --ease: cubic-bezier(.2, .7, .3, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface-content: #1c1d21;
+    --surface-side: #232529;
+    --surface-hover: #2e3136;
+    --surface-pressed: #383b41;
+    --surface-overlay: #2b2d32;
+    --text-primary: #e9ebee;
+    --text-secondary: #a4abb6;
+    --line-divider: #34373d;
+    --line-control: #737b87;
+    --accent-fill: #3b6fca;
+    --accent-fill-hover: #4579d4;
+    --on-accent: #ffffff;
+    --on-accent-secondary: #ffffff;
+    --accent-text: #8db4f2;
+    --accent-soft: #2b3a55;
+    --focus: #8db4f2;
+    --danger: #f59b92;   --danger-soft: #3d2221;
+    --warning: #e8b85c;  --warning-soft: #3a2e18;
+    --success: #7fcf98;  --success-soft: #1f3426;
+    --match: #574a14;
+    --shadow-overlay: 0 6px 24px rgba(0, 0, 0, .45), 0 0 0 1px rgba(255, 255, 255, .06);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-fast: 0ms; --motion: 0ms; }
+}
+
+/* ==== base ==== */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--surface-content);
+  color: var(--text-primary);
+  font: var(--weight-regular) var(--text-body)/var(--lh-body) var(--font);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+button, input, textarea { font: inherit; color: inherit; }
+h1, h2, h3, p, ul, ol, dl, dd { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+.mono { font-family: var(--mono); font-variant-ligatures: none; }
+.num { font-variant-numeric: tabular-nums; }
+.secondary { color: var(--text-secondary); }
+.caption { font-size: var(--text-caption); line-height: var(--lh-caption); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.ico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; display: block; }
+.ico-fill { fill: currentColor; stroke: none; }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+mark { background: var(--match); color: var(--text-primary); border-radius: 2px; }
+
+/* ==== buttons ==== */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: var(--control-h); padding: 0 var(--space-3);
+  border: 1px solid var(--line-control); border-radius: var(--radius-control);
+  background: var(--surface-content); color: var(--text-primary);
+  font-size: var(--text-body); font-weight: var(--weight-medium); white-space: nowrap; cursor: default;
+  transition: background var(--motion-fast) var(--ease);
+}
+.btn:hover { background: var(--surface-hover); }
+.btn:active { background: var(--surface-pressed); }
+.btn-primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent); }
+.btn-primary:hover { background: var(--accent-fill-hover); border-color: var(--accent-fill-hover); }
+.btn-primary:active { background: var(--accent-fill-hover); }
+.btn-plain { border-color: transparent; background: transparent; }
+.btn-plain:hover { background: var(--surface-hover); }
+.btn-danger { color: var(--danger); }
+.btn-icon { width: var(--control-h); padding: 0; border-color: transparent; background: transparent; color: var(--text-secondary); }
+.btn-icon:hover { background: var(--surface-hover); color: var(--text-primary); }
+.btn[aria-busy="true"] { cursor: progress; }
+.btn .kbd { margin-left: 2px; }
+.btn-primary .kbd { color: var(--on-accent); border-color: var(--on-accent-secondary); }
+.link {
+  border: 0; background: none; padding: 0; color: var(--accent-text); cursor: default;
+  text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px;
+  min-height: var(--control-h); display: inline-flex; align-items: center;
+}
+.link:hover { text-decoration-thickness: 2px; }
+
+/* ==== keyboard hint ==== */
+.kbd {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 5px;
+  border: 1px solid var(--line-control); border-radius: var(--radius-small);
+  font: var(--weight-medium) 12px/16px var(--font); color: var(--text-secondary); white-space: nowrap;
+}
+
+/* ==== fields ==== */
+.field {
+  display: flex; align-items: center; gap: var(--space-2);
+  height: var(--field-h); padding: 0 var(--space-2) 0 var(--space-3);
+  border: 1px solid var(--line-control); border-radius: var(--radius-control);
+  background: var(--surface-content); color: var(--text-secondary);
+}
+.field:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
+.field input { flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; height: 100%; color: var(--text-primary); }
+.field input::placeholder { color: var(--text-secondary); opacity: 1; }
+.field input:focus-visible { outline: none; }
+.field input::-webkit-search-cancel-button { display: none; }
+
+/* ==== segmented control ==== */
+.seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--radius-control); background: var(--surface-hover); }
+.seg button {
+  height: var(--control-h); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-small); background: transparent;
+  color: var(--text-secondary); font-size: var(--text-body); font-weight: var(--weight-medium); display: inline-flex; align-items: center; gap: 6px; cursor: default;
+}
+.seg button:hover { color: var(--text-primary); }
+.seg button[aria-pressed="true"] { background: var(--surface-content); color: var(--text-primary); font-weight: var(--weight-strong); box-shadow: 0 0 0 1px var(--line-control); }
+.seg .count { font-variant-numeric: tabular-nums; color: var(--text-secondary); font-weight: var(--weight-regular); }
+
+/* ==== tooltip (hover and keyboard focus; Esc hides). Drawn only while shown, so it never widens the page. ==== */
+[data-tip] { position: relative; }
+[data-tip]:hover::after, [data-tip]:focus-visible::after {
+  content: attr(data-tip); position: absolute; z-index: 40; top: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+  padding: 4px 8px; border-radius: var(--radius-small); background: var(--text-primary); color: var(--surface-content);
+  font: var(--weight-regular) var(--text-caption)/var(--lh-caption) var(--font); white-space: nowrap; pointer-events: none;
+  animation: tip-in var(--motion-fast) var(--ease) 350ms both;
+}
+[data-tip]:focus-visible::after { animation-delay: 0ms; }
+[data-tip-pos="left"]:hover::after, [data-tip-pos="left"]:focus-visible::after { left: auto; right: 0; transform: none; }
+[data-tip-pos="up"]:hover::after, [data-tip-pos="up"]:focus-visible::after { top: auto; bottom: calc(100% + 6px); }
+@keyframes tip-in { from { opacity: 0; } to { opacity: 1; } }
+body.tips-off [data-tip]::after { display: none; }
+
+/* ==== chips ==== */
+.chip { display: inline-flex; align-items: center; height: 20px; padding: 0 var(--space-2); border-radius: var(--radius-small); background: var(--surface-hover); color: var(--text-primary); font-size: var(--text-caption); }
+
+/* ==== spinner ==== */
+.spin { animation: spin 900ms linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+
+/* ==== status colours ==== */
+.is-ok { color: var(--text-secondary); }
+.is-warning { color: var(--warning); }
+.is-danger { color: var(--danger); }
+.is-success { color: var(--success); }
+
+/* ==== overlay message (clipboard, undo) ==== */
+.note {
+  display: inline-flex; align-items: center; gap: var(--space-2); min-height: 36px; padding: 6px 6px 6px var(--space-3);
+  border-radius: var(--radius-panel); background: var(--surface-overlay); box-shadow: var(--shadow-overlay);
+  font-size: var(--text-body); max-width: min(560px, calc(100% - 32px));
+}
+.note .ico { color: var(--success); }
+.note .secondary { white-space: nowrap; }
+
+/* ==== unlock ==== */
+.unlock { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; min-height: 100vh; background: var(--surface-content); }
+body { overflow: auto; }
+.u-main { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: var(--space-8) var(--space-4); }
+.u-form { width: min(360px, 100%); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); margin-top: -32px; }
+.u-icon { width: 56px; height: 56px; border-radius: 13px; background: var(--accent-fill); display: grid; place-items: center; margin-bottom: var(--space-3); }
+.u-icon svg { width: 36px; height: 36px; fill: var(--on-accent); }
+.u-title { font-size: var(--text-title); line-height: var(--lh-title); font-weight: var(--weight-strong); letter-spacing: -.01em; }
+.u-reason { margin-bottom: var(--space-4); }
+.u-label { font-weight: var(--weight-medium); }
+.u-field { height: 40px; padding-right: var(--space-1); }
+.u-field input { font-size: var(--text-body); letter-spacing: .02em; }
+.u-field input[type=password] { letter-spacing: .12em; }
+.u-field > .ico { color: var(--text-secondary); }
+.u-field.invalid { border-color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+.u-hints { display: flex; gap: var(--space-1); }
+.u-hint { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: var(--radius-small); background: var(--surface-hover); font-size: var(--text-caption); font-weight: var(--weight-medium); color: var(--text-primary); }
+.u-hint.is-warning { color: var(--warning); background: var(--warning-soft); }
+.u-hint .ico { width: 12px; height: 12px; }
+.u-error { display: flex; gap: var(--space-2); align-items: flex-start; min-height: 0; }
+.u-error:empty { display: none; }
+.u-error .ico { margin-top: 2px; }
+.u-acts { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+.u-acts #u-touch-slot { flex: 1; }
+.u-acts .btn { height: 32px; }
+.u-acts .btn-primary { min-width: 112px; }
+.u-touch-note { display: flex; gap: var(--space-2); align-items: flex-start; }
+.u-touch-note:empty { display: none; }
+.u-touch-note .ico { margin-top: 0; }
+.u-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--space-4); border-top: 1px solid var(--line-divider); background: var(--surface-side); font-size: var(--text-caption); line-height: var(--lh-caption); }
+.u-foot .grow { flex: 1; }
+.sync-text { display: inline-flex; align-items: center; gap: var(--space-2); }
+.u-done { position: absolute; inset: 0; display: grid; place-items: center; background: var(--surface-side); }
+.u-done[hidden] { display: none; }
+.u-done > div { display: grid; gap: var(--space-3); justify-items: start; max-width: 380px; }
+
+</style>
+</head>
+<body>
+<script>
+/* One icon set: 16 px grid, 1.5 px stroke, round caps. Drawn for Sandiq; no third-party glyphs. */
+const ICON_PATHS = {
+  search: '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/>',
+  copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/>',
+  eye: '<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>',
+  eyeOff: '<path d="M6.3 3.7A6.6 6.6 0 0 1 8 3.5c4 0 6.5 4.5 6.5 4.5a11 11 0 0 1-1.9 2.4M4.4 4.9A10.6 10.6 0 0 0 1.5 8S4 12.5 8 12.5c1.2 0 2.3-.4 3.2-1"/><path d="M6.6 6.6a2 2 0 0 0 2.8 2.8"/><path d="M2 2l12 12"/>',
+  sync: '<path d="M13.5 8a5.5 5.5 0 0 1-9.8 3.4"/><path d="M2.5 8a5.5 5.5 0 0 1 9.8-3.4"/><path d="M12.5 1.8v3h-3"/><path d="M3.5 14.2v-3h3"/>',
+  check: '<path d="M3.5 8.5 6.5 11.5 12.5 4.5"/>',
+  checkCircle: '<circle cx="8" cy="8" r="6.5"/><path d="M5.3 8.2 7.1 10l3.6-4"/>',
+  offline: '<path d="M4.6 12.5h6.9a3 3 0 0 0 .5-6 4.1 4.1 0 0 0-7.3-1.4A3.5 3.5 0 0 0 4.6 12.5z"/><path d="M2 2l12 12"/>',
+  alert: '<circle cx="8" cy="8" r="6.5"/><path d="M8 4.8v3.7"/><path d="M8 11.1v.1"/>',
+  lock: '<rect x="3.5" y="7" width="9" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>',
+  sliders: '<path d="M2 4.5h1.6M7 4.5h7"/><circle cx="5.3" cy="4.5" r="1.7"/><path d="M2 11.5h7M12.4 11.5H14"/><circle cx="10.7" cy="11.5" r="1.7"/>',
+  dice: '<rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><circle class="ico-fill" cx="5.6" cy="5.6" r="1"/><circle class="ico-fill" cx="8" cy="8" r="1"/><circle class="ico-fill" cx="10.4" cy="10.4" r="1"/>',
+  plus: '<path d="M8 3v10M3 8h10"/>',
+  trash: '<path d="M2.8 4.5h10.4"/><path d="M6.3 4.5V3h3.4v1.5"/><path d="M4.4 4.5l.6 8.6a1 1 0 0 0 1 .9h4a1 1 0 0 0 1-.9l.6-8.6"/>',
+  restore: '<path d="M3.5 6.5H10a3 3 0 0 1 0 6H6.5"/><path d="M5.8 4.2 3.5 6.5l2.3 2.3"/>',
+  clock: '<circle cx="8" cy="8" r="6.5"/><path d="M8 4.6V8l2.4 1.5"/>',
+  clip: '<path d="M11.3 6.2 6.9 10.6a1.3 1.3 0 0 1-1.8-1.8l4.9-4.9a2.6 2.6 0 0 1 3.7 3.7l-5.2 5.2a3.9 3.9 0 0 1-5.5-5.5l4.6-4.6"/>',
+  save: '<path d="M8 2.5v7.5"/><path d="M4.8 7 8 10.2 11.2 7"/><path d="M3 13.5h10"/>',
+  edit: '<path d="M10.2 2.8a1.5 1.5 0 0 1 2.1 0l.9.9a1.5 1.5 0 0 1 0 2.1L6 13l-3.3.8.8-3.3z"/>',
+  close: '<path d="M4 4l8 8M12 4l-8 8"/>',
+  folder: '<path d="M2 4.6a1.1 1.1 0 0 1 1.1-1.1h2.8l1.5 1.5h5.5A1.1 1.1 0 0 1 14 6.1v5.8a1.1 1.1 0 0 1-1.1 1.1H3.1A1.1 1.1 0 0 1 2 11.9z"/>',
+  drive: '<rect x="2" y="5" width="12" height="6" rx="1.5"/><path d="M4.5 8h3.5"/><circle class="ico-fill" cx="11.2" cy="8" r=".9"/>',
+  chevronRight: '<path d="M6 3.5 10.5 8 6 12.5"/>',
+  chevronDown: '<path d="M3.5 6 8 10.5 12.5 6"/>',
+  arrowUp: '<path d="M8 13V3.5M4 7.5l4-4 4 4"/>',
+  arrowDown: '<path d="M8 3v9.5M4 8.5l4 4 4-4"/>',
+  spinner: '<path d="M8 1.75a6.25 6.25 0 1 1-6.25 6.25" />',
+  capslock: '<path d="M8 2.5 13 8h-2.8v3H5.8V8H3z"/><path d="M5.8 13.5h4.4"/>',
+  finger: '<path d="M4.2 3.6A5.8 5.8 0 0 1 13.4 8"/><path d="M2.4 6.3A5.8 5.8 0 0 0 2.2 8v1.5"/><path d="M5 12.8A9 9 0 0 0 5.6 8a2.4 2.4 0 0 1 4.8 0"/><path d="M8 8v1.2a9.6 9.6 0 0 1-1.1 4.5"/><path d="M10.6 10.3a12 12 0 0 1-.8 3.4"/><path d="M13.6 10.2a14 14 0 0 1-.4 2"/>',
+  key: '<circle cx="5.5" cy="10.5" r="3"/><path d="M7.6 8.4 13 3"/><path d="M11 5l1.5 1.5"/>',
+  keyhole: '<circle cx="8" cy="6.5" r="2.5"/><path d="M7 8.5 6.3 13h3.4L9 8.5"/>'
+};
+function icon(name, extra) {
+  return '<svg class="ico' + (extra ? ' ' + extra : '') + '" viewBox="0 0 16 16" aria-hidden="true" focusable="false">' + ICON_PATHS[name] + '</svg>';
+}
+
+/* Unlock screen: why it is locked, the password with Caps Lock and keyboard-layout hints, Touch ID when it can work, the sync line. */
+const UP = new URLSearchParams(location.search);
+const U = {
+  preset: UP.get('state') || 'default',
+  reason: 'inactivity', touch: 'usable', caps: false, layout: null, error: null, busy: false, show: false, done: false,
+  sync: { kind: 'ok' }
+};
+(function () {
+  const p = U.preset;
+  if (p === 'wrong') { U.error = 'wrong'; U.layout = 'ru'; }
+  if (p === 'caps') U.caps = true;
+  if (p === 'busy') U.busy = true;
+  if (p === 'notouch') U.touch = 'none';
+  if (p === 'expired') { U.touch = 'expired'; U.reason = 'restart'; }
+  if (p === 'quick') U.reason = 'quick';
+  if (p === 'offline') U.sync = { kind: 'offline', pending: 3 };
+  if (p === 'error') U.sync = { kind: 'error' };
+})();
+const REASONS = {
+  inactivity: 'Заблокирован после 10 минут без действий',
+  sleep: 'Заблокирован, когда Mac ушёл в сон',
+  manual: 'Заблокирован вручную',
+  restart: 'Откройте базу после перезапуска Mac',
+  quick: 'Вы нажали ⌥Space. Откройте базу — окно поиска откроется само'
+};
+function syncLine() {
+  const s = U.sync;
+  if (s.kind === 'offline') return '<span class="is-warning sync-text">' + icon('offline') + 'Нет сети — 3 изменения ждут · сохранены на этом Mac</span>';
+  if (s.kind === 'error') return '<span class="is-danger sync-text">' + icon('alert') + 'Ошибка синхронизации: нет доступа к репозиторию — после входа откройте «Настройки → GitHub»</span>';
+  return '<span class="is-ok sync-text">' + icon('checkCircle') + 'Синхронизировано 2 мин назад</span>';
+}
+function uRender() {
+  const pwd = document.getElementById('mp');
+  const hints = [];
+  if (U.caps) hints.push('<span class="u-hint is-warning">' + icon('capslock') + 'Caps Lock</span>');
+  if (U.layout) hints.push('<span class="u-hint" title="Раскладка клавиатуры">' + (U.layout === 'ru' ? 'RU' : 'EN') + '</span>');
+  document.getElementById('u-hints').innerHTML = hints.join('');
+  const eye = document.getElementById('u-eye');
+  eye.innerHTML = icon(U.show ? 'eyeOff' : 'eye');
+  eye.setAttribute('aria-label', U.show ? 'Скрыть пароль' : 'Показать пароль');
+  eye.setAttribute('aria-pressed', U.show);
+  pwd.type = U.show ? 'text' : 'password';
+  pwd.disabled = U.busy;
+  pwd.setAttribute('aria-invalid', U.error ? 'true' : 'false');
+  document.getElementById('u-field').classList.toggle('invalid', !!U.error);
+  let err = '';
+  if (U.error === 'wrong') err = icon('alert') + '<span>Пароль не подошёл.' + (U.layout === 'ru' ? ' Сейчас включена русская раскладка — проверьте её.' : U.caps ? ' Включён Caps Lock.' : ' Проверьте раскладку и Caps Lock.') + '</span>';
+  if (U.error === 'empty') err = icon('alert') + '<span>Введите мастер-пароль.</span>';
+  document.getElementById('u-error').innerHTML = err;
+  const go = document.getElementById('u-go');
+  go.innerHTML = U.busy ? icon('spinner', 'spin') + 'Открываю…' : 'Открыть';
+  go.setAttribute('aria-busy', U.busy);
+  let t = '';
+  if (U.touch === 'usable') t = '<button type="button" class="btn" id="u-touch" data-act="touch"' + (U.busy ? ' disabled' : '') + '>' + icon('finger') + 'Touch ID</button>';
+  document.getElementById('u-touch-slot').innerHTML = t;
+  document.getElementById('u-touch-note').innerHTML = U.touch === 'expired' ? icon('finger') + '<span>После перезапуска Mac и раз в 7 дней нужен мастер-пароль. Потом снова можно по Touch ID.</span>' : '';
+  document.getElementById('u-reason').textContent = REASONS[U.reason];
+  document.getElementById('u-sync').innerHTML = syncLine();
+  document.getElementById('u-done').hidden = !U.done;
+}
+document.body.innerHTML =
+  '<div class="unlock">' +
+    '<main class="u-main">' +
+      '<form class="u-form" id="u-form" novalidate>' +
+        '<div class="u-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><circle cx="8" cy="6.6" r="2.3"/><path d="M6.9 8.3 6.2 12.4h3.6L9.1 8.3z"/></svg></div>' +
+        '<h1 class="u-title">Sandiq заблокирован</h1>' +
+        '<p class="u-reason secondary" id="u-reason"></p>' +
+        '<label class="u-label" for="mp">Мастер-пароль</label>' +
+        '<div class="field u-field" id="u-field">' + icon('key') +
+          '<input id="mp" type="password" autocomplete="current-password" aria-describedby="u-error u-touch-note" spellcheck="false">' +
+          '<span class="u-hints" id="u-hints"></span>' +
+          '<button type="button" class="btn btn-icon" id="u-eye" data-act="eye"></button></div>' +
+        '<p class="u-error is-danger" id="u-error" role="alert"></p>' +
+        '<div class="u-acts"><span id="u-touch-slot"></span><button type="submit" class="btn btn-primary" id="u-go"></button></div>' +
+        '<p class="u-touch-note caption secondary" id="u-touch-note"></p>' +
+      '</form>' +
+    '</main>' +
+    '<footer class="u-foot"><span id="u-sync" role="status"></span><span class="grow"></span><span class="secondary">vault.kdbx · github.com/owner/vault</span></footer>' +
+    '<div class="u-done" id="u-done" hidden><div><p class="caption secondary">Прототип</p><p>База открыта — в приложении здесь появится главное окно.</p><button class="btn" data-act="again">Заблокировать снова</button></div></div>' +
+  '</div>';
+
+const mp = document.getElementById('mp');
+if (U.preset === 'wrong') mp.value = 'сщккусе рщкыу';
+if (U.preset === 'busy') mp.value = 'correct horse battery staple';
+if (U.preset === 'caps') mp.value = 'CORRECT';
+uRender();
+if (U.preset === 'wrong') { mp.focus(); mp.select(); } else if (!U.busy) mp.focus();
+
+document.getElementById('u-form').addEventListener('submit', function (ev) {
+  ev.preventDefault();
+  if (U.busy) return;
+  if (!mp.value) { U.error = 'empty'; uRender(); mp.focus(); return; }
+  U.busy = true; U.error = null; uRender();
+  setTimeout(function () {
+    U.busy = false;
+    if (mp.value === 'correct horse battery staple') { U.done = true; uRender(); document.querySelector('[data-act=again]').focus(); return; }
+    U.error = 'wrong'; uRender(); mp.focus(); mp.select();
+  }, 900);
+});
+mp.addEventListener('keydown', function (ev) {
+  if (ev.getModifierState) U.caps = ev.getModifierState('CapsLock');
+  if (ev.key && ev.key.length === 1 && /[a-zA-Zа-яА-ЯёЁ]/.test(ev.key)) U.layout = /[а-яА-ЯёЁ]/.test(ev.key) ? 'ru' : 'en';
+  uRender();
+});
+mp.addEventListener('input', function () { if (U.error === 'empty') { U.error = null; uRender(); } });
+document.addEventListener('click', function (ev) {
+  const a = ev.target.closest('[data-act]'); if (!a) return;
+  const act = a.getAttribute('data-act');
+  if (act === 'eye') { U.show = !U.show; uRender(); mp.focus(); }
+  if (act === 'touch') { U.busy = true; uRender(); setTimeout(function () { U.busy = false; U.done = true; uRender(); }, 700); }
+  if (act === 'again') { U.done = false; U.error = null; mp.value = ''; U.reason = 'manual'; uRender(); mp.focus(); }
+});
+
+</script>
+</body>
+</html>

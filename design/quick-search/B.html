@@ -1,0 +1,581 @@
+<!doctype html>
+<!-- Sandiq, quick search window (640 x 420, frameless), variant B. States: ?state=recent|results|no2fa|nothing|layout|copied|long; add &freeze.
+     Self-contained: system fonts, inline SVG, no libraries. Tokens are CSS custom properties (see ../system.md).
+     Light and dark follow prefers-color-scheme. Fictional data. -->
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sandiq — быстрый поиск · B</title>
+<style>
+/* ==== Sandiq — visual system (see design/system.md). Roles, not numbers. ==== */
+:root {
+  color-scheme: light dark;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* type: 12 / 14 / 18 / 24 */
+  --text-caption: 12px;  --lh-caption: 16px;
+  --text-body: 14px;     --lh-body: 20px;
+  --text-lead: 18px;     --lh-lead: 24px;
+  --text-title: 24px;    --lh-title: 30px;
+  --weight-regular: 400; --weight-medium: 500; --weight-strong: 600;
+
+  /* space: 4 px base */
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-12: 48px;
+
+  /* shape and size */
+  --radius-small: 4px; --radius-control: 6px; --radius-panel: 10px;
+  --control-h: 28px; --field-h: 32px; --toolbar-h: 44px;
+
+  /* light theme */
+  --surface-content: #ffffff;
+  --surface-side: #f4f5f7;
+  --surface-hover: #e9ebef;
+  --surface-pressed: #dfe2e7;
+  --surface-overlay: #ffffff;
+  --text-primary: #1b1e23;
+  --text-secondary: #5d6470;
+  --line-divider: #e2e4e8;
+  --line-control: #848b96;
+  --accent-fill: #2a5db0;
+  --accent-fill-hover: #234f97;
+  --on-accent: #ffffff;
+  --on-accent-secondary: #dfe7f6;
+  --accent-text: #2a5db0;
+  --accent-soft: #dbe5f6;
+  --focus: #2a5db0;
+  --danger: #b42318;   --danger-soft: #fdecea;
+  --warning: #8a5300;  --warning-soft: #fdf3dc;
+  --success: #22703a;  --success-soft: #e4f3e8;
+  --match: #fff0b3;
+  --shadow-overlay: 0 6px 24px rgba(20, 24, 31, .14), 0 1px 3px rgba(20, 24, 31, .10);
+
+  --motion-fast: 120ms; --motion: 180ms; --ease: cubic-bezier(.2, .7, .3, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface-content: #1c1d21;
+    --surface-side: #232529;
+    --surface-hover: #2e3136;
+    --surface-pressed: #383b41;
+    --surface-overlay: #2b2d32;
+    --text-primary: #e9ebee;
+    --text-secondary: #a4abb6;
+    --line-divider: #34373d;
+    --line-control: #737b87;
+    --accent-fill: #3b6fca;
+    --accent-fill-hover: #4579d4;
+    --on-accent: #ffffff;
+    --on-accent-secondary: #ffffff;
+    --accent-text: #8db4f2;
+    --accent-soft: #2b3a55;
+    --focus: #8db4f2;
+    --danger: #f59b92;   --danger-soft: #3d2221;
+    --warning: #e8b85c;  --warning-soft: #3a2e18;
+    --success: #7fcf98;  --success-soft: #1f3426;
+    --match: #574a14;
+    --shadow-overlay: 0 6px 24px rgba(0, 0, 0, .45), 0 0 0 1px rgba(255, 255, 255, .06);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-fast: 0ms; --motion: 0ms; }
+}
+
+/* ==== base ==== */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--surface-content);
+  color: var(--text-primary);
+  font: var(--weight-regular) var(--text-body)/var(--lh-body) var(--font);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+button, input, textarea { font: inherit; color: inherit; }
+h1, h2, h3, p, ul, ol, dl, dd { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+.mono { font-family: var(--mono); font-variant-ligatures: none; }
+.num { font-variant-numeric: tabular-nums; }
+.secondary { color: var(--text-secondary); }
+.caption { font-size: var(--text-caption); line-height: var(--lh-caption); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.ico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; display: block; }
+.ico-fill { fill: currentColor; stroke: none; }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+mark { background: var(--match); color: var(--text-primary); border-radius: 2px; }
+
+/* ==== buttons ==== */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: var(--control-h); padding: 0 var(--space-3);
+  border: 1px solid var(--line-control); border-radius: var(--radius-control);
+  background: var(--surface-content); color: var(--text-primary);
+  font-size: var(--text-body); font-weight: var(--weight-medium); white-space: nowrap; cursor: default;
+  transition: background var(--motion-fast) var(--ease);
+}
+.btn:hover { background: var(--surface-hover); }
+.btn:active { background: var(--surface-pressed); }
+.btn-primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent); }
+.btn-primary:hover { background: var(--accent-fill-hover); border-color: var(--accent-fill-hover); }
+.btn-primary:active { background: var(--accent-fill-hover); }
+.btn-plain { border-color: transparent; background: transparent; }
+.btn-plain:hover { background: var(--surface-hover); }
+.btn-danger { color: var(--danger); }
+.btn-icon { width: var(--control-h); padding: 0; border-color: transparent; background: transparent; color: var(--text-secondary); }
+.btn-icon:hover { background: var(--surface-hover); color: var(--text-primary); }
+.btn[aria-busy="true"] { cursor: progress; }
+.btn .kbd { margin-left: 2px; }
+.btn-primary .kbd { color: var(--on-accent); border-color: var(--on-accent-secondary); }
+.link {
+  border: 0; background: none; padding: 0; color: var(--accent-text); cursor: default;
+  text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px;
+  min-height: var(--control-h); display: inline-flex; align-items: center;
+}
+.link:hover { text-decoration-thickness: 2px; }
+
+/* ==== keyboard hint ==== */
+.kbd {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 5px;
+  border: 1px solid var(--line-control); border-radius: var(--radius-small);
+  font: var(--weight-medium) 12px/16px var(--font); color: var(--text-secondary); white-space: nowrap;
+}
+
+/* ==== fields ==== */
+.field {
+  display: flex; align-items: center; gap: var(--space-2);
+  height: var(--field-h); padding: 0 var(--space-2) 0 var(--space-3);
+  border: 1px solid var(--line-control); border-radius: var(--radius-control);
+  background: var(--surface-content); color: var(--text-secondary);
+}
+.field:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
+.field input { flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; height: 100%; color: var(--text-primary); }
+.field input::placeholder { color: var(--text-secondary); opacity: 1; }
+.field input:focus-visible { outline: none; }
+.field input::-webkit-search-cancel-button { display: none; }
+
+/* ==== segmented control ==== */
+.seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--radius-control); background: var(--surface-hover); }
+.seg button {
+  height: var(--control-h); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-small); background: transparent;
+  color: var(--text-secondary); font-size: var(--text-body); font-weight: var(--weight-medium); display: inline-flex; align-items: center; gap: 6px; cursor: default;
+}
+.seg button:hover { color: var(--text-primary); }
+.seg button[aria-pressed="true"] { background: var(--surface-content); color: var(--text-primary); font-weight: var(--weight-strong); box-shadow: 0 0 0 1px var(--line-control); }
+.seg .count { font-variant-numeric: tabular-nums; color: var(--text-secondary); font-weight: var(--weight-regular); }
+
+/* ==== tooltip (hover and keyboard focus; Esc hides). Drawn only while shown, so it never widens the page. ==== */
+[data-tip] { position: relative; }
+[data-tip]:hover::after, [data-tip]:focus-visible::after {
+  content: attr(data-tip); position: absolute; z-index: 40; top: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+  padding: 4px 8px; border-radius: var(--radius-small); background: var(--text-primary); color: var(--surface-content);
+  font: var(--weight-regular) var(--text-caption)/var(--lh-caption) var(--font); white-space: nowrap; pointer-events: none;
+  animation: tip-in var(--motion-fast) var(--ease) 350ms both;
+}
+[data-tip]:focus-visible::after { animation-delay: 0ms; }
+[data-tip-pos="left"]:hover::after, [data-tip-pos="left"]:focus-visible::after { left: auto; right: 0; transform: none; }
+[data-tip-pos="up"]:hover::after, [data-tip-pos="up"]:focus-visible::after { top: auto; bottom: calc(100% + 6px); }
+@keyframes tip-in { from { opacity: 0; } to { opacity: 1; } }
+body.tips-off [data-tip]::after { display: none; }
+
+/* ==== chips ==== */
+.chip { display: inline-flex; align-items: center; height: 20px; padding: 0 var(--space-2); border-radius: var(--radius-small); background: var(--surface-hover); color: var(--text-primary); font-size: var(--text-caption); }
+
+/* ==== spinner ==== */
+.spin { animation: spin 900ms linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+
+/* ==== status colours ==== */
+.is-ok { color: var(--text-secondary); }
+.is-warning { color: var(--warning); }
+.is-danger { color: var(--danger); }
+.is-success { color: var(--success); }
+
+/* ==== overlay message (clipboard, undo) ==== */
+.note {
+  display: inline-flex; align-items: center; gap: var(--space-2); min-height: 36px; padding: 6px 6px 6px var(--space-3);
+  border-radius: var(--radius-panel); background: var(--surface-overlay); box-shadow: var(--shadow-overlay);
+  font-size: var(--text-body); max-width: min(560px, calc(100% - 32px));
+}
+.note .ico { color: var(--success); }
+.note .secondary { white-space: nowrap; }
+
+/* ==== quick search window: shared ==== */
+.quick { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 56px minmax(0, 1fr) 36px; height: 100vh; background: var(--surface-content); }
+.q-head { display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-4); border-bottom: 1px solid var(--line-control); }
+.q-head:focus-within { border-bottom-color: var(--focus); box-shadow: inset 0 -1px 0 var(--focus); }
+.q-field { flex: 1; display: flex; align-items: center; gap: var(--space-3); min-width: 0; color: var(--text-secondary); }
+.q-field .ico { width: 18px; height: 18px; }
+.q-field input { flex: 1; min-width: 0; height: 40px; border: 0; padding: 0; background: transparent; color: var(--text-primary); font-size: var(--text-lead); line-height: var(--lh-lead); }
+.q-field input::placeholder { color: var(--text-secondary); opacity: 1; }
+.q-field input:focus-visible { outline: none; }
+.q-body { position: relative; overflow: auto; padding: var(--space-1) var(--space-2) var(--space-2); }
+.q-section { padding: var(--space-2) var(--space-3) var(--space-1); }
+.q-note { margin: var(--space-2) var(--space-2) 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--accent-soft); }
+.q-list mark { background: var(--match); color: var(--text-primary); }
+.q-opt { cursor: default; border-radius: var(--radius-control); }
+.q-opt[aria-selected=true] { background: var(--accent-fill); color: var(--on-accent); }
+.q-opt[aria-selected=true] .q-sub, .q-opt[aria-selected=true] .q-host { color: var(--on-accent-secondary); }
+.q-opt[aria-selected=true] mark { background: transparent; color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.q-opt[aria-selected=true] .kbd { color: var(--on-accent); border-color: var(--on-accent-secondary); }
+.q-title { font-weight: var(--weight-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.q-sub, .q-host { color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.q-empty { display: grid; gap: var(--space-2); padding: var(--space-6) var(--space-4); max-width: 520px; }
+.q-empty-title { font-size: var(--text-lead); line-height: var(--lh-lead); font-weight: var(--weight-strong); overflow-wrap: anywhere; }
+.q-foot { display: flex; align-items: center; gap: var(--space-4); padding: 0 var(--space-4); border-top: 1px solid var(--line-divider); font-size: var(--text-caption); line-height: var(--lh-caption); color: var(--text-secondary); white-space: nowrap; overflow: hidden; }
+.q-foot .grow { flex: 1; }
+.q-foot .kbd { margin-right: 4px; }
+.q-msg { display: inline-flex; align-items: center; gap: 6px; font-weight: var(--weight-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.q-msg .ico { flex: none; }
+.q-closed { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--space-8); background: var(--surface-side); }
+.q-closed[hidden] { display: none; }
+.q-closed > div { display: grid; gap: var(--space-3); justify-items: start; max-width: 420px; }
+@media (max-width: 480px) { .q-esc { display: none; } .qa-row { flex-wrap: wrap; height: auto; min-height: 40px; padding-top: var(--space-1); padding-bottom: var(--space-1); } .qa-keys { flex-wrap: wrap; } .q-foot { flex-wrap: wrap; white-space: normal; height: auto; padding: var(--space-1) var(--space-3); } .quick { grid-template-rows: 56px minmax(0, 1fr) auto; } }
+
+/* quick search B: two lines per entry, fixed legend */
+.qb-row { display: flex; align-items: center; gap: var(--space-3); min-height: 48px; padding: var(--space-1) var(--space-3); }
+.qb-main { flex: 1; min-width: 0; display: grid; }
+.qb-row .q-sub { font-size: var(--text-caption); line-height: var(--lh-caption); }
+.qb-otp { flex: none; font-size: var(--text-caption); line-height: 18px; padding: 0 6px; border: 1px solid var(--line-control); border-radius: var(--radius-small); color: var(--text-secondary); }
+.q-opt[aria-selected=true] .qb-otp { color: var(--on-accent); border-color: var(--on-accent-secondary); }
+.qb-off { text-decoration: line-through; text-decoration-thickness: 1px; }
+.qb-off .kbd { text-decoration: none; }
+.qa-done { flex: none; display: inline-flex; align-items: center; gap: 6px; font-weight: var(--weight-medium); font-size: var(--text-caption); }
+
+</style>
+</head>
+<body>
+<script>
+/* One icon set: 16 px grid, 1.5 px stroke, round caps. Drawn for Sandiq; no third-party glyphs. */
+const ICON_PATHS = {
+  search: '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/>',
+  copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/>',
+  eye: '<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>',
+  eyeOff: '<path d="M6.3 3.7A6.6 6.6 0 0 1 8 3.5c4 0 6.5 4.5 6.5 4.5a11 11 0 0 1-1.9 2.4M4.4 4.9A10.6 10.6 0 0 0 1.5 8S4 12.5 8 12.5c1.2 0 2.3-.4 3.2-1"/><path d="M6.6 6.6a2 2 0 0 0 2.8 2.8"/><path d="M2 2l12 12"/>',
+  sync: '<path d="M13.5 8a5.5 5.5 0 0 1-9.8 3.4"/><path d="M2.5 8a5.5 5.5 0 0 1 9.8-3.4"/><path d="M12.5 1.8v3h-3"/><path d="M3.5 14.2v-3h3"/>',
+  check: '<path d="M3.5 8.5 6.5 11.5 12.5 4.5"/>',
+  checkCircle: '<circle cx="8" cy="8" r="6.5"/><path d="M5.3 8.2 7.1 10l3.6-4"/>',
+  offline: '<path d="M4.6 12.5h6.9a3 3 0 0 0 .5-6 4.1 4.1 0 0 0-7.3-1.4A3.5 3.5 0 0 0 4.6 12.5z"/><path d="M2 2l12 12"/>',
+  alert: '<circle cx="8" cy="8" r="6.5"/><path d="M8 4.8v3.7"/><path d="M8 11.1v.1"/>',
+  lock: '<rect x="3.5" y="7" width="9" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>',
+  sliders: '<path d="M2 4.5h1.6M7 4.5h7"/><circle cx="5.3" cy="4.5" r="1.7"/><path d="M2 11.5h7M12.4 11.5H14"/><circle cx="10.7" cy="11.5" r="1.7"/>',
+  dice: '<rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><circle class="ico-fill" cx="5.6" cy="5.6" r="1"/><circle class="ico-fill" cx="8" cy="8" r="1"/><circle class="ico-fill" cx="10.4" cy="10.4" r="1"/>',
+  plus: '<path d="M8 3v10M3 8h10"/>',
+  trash: '<path d="M2.8 4.5h10.4"/><path d="M6.3 4.5V3h3.4v1.5"/><path d="M4.4 4.5l.6 8.6a1 1 0 0 0 1 .9h4a1 1 0 0 0 1-.9l.6-8.6"/>',
+  restore: '<path d="M3.5 6.5H10a3 3 0 0 1 0 6H6.5"/><path d="M5.8 4.2 3.5 6.5l2.3 2.3"/>',
+  clock: '<circle cx="8" cy="8" r="6.5"/><path d="M8 4.6V8l2.4 1.5"/>',
+  clip: '<path d="M11.3 6.2 6.9 10.6a1.3 1.3 0 0 1-1.8-1.8l4.9-4.9a2.6 2.6 0 0 1 3.7 3.7l-5.2 5.2a3.9 3.9 0 0 1-5.5-5.5l4.6-4.6"/>',
+  save: '<path d="M8 2.5v7.5"/><path d="M4.8 7 8 10.2 11.2 7"/><path d="M3 13.5h10"/>',
+  edit: '<path d="M10.2 2.8a1.5 1.5 0 0 1 2.1 0l.9.9a1.5 1.5 0 0 1 0 2.1L6 13l-3.3.8.8-3.3z"/>',
+  close: '<path d="M4 4l8 8M12 4l-8 8"/>',
+  folder: '<path d="M2 4.6a1.1 1.1 0 0 1 1.1-1.1h2.8l1.5 1.5h5.5A1.1 1.1 0 0 1 14 6.1v5.8a1.1 1.1 0 0 1-1.1 1.1H3.1A1.1 1.1 0 0 1 2 11.9z"/>',
+  drive: '<rect x="2" y="5" width="12" height="6" rx="1.5"/><path d="M4.5 8h3.5"/><circle class="ico-fill" cx="11.2" cy="8" r=".9"/>',
+  chevronRight: '<path d="M6 3.5 10.5 8 6 12.5"/>',
+  chevronDown: '<path d="M3.5 6 8 10.5 12.5 6"/>',
+  arrowUp: '<path d="M8 13V3.5M4 7.5l4-4 4 4"/>',
+  arrowDown: '<path d="M8 3v9.5M4 8.5l4 4 4-4"/>',
+  spinner: '<path d="M8 1.75a6.25 6.25 0 1 1-6.25 6.25" />',
+  capslock: '<path d="M8 2.5 13 8h-2.8v3H5.8V8H3z"/><path d="M5.8 13.5h4.4"/>',
+  finger: '<path d="M4.2 3.6A5.8 5.8 0 0 1 13.4 8"/><path d="M2.4 6.3A5.8 5.8 0 0 0 2.2 8v1.5"/><path d="M5 12.8A9 9 0 0 0 5.6 8a2.4 2.4 0 0 1 4.8 0"/><path d="M8 8v1.2a9.6 9.6 0 0 1-1.1 4.5"/><path d="M10.6 10.3a12 12 0 0 1-.8 3.4"/><path d="M13.6 10.2a14 14 0 0 1-.4 2"/>',
+  key: '<circle cx="5.5" cy="10.5" r="3"/><path d="M7.6 8.4 13 3"/><path d="M11 5l1.5 1.5"/>',
+  keyhole: '<circle cx="8" cy="6.5" r="2.5"/><path d="M7 8.5 6.3 13h3.4L9 8.5"/>'
+};
+function icon(name, extra) {
+  return '<svg class="ico' + (extra ? ' ' + extra : '') + '" viewBox="0 0 16 16" aria-hidden="true" focusable="false">' + ICON_PATHS[name] + '</svg>';
+}
+
+/* Prototype data: realistic and worst-case. Fictional people; example domains for anything private. */
+const TODAY = new Date('2026-11-29T12:04:00');
+
+function pw(seed, len) {
+  const chars = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!#$%&*+-=?@^_';
+  let x = seed * 9301 + 49297, out = '';
+  for (let i = 0; i < len; i++) { x = (x * 9301 + 49297) % 233280; out += chars[Math.floor(x / 233280 * chars.length)]; }
+  return out;
+}
+
+const ENTRIES_RAW = [
+  { id: 'github', title: 'GitHub', user: 'octo', pass: 'x$$9%[r_?[rHa#Q8@[%w', urls: ['https://github.com/login', 'api.github.com'], otp: true,
+    tags: ['dev'], group: ['Work'], mod: '2026-11-28T09:12',
+    fields: [{ name: 'Токен (PAT)', value: 'ghp_7Qm2Xv9LpR4tNc8ZbW1sKe5YhJ3dAf6Ug0', hidden: true }, { name: 'Account ID', value: '583231' }, { name: 'Резервная почта', value: 'octo.backup@example.com' }],
+    notes: 'Аккаунт для работы.\nКоды восстановления — во вложении.', att: [{ name: 'recovery-codes.txt', size: 312 }],
+    hist: [{ mod: '2026-11-20T10:00', user: 'octo', pass: 'Wq8!vL2#pZ9xR4$k', diff: 'другой пароль' }, { mod: '2026-08-01T10:00', user: 'octo', pass: 'octo-2025-summer!', diff: 'другой пароль' }] },
+  { id: 'github-personal', title: 'GitHub', user: 'ivan-petrov-dev', urls: ['https://github.com/login'], otp: true, tags: ['dev'], group: [], mod: '2026-10-14T19:40' },
+  { id: 'google', title: 'Google', user: 'me@gmail.com', urls: ['https://accounts.google.com'], otp: false, tags: [], group: [], mod: '2026-11-20T18:01',
+    fields: [{ name: 'Резервный телефон', value: '+998 90 123-45-67' }], notes: 'Вход с телефона подтверждается в приложении Google.' },
+  { id: 'example-admin', title: 'Example admin', user: 'admin', urls: ['https://app.example.uz'], otp: false, tags: ['work'], group: ['Work'], mod: '2026-11-25T10:00', att: [{ name: '.env', size: 1840 }] },
+  { id: 'hetzner', title: 'Hetzner', user: 'root', urls: ['https://console.hetzner.cloud'], otp: true, tags: ['servers'], group: ['Work', 'Servers'], mod: '2026-10-02T08:00',
+    fields: [{ name: 'Номер клиента', value: 'K0112233445' }] },
+  { id: 'sber', title: 'Сбербанк', user: 'ivan', urls: ['https://online.sberbank.ru'], otp: false, tags: ['банк'], group: [], mod: '2026-09-11T12:00',
+    fields: [{ name: 'Кодовое слово', value: 'бирюза', hidden: true }] },
+  { id: 'portal', title: 'Корпоративный портал отдела закупок и логистики — тестовый стенд', user: 'very.long.username+billing-notifications@example-company.example',
+    pass: 'Tz7#qP!m2Lx9$Rv4Kd8&Wn3*Hc6Fb1Gs5', otp: true,
+    urls: ['https://procurement-portal.internal.example-company.example/auth/sso/login?redirect=dashboard&tenant=logistics-test-stand-03', 'https://procurement-portal-staging.example-company.example'],
+    tags: ['работа', 'закупки', 'стенд', 'тест'], group: ['Работа', 'Отдел закупок', 'Стенды'], mod: '2026-11-27T21:40',
+    fields: [{ name: 'Тенант', value: 'logistics-test-stand-03' }, { name: 'Client secret (OAuth, тестовый стенд закупок)', value: 'cs_test_51NvXq2ZmLp9Rt4Yb8Kc7Wd3Fg6Hj1Ks0Lm5Pn2Qr8St4Uv', hidden: true }, { name: 'VPN-профиль', value: 'zakupki-test.ovpn (во вложении к записи «VPN офис»)' }],
+    notes: 'Стенд поднимают по понедельникам после 10:00, до этого вход отвечает 502.\nПароль меняется раз в 90 дней — напоминание в календаре отдела.\nЕсли SSO не пускает, писать в #zakupki-test, не в общую поддержку.',
+    att: [{ name: 'очень-длинное-имя-файла-с-ключами-восстановления-доступа.txt', size: 48213 }, { name: 'zakupki-test.ovpn', size: 5120 }],
+    hist: [{ mod: '2026-09-01T09:00', user: 'very.long.username+billing-notifications@example-company.example', pass: 'Old#Pass2026-09', diff: 'другой пароль' }] },
+  { id: 'apple', title: 'Apple ID', user: 'ivan.petrov@icloud.com', urls: ['https://account.apple.com'], otp: false, tags: [], group: [], mod: '2026-06-03T09:30' },
+  { id: 'aws', title: 'AWS — root', user: 'ivan.petrov@example.com', urls: ['https://signin.aws.amazon.com'], otp: true, tags: ['servers'], group: ['Work', 'Servers'], mod: '2026-07-22T14:10' },
+  { id: 'cloudflare', title: 'Cloudflare', user: 'ivan.petrov@example.com', urls: ['https://dash.cloudflare.com'], otp: true, tags: ['dev'], group: ['Work'], mod: '2026-11-02T11:00' },
+  { id: 'do', title: 'DigitalOcean', user: 'ivan.petrov@example.com', urls: ['https://cloud.digitalocean.com'], otp: true, tags: ['servers'], group: ['Work', 'Servers'], mod: '2026-05-19T16:45' },
+  { id: 'dockerhub', title: 'Docker Hub', user: 'ivanp', urls: ['https://hub.docker.com'], otp: false, tags: ['dev'], group: ['Work'], mod: '2026-04-08T10:20' },
+  { id: 'npm', title: 'npm', user: 'ivanp', urls: ['https://www.npmjs.com/login'], otp: true, tags: ['dev'], group: ['Work'], mod: '2026-09-29T08:55' },
+  { id: 'pypi', title: 'PyPI', user: 'ivanp', urls: ['https://pypi.org/account/login'], otp: true, tags: ['dev'], group: ['Work'], mod: '2026-03-12T13:00' },
+  { id: 'gitlab', title: 'GitLab (работа)', user: 'i.petrov', urls: ['https://gitlab.example-company.example'], otp: true, tags: ['work'], group: ['Работа'], mod: '2026-11-18T09:05' },
+  { id: 'jira', title: 'Jira', user: 'i.petrov@example-company.example', urls: ['https://example-company.atlassian.net'], otp: false, tags: ['work'], group: ['Работа'], mod: '2026-08-30T17:30' },
+  { id: 'slack', title: 'Slack', user: 'i.petrov@example-company.example', urls: ['https://example-company.slack.com'], otp: false, tags: ['work'], group: ['Работа'], mod: '2026-02-14T10:00' },
+  { id: 'telegram', title: 'Telegram — облачный пароль', user: '+998 90 123-45-67', urls: [], otp: false, tags: [], group: [], mod: '2026-01-21T22:10' },
+  { id: 'gosuslugi', title: 'Госуслуги', user: '+7 916 555-12-34', urls: ['https://www.gosuslugi.ru'], otp: false, tags: [], group: [], mod: '2026-10-30T12:00' },
+  { id: 'yandex', title: 'Яндекс ID', user: 'ivan.petrov@yandex.ru', urls: ['https://passport.yandex.ru'], otp: false, tags: [], group: [], mod: '2026-09-05T09:00' },
+  { id: 'ozon', title: 'Ozon', user: '+7 916 555-12-34', urls: ['https://www.ozon.ru'], otp: false, tags: ['покупки'], group: [], mod: '2026-07-01T20:00' },
+  { id: 'uzum', title: 'Uzum Market', user: '+998 90 123-45-67', urls: ['https://uzum.uz'], otp: false, tags: ['покупки'], group: [], mod: '2026-11-11T19:25' },
+  { id: 'payme', title: 'Payme', user: '+998 90 123-45-67', urls: ['https://payme.uz'], otp: false, tags: ['банк'], group: [], mod: '2026-06-17T08:15' },
+  { id: 'tbank', title: 'Т-Банк', user: '+7 916 555-12-34', urls: ['https://www.tbank.ru'], otp: false, tags: ['банк'], group: [], mod: '2026-05-02T18:40' },
+  { id: 'wifi', title: 'Wi-Fi дома', user: 'Petrov-5G', urls: [], otp: false, tags: ['дом'], group: ['Дом'], mod: '2025-12-30T15:00' },
+  { id: 'router', title: 'Роутер Keenetic', user: 'admin', urls: ['http://192.168.1.1'], otp: false, tags: ['дом'], group: ['Дом'], mod: '2025-12-30T15:05' },
+  { id: 'nas', title: 'Synology NAS', user: 'admin', urls: ['https://nas.home.arpa:5001'], otp: true, tags: ['дом'], group: ['Дом'], mod: '2026-04-27T11:00' },
+  { id: 'proxmox', title: 'Proxmox', user: 'root@pam', urls: ['https://pve.home.arpa:8006'], otp: false, tags: ['дом', 'servers'], group: ['Дом'], mod: '2026-04-27T11:20' },
+  { id: 'grafana', title: 'Grafana', user: 'admin', urls: ['https://grafana.example-company.example'], otp: false, tags: ['work'], group: ['Работа'], mod: '2026-10-09T10:10' },
+  { id: 'sentry', title: 'Sentry', user: 'i.petrov@example-company.example', urls: ['https://sentry.io'], otp: true, tags: ['work'], group: ['Работа'], mod: '2026-03-03T09:45' },
+  { id: 'vercel', title: 'Vercel', user: 'ivanp', urls: ['https://vercel.com/login'], otp: false, tags: ['dev'], group: ['Work'], mod: '2026-08-12T12:00' },
+  { id: 'netlify', title: 'Netlify', user: 'ivan.petrov@example.com', urls: ['https://app.netlify.com'], otp: false, tags: ['dev'], group: ['Work'], mod: '2025-11-20T12:00' },
+  { id: 'linear', title: 'Linear', user: 'i.petrov@example-company.example', urls: ['https://linear.app'], otp: false, tags: ['work'], group: ['Работа'], mod: '2026-09-15T09:00' },
+  { id: 'notion', title: 'Notion', user: 'ivan.petrov@example.com', urls: ['https://www.notion.so'], otp: false, tags: [], group: [], mod: '2026-02-01T10:00' },
+  { id: 'figma', title: 'Figma', user: 'ivan.petrov@example.com', urls: ['https://www.figma.com'], otp: false, tags: ['work'], group: ['Работа'], mod: '2026-05-25T15:00' },
+  { id: 'pg', title: 'Postgres — прод', user: 'app_user', urls: ['postgres://db.internal.example-company.example:5432/app'], otp: false, tags: ['servers', 'work'], group: ['Работа', 'Базы'], mod: '2026-11-21T16:30',
+    fields: [{ name: 'База', value: 'app' }, { name: 'Пароль только для чтения', value: 'ro_' + 'Xc8vN2qL7tPz', hidden: true }] },
+  { id: 'redis', title: 'Redis — стейдж', user: 'default', urls: ['redis://redis-stage.example-company.example:6379'], otp: false, tags: ['servers'], group: ['Работа', 'Базы'], mod: '2026-10-21T16:00' },
+  { id: 'ssh-prod', title: 'SSH prod-01', user: 'deploy', urls: ['prod-01.example-company.example'], otp: false, tags: ['servers'], group: ['Работа', 'Серверы'], mod: '2026-11-15T13:15', att: [{ name: 'id_ed25519_prod01', size: 411 }] },
+  { id: 'regru', title: 'Хостинг и домены', user: 'ivanp-hosting', urls: ['https://cp.example-hosting.example'], otp: false, tags: [], group: [], mod: '2026-01-10T11:00' },
+  { id: 'domain-uz', title: 'Домен example.uz', user: 'ivan.petrov@example.com', urls: ['https://cctld.example.uz'], otp: false, tags: [], group: [], mod: '2025-09-01T11:00' },
+  { id: 'spotify', title: 'Spotify', user: 'ivan.petrov@example.com', urls: ['https://accounts.spotify.com'], otp: false, tags: [], group: [], mod: '2025-06-05T21:00' },
+  { id: 'booking', title: 'Booking.com', user: 'ivan.petrov@example.com', urls: ['https://account.booking.com'], otp: false, tags: ['поездки'], group: [], mod: '2026-07-09T07:30' },
+  { id: 'aviasales', title: 'Авиабилеты', user: 'ivan.petrov@example.com', urls: ['https://tickets.example.com'], otp: false, tags: ['поездки'], group: [], mod: '2026-07-09T07:45' },
+  { id: 'hh', title: 'HeadHunter', user: 'ivan.petrov@example.com', urls: ['https://hh.ru'], otp: false, tags: [], group: [], mod: '2026-04-19T18:00' },
+  { id: 'kaspi', title: 'Почта на работе', user: 'i.petrov@example-company.example', urls: ['https://mail.example-company.example'], otp: true, tags: ['work'], group: ['Работа'], mod: '2026-11-26T08:50' },
+  { id: 'vpn', title: 'VPN офис', user: 'i.petrov', urls: ['vpn.example-company.example'], otp: true, tags: ['work'], group: ['Работа'], mod: '2026-10-01T09:00', att: [{ name: 'zakupki-test.ovpn', size: 5120 }] },
+  { id: 'dropbox', title: 'Dropbox (старый)', user: 'ivan.petrov@example.com', urls: ['https://www.dropbox.com/login'], otp: false, tags: [], group: [], mod: '2024-03-01T10:00', bin: true, deleted: '2026-11-10T09:00' },
+  { id: 'heroku', title: 'Heroku', user: 'ivan.petrov@example.com', urls: ['https://id.heroku.com/login'], otp: true, tags: ['dev'], group: ['Work'], mod: '2025-01-10T10:00', bin: true, deleted: '2026-11-25T17:20' },
+  { id: 'stand2023', title: 'Тестовый стенд 2023', user: 'tester', urls: ['https://stand-2023.example-company.example'], otp: false, tags: ['стенд'], group: ['Работа'], mod: '2023-12-01T10:00', bin: true, deleted: '2026-11-01T12:00' }
+];
+
+const ENTRIES = ENTRIES_RAW.map(function (e, i) {
+  return Object.assign({ pass: pw(i + 3, 18), fields: [], notes: '', att: [], hist: [], tags: [], group: [], urls: [], bin: false }, e);
+});
+
+/* ---------- Russian formatting ---------- */
+const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+const MONTHS_SHORT = ['янв.', 'февр.', 'марта', 'апр.', 'мая', 'июня', 'июля', 'авг.', 'сент.', 'окт.', 'нояб.', 'дек.'];
+function plural(n, one, few, many) {
+  const a = n % 10, b = n % 100;
+  if (a === 1 && b !== 11) return one;
+  if (a >= 2 && a <= 4 && (b < 12 || b > 14)) return few;
+  return many;
+}
+function pad2(n) { return (n < 10 ? '0' : '') + n; }
+function dateLong(iso) { const d = new Date(iso); return d.getDate() + ' ' + MONTHS_GEN[d.getMonth()] + ' ' + d.getFullYear(); }
+function dateTime(iso) { const d = new Date(iso); return dateLong(iso) + ' в ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
+function dateDayMonth(d) { return d.getDate() + ' ' + MONTHS_GEN[d.getMonth()]; }
+function dateShort(iso) {
+  const d = new Date(iso);
+  if (d.getFullYear() === TODAY.getFullYear()) return d.getDate() + ' ' + MONTHS_SHORT[d.getMonth()];
+  return pad2(d.getDate()) + '.' + pad2(d.getMonth() + 1) + '.' + d.getFullYear();
+}
+function purgeDate(e) { const d = new Date(e.deleted); d.setDate(d.getDate() + 30); return d; }
+function daysLeft(e) { return Math.max(0, Math.ceil((purgeDate(e) - TODAY) / 86400000)); }
+function purgeText(e) {
+  const n = daysLeft(e);
+  return 'удалится ' + dateDayMonth(purgeDate(e)) + ', через ' + n + ' ' + plural(n, 'день', 'дня', 'дней');
+}
+function sizeText(bytes) {
+  if (bytes < 1024) return bytes + ' Б';
+  const kb = bytes / 1024;
+  return (kb < 10 ? kb.toFixed(1) : Math.round(kb)).toString().replace('.', ',') + ' КБ';
+}
+function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+/* long identifiers: allow breaks after . @ + / ? & = - _ : so wraps fall between parts */
+function breakable(s) { return esc(s).replace(/([.@+\/?=_:-]|&amp;)/g, '$1<wbr>'); }
+function splitUrl(u) {
+  const m = /^([a-z]+:\/\/)?([^\/?#]+)(.*)$/i.exec(u);
+  return m ? { scheme: m[1] || '', host: m[2], rest: m[3] } : { scheme: '', host: u, rest: '' };
+}
+
+/* ---------- search: title, login, sites, tags; ё = е; wrong keyboard layout ---------- */
+const RU = 'йцукенгшщзхъфывапролджэячсмитьбю', EN = 'qwertyuiop[]asdfghjkl;\'zxcvbnm,.';
+function fromRuLayout(s) { return s.split('').map(function (c) { const i = RU.indexOf(c.toLowerCase()); return i >= 0 ? EN[i] : c; }).join(''); }
+function norm(s) { return String(s).toLowerCase().replace(/ё/g, 'е'); }
+function hay(e) { return norm([e.title, e.user, e.urls.join(' '), e.tags.join(' ')].join(' ')); }
+function searchEntries(list, q) {
+  q = norm(q.trim());
+  if (!q) return { items: list, used: '', fixed: false };
+  let items = list.filter(function (e) { return hay(e).indexOf(q) >= 0; });
+  if (!items.length && /[а-я]/.test(q)) {
+    const alt = fromRuLayout(q);
+    const alt2 = list.filter(function (e) { return hay(e).indexOf(alt) >= 0; });
+    if (alt2.length) return { items: alt2, used: alt, fixed: true };
+  }
+  return { items: items, used: q, fixed: false };
+}
+/* quick search order: title starts with the query, then a word in the title, then login or site, then the rest */
+function rankScore(e, q) {
+  const t = norm(e.title);
+  if (t.indexOf(q) === 0) return 0;
+  if (new RegExp('[\\s(«—-]' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(t)) return 1;
+  const host = norm(e.urls[0] ? splitUrl(e.urls[0]).host.replace(/^www\./, '') : '');
+  if (norm(e.user).indexOf(q) === 0 || host.indexOf(q) === 0) return 2;
+  return 3;
+}
+function ranked(r) {
+  if (!r.used) return r;
+  r.items = r.items.slice().sort(function (a, b) { return rankScore(a, r.used) - rankScore(b, r.used) || byTitle(a, b); });
+  return r;
+}
+function hl(text, q) {
+  if (!q) return esc(text);
+  const i = norm(text).indexOf(q);
+  if (i < 0) return esc(text);
+  return esc(text.slice(0, i)) + '<mark>' + esc(text.slice(i, i + q.length)) + '</mark>' + esc(text.slice(i + q.length));
+}
+function byTitle(a, b) { return a.title.localeCompare(b.title, 'ru') || a.user.localeCompare(b.user, 'ru'); }
+
+/* Quick search B — two-line rows with a 2FA mark; one fixed key legend at the bottom, the unavailable key greyed out. */
+const Q_V = {
+  extraCls: 'qb',
+  row: function (e, i, sel, q) {
+    const host = e.urls[0] ? splitUrl(e.urls[0]).host : '';
+    return '<li class="q-opt qb-row" role="option" id="qo-' + e.id + '" aria-selected="' + sel + '" data-i="' + i + '">' +
+      '<span class="qb-main"><span class="q-title">' + hl(e.title, q) + '</span><span class="q-sub">' + hl(e.user, q) + (host ? ' · ' + hl(host, q) : '') + '</span></span>' +
+      (sel && Q.copied ? '<span class="qa-done">' + icon('check') + 'Скопировано</span>' : (e.otp ? '<span class="qb-otp">2FA</span>' : '')) + '</li>';
+  },
+  footer: function (sel) {
+    const m = qMessage(sel);
+    if (m) return m;
+    const no = sel && !sel.otp;
+    return '<span><span class="kbd">↵</span>пароль</span><span><span class="kbd">⌘↵</span>логин</span>' +
+      '<span class="' + (no ? 'qb-off' : '') + '"><span class="kbd">⌘T</span>' + (no ? 'кода 2FA нет' : 'код 2FA') + '</span>' +
+      '<span class="grow"></span><span><span class="kbd">Esc</span>закрыть</span>';
+  }
+};
+
+/* Quick search window (640 x 420, frameless). Shared logic; QA.js / QB.js supply Q_V.row, Q_V.footer, Q_V.extraCls. */
+const QP = new URLSearchParams(location.search);
+const QPRESET = QP.get('state') || 'recent';
+const RECENT = ['github', 'hetzner', 'google', 'example-admin', 'sber', 'kaspi'];
+const POOL = ENTRIES.filter(function (e) { return !e.bin; }).sort(byTitle);
+const Q = { query: '', index: 0, msg: null, copied: null, closed: false, toMain: false };
+(function () {
+  if (QPRESET === 'results') Q.query = 'git';
+  if (QPRESET === 'no2fa') { Q.query = 'goo'; Q.msg = 'no2fa'; }
+  if (QPRESET === 'nothing') Q.query = 'zoom';
+  if (QPRESET === 'layout') Q.query = 'пшерги';
+  if (QPRESET === 'copied') { Q.query = 'het'; Q.copied = 'pass'; }
+  if (QPRESET === 'long') Q.query = 'example-company';
+})();
+
+function qResults() {
+  if (!Q.query.trim()) return { items: RECENT.map(function (id) { return POOL.find(function (e) { return e.id === id; }); }), recent: true, q: '', fixed: false };
+  const r = searchEntries(POOL, Q.query);
+  const ri = function (e) { const i = RECENT.indexOf(e.id); return i < 0 ? 99 : i; };
+  r.items = r.items.slice().sort(function (a, b) { return rankScore(a, r.used) - rankScore(b, r.used) || ri(a) - ri(b) || byTitle(a, b); });
+  return { items: r.items, recent: false, q: r.used, fixed: r.fixed };
+}
+const WHAT = { pass: ['Пароль', 'пароль'], user: ['Логин', 'логин'], otp: ['Код 2FA', 'код 2FA'] };
+function keysFor(e) {
+  const k = [['↵', 'пароль'], ['⌘↵', 'логин']];
+  if (e.otp) k.push(['⌘T', 'код 2FA']);
+  return k;
+}
+function qRender() {
+  const r = qResults();
+  if (Q.index >= r.items.length) Q.index = Math.max(0, r.items.length - 1);
+  const sel = r.items[Q.index];
+  let h = '';
+  if (r.fixed) h += '<p class="q-note caption" role="status">Похоже на другую раскладку — ищу «' + esc(r.q) + '» вместо «' + esc(Q.query.trim()) + '»</p>';
+  if (r.items.length) {
+    h += '<p class="q-section caption secondary" id="q-section">' + (r.recent ? 'Недавние' : 'Найдено: ' + r.items.length) + '</p>';
+    h += '<ul class="q-list" id="qlist" role="listbox" aria-labelledby="q-section">';
+    r.items.forEach(function (e, i) { h += Q_V.row(e, i, i === Q.index, r.q); });
+    h += '</ul>';
+  } else {
+    h += '<div class="q-empty" role="status"><p class="q-empty-title">Ничего не найдено по «' + esc(Q.query.trim()) + '»</p>' +
+      '<p class="caption secondary">Ищу в названиях, логинах, сайтах и метках. Записи из корзины здесь не показываются.</p>' +
+      '<p><button class="btn" data-act="open-main">Открыть в Sandiq <span class="kbd">⌘O</span></button></p>' +
+      '<p class="caption secondary">В главном окне запрос останется в поиске: там можно заглянуть в корзину или создать запись.</p></div>';
+  }
+  document.getElementById('q-body').innerHTML = h;
+  document.getElementById('q-foot').innerHTML = Q_V.footer(sel);
+  const input = document.getElementById('qq');
+  if (sel) { input.setAttribute('aria-activedescendant', 'qo-' + sel.id); } else input.removeAttribute('aria-activedescendant');
+  const el = document.getElementById('qo-' + (sel && sel.id));
+  if (el) { const box = document.getElementById('q-body'), t = el.offsetTop, b = t + el.offsetHeight;
+    if (t < box.scrollTop) box.scrollTop = t - 4; else if (b > box.scrollTop + box.clientHeight) box.scrollTop = b - box.clientHeight + 4; }
+  document.getElementById('q-closed').hidden = !Q.closed;
+  document.getElementById('q-closed-text').textContent = Q.toMain ? 'Окно поиска закрылось, открылось главное окно Sandiq с запросом «' + Q.query.trim() + '» в поиске.' :
+    Q.copied ? 'Окно поиска закрылось — в приложении фокус вернётся туда, где вы были. Скопированное исчезнет из буфера через 30 с.' : 'Окно поиска закрылось — в приложении фокус вернётся туда, где вы были.';
+}
+function qMessage(sel) {
+  if (Q.copied && sel) return '<span class="q-msg is-success" role="status">' + icon('checkCircle') + WHAT[Q.copied][0] + ' «' + esc(sel.title) + '» скопирован</span>';
+  if (Q.msg === 'no2fa' && sel) return '<span class="q-msg is-warning" role="status">' + icon('alert') + 'У «' + esc(sel.title) + '» нет кода 2FA — ↵ скопирует пароль</span>';
+  return '';
+}
+let closeTimer = null;
+function qAct(field) {
+  const r = qResults(), e = r.items[Q.index];
+  if (!e) return;
+  if (field === 'otp' && !e.otp) { Q.msg = 'no2fa'; qRender(); return; }
+  Q.msg = null; Q.copied = field; qRender();
+  clearTimeout(closeTimer);
+  closeTimer = setTimeout(function () { Q.closed = true; qRender(); document.getElementById('q-reopen').focus(); }, 450);
+}
+function qToMain() { Q.toMain = true; Q.closed = true; qRender(); document.getElementById('q-reopen').focus(); }
+function qOpen() {
+  Q.toMain = false;
+  Q.closed = false; Q.copied = null; Q.msg = null; Q.query = ''; Q.index = 0;
+  const input = document.getElementById('qq'); input.value = ''; qRender(); input.focus();
+}
+
+document.body.innerHTML =
+  '<div class="quick ' + (Q_V.extraCls || '') + '">' +
+    '<div class="q-head"><label class="q-field">' + icon('search') + '<input id="qq" type="text" role="combobox" aria-expanded="true" aria-controls="qlist" aria-autocomplete="list" aria-label="Найти запись: название, логин, сайт или метка" placeholder="Название, сайт, логин или метка" autocomplete="off" spellcheck="false"></label>' +
+    '<span class="kbd q-esc" aria-hidden="true">Esc</span></div>' +
+    '<div class="q-body" id="q-body"></div>' +
+    '<div class="q-foot" id="q-foot"></div>' +
+    '<div class="q-closed" id="q-closed" hidden><div><p class="caption secondary">Прототип</p><p id="q-closed-text"></p>' +
+      '<button class="btn" id="q-reopen" data-act="reopen">Открыть снова <span class="kbd">⌥Space</span></button></div></div>' +
+  '</div>';
+
+const qInput = document.getElementById('qq');
+qInput.value = Q.query;
+qInput.addEventListener('input', function () { Q.query = qInput.value; Q.index = 0; Q.msg = null; Q.copied = null; qRender(); });
+document.addEventListener('keydown', function (ev) {
+  const mod = ev.metaKey || ev.ctrlKey;
+  if (Q.closed) { if (ev.altKey && ev.code === 'Space') { ev.preventDefault(); qOpen(); } return; }
+  const n = qResults().items.length;
+  if (ev.key === 'Escape') { ev.preventDefault(); Q.closed = true; Q.copied = null; Q.toMain = false; qRender(); document.getElementById('q-reopen').focus(); }
+  else if (ev.key === 'ArrowDown') { ev.preventDefault(); Q.index = Math.min(n - 1, Q.index + 1); Q.msg = null; qRender(); }
+  else if (ev.key === 'ArrowUp') { ev.preventDefault(); Q.index = Math.max(0, Q.index - 1); Q.msg = null; qRender(); }
+  else if (ev.key === 'Enter') { ev.preventDefault(); qAct(mod ? 'user' : 'pass'); }
+  else if (mod && (ev.key === 't' || ev.key === 'е' || ev.code === 'KeyT')) { ev.preventDefault(); qAct('otp'); }
+  else if (mod && (ev.key === 'o' || ev.key === 'щ' || ev.code === 'KeyO')) { ev.preventDefault(); qToMain(); }
+});
+document.addEventListener('mousemove', function (ev) {
+  const li = ev.target.closest && ev.target.closest('[data-i]');
+  if (li && +li.getAttribute('data-i') !== Q.index && !Q.copied) { Q.index = +li.getAttribute('data-i'); Q.msg = null; qRender(); }
+});
+document.addEventListener('click', function (ev) {
+  if (ev.target.closest('[data-act=reopen]')) { qOpen(); return; }
+  if (ev.target.closest('[data-act=open-main]')) { qToMain(); return; }
+  const li = ev.target.closest('[data-i]');
+  if (li) { Q.index = +li.getAttribute('data-i'); qAct('pass'); qInput.focus(); }
+});
+qRender();
+qInput.focus();
+
+</script>
+</body>
+</html>

@@ -33,19 +33,41 @@ async function shot(name, url, { scheme = "light", size = [980, 640], act } = {}
   await page.close();
 }
 
-await shot("welcome", "/index.html?state=welcome");
-await shot("welcome-create", "/index.html?state=welcome", { act: (p) => p.getByText("Создать новую базу").click() });
-await shot("unlock", "/index.html?state=locked&noauto=1");
-await shot("main", "/index.html?state=main", { act: (p) => p.getByRole("option", { name: /GitHub/ }).click() });
-await shot("main-dark", "/index.html?state=main", { scheme: "dark", act: (p) => p.getByRole("option", { name: /GitHub/ }).click() });
-await shot("history", "/index.html?state=main", { act: async (p) => { await p.getByRole("option", { name: /GitHub/ }).click(); await p.getByText("История изменений").click(); } });
-await shot("edit", "/index.html?state=main", { size: [980, 900], act: async (p) => { await p.getByRole("option", { name: /GitHub/ }).click(); await p.getByRole("button", { name: "Изменить" }).click(); } });
-await shot("new", "/index.html?state=main", { size: [980, 900], act: (p) => p.getByRole("button", { name: "+ Запись" }).click() });
-await shot("settings", "/index.html?state=main", { size: [980, 1100], act: (p) => p.getByRole("button", { name: "Настройки" }).click() });
+const L = [980, 640];
+for (const scheme of ["light", "dark"]) {
+  const d = scheme === "dark" ? "-dark" : "";
+  await shot("welcome" + d, "/index.html?state=welcome", { scheme });
+  await shot("welcome-create" + d, "/index.html?state=welcome", { scheme, act: (p) => p.getByText("Создать новую базу").click() });
+  await shot("unlock" + d, "/index.html?state=locked", { scheme });
+  await shot("main" + d, "/index.html?state=main", { scheme, act: (p) => p.getByRole("option", { name: /GitHub/ }).click() });
+  await shot("main-1280" + d, "/index.html?state=main", { scheme, size: [1280, 800], act: (p) => p.getByRole("option", { name: /GitHub/ }).click() });
+  await shot("quick" + d, "/quick.html?state=quick&window=quick", { scheme, size: [640, 420], act: (p) => p.keyboard.type("git") });
+  await shot("settings" + d, "/index.html?state=main", { scheme, size: [980, 1400], act: (p) => p.getByRole("button", { name: "Настройки" }).click() });
+}
+await shot("welcome-mismatch", "/index.html?state=welcome", { act: async (p) => {
+  await p.getByText("Создать новую базу").click();
+  await p.getByLabel("Мастер-пароль", { exact: true }).fill("correct horse battery staple tavern");
+  await p.getByLabel("Мастер-пароль ещё раз").fill("correct horse battery staple taverm");
+  await p.getByLabel("Репозиторий GitHub для синхронизации").focus();
+} });
+await shot("unlock-wrong", "/index.html?state=locked", { act: async (p) => { await p.getByLabel("Мастер-пароль").fill("сщккусе рщкыу"); await p.keyboard.press("Enter"); } });
+await shot("unlock-quick", "/index.html?state=locked&touch=expired", { act: (p) => p.evaluate(() => window.__mockEmit("vault://unlock-request", { source: "quick" })) });
+await shot("history", "/index.html?state=main", { act: async (p) => { await p.getByRole("option", { name: /GitHub/ }).click(); await p.getByText(/История: 2/).click(); } });
+await shot("edit", "/index.html?state=main", { size: [980, 1000], act: async (p) => { await p.getByRole("option", { name: /GitHub/ }).click(); await p.getByRole("button", { name: "Изменить" }).click(); } });
+await shot("new", "/index.html?state=main", { act: (p) => p.getByRole("button", { name: "Новая запись" }).first().click() });
+await shot("generator", "/index.html?state=main", { act: (p) => p.getByRole("button", { name: "Генератор" }).click() });
+await shot("bin", "/index.html?state=main&bin=1", { act: async (p) => { await p.getByRole("button", { name: /Корзина/ }).click(); await p.getByRole("option", { name: /Old forum/ }).click(); } });
+await shot("noresults", "/index.html?state=main&bin=1", { act: (p) => p.getByRole("searchbox").fill("dropbox") });
+await shot("offline", "/index.html?state=main&status=offline", { act: (p) => p.getByRole("option", { name: /GitHub/ }).click() });
+await shot("error-auth", "/index.html?state=main&status=auth", { act: (p) => p.getByRole("option", { name: /GitHub/ }).click() });
+await shot("empty", "/index.html?state=main&data=empty&backup=0", {});
+await shot("long", "/index.html?state=main&data=long", { act: (p) => p.getByRole("option").first().click() });
+await shot("narrow", "/index.html?state=main&data=long", { size: [720, 480], act: (p) => p.getByRole("option").first().click() });
 await shot("pairing", "/index.html?state=main", { act: (p) => p.evaluate(() => window.__mockEmit("vault://pairing", { request: 1, name: "Chrome", code: "482913" })) });
-await shot("quick", "/quick.html?state=quick&window=quick", { size: [640, 420], act: (p) => p.keyboard.type("git") });
-await shot("quick-dark", "/quick.html?state=quick&window=quick", { size: [640, 420], scheme: "dark" });
-await shot("narrow", "/index.html?state=main", { size: [720, 560], act: (p) => p.getByRole("option", { name: /Example/ }).click() });
+await shot("newpass", "/index.html?state=main", { act: (p) => p.evaluate(() => window.__mockEmit("vault://remote-key-changed", {})) });
+await shot("quick-recent", "/quick.html?state=quick&window=quick", { size: [640, 420] });
+await shot("quick-none", "/quick.html?state=quick&window=quick", { size: [640, 420], act: (p) => p.keyboard.type("zzz") });
+await shot("quick-no2fa", "/quick.html?state=quick&window=quick", { size: [640, 420], act: async (p) => { await p.keyboard.type("goo"); await p.keyboard.press("Control+KeyT"); } });
 
 await browser.close();
 server.close();

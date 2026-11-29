@@ -151,15 +151,29 @@ pub struct Hit {
     pub score: f64,
 }
 
+/// Which entries a search looks at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// Everything outside the recycle bin.
+    Active,
+    /// Only what is in the recycle bin.
+    Trash,
+}
+
 /// Searches entries outside the recycle bin. An empty query returns nothing.
 pub fn search(db: &Database, query: &str, limit: usize) -> Vec<Hit> {
+    search_in(db, query, limit, Scope::Active)
+}
+
+/// Searches entries in the given scope. An empty query returns nothing.
+pub fn search_in(db: &Database, query: &str, limit: usize, scope: Scope) -> Vec<Hit> {
     let variants = layout_variants(query);
     if variants[0].is_empty() {
         return Vec::new();
     }
     let mut hits: Vec<Hit> = Vec::new();
     for entry in db.iter_all_entries() {
-        if is_in_trash(db, entry.parent().id()) {
+        if is_in_trash(db, entry.parent().id()) != (scope == Scope::Trash) {
             continue;
         }
         let title = entry.get_title().unwrap_or_default().to_lowercase();
@@ -264,6 +278,17 @@ mod tests {
         assert_eq!(top(&db, "ыиукифтл").as_deref(), Some("Сбербанк"));
         assert_eq!(top(&db, "c,th").as_deref(), Some("Сбербанк"));
         assert_eq!(top(&db, "учфьзду").as_deref(), Some("Example admin"));
+    }
+
+    #[test]
+    fn trash_is_searched_only_when_asked() {
+        let mut db = db();
+        let id = search(&db, "hetzner", 1)[0].id;
+        crate::model::delete_entry(&mut db, id).unwrap();
+        assert!(search(&db, "hetzner", 5).is_empty());
+        let hits = search_in(&db, "hetzner", 5, Scope::Trash);
+        assert_eq!(hits.len(), 1);
+        assert!(search_in(&db, "github", 5, Scope::Trash).is_empty());
     }
 
     #[test]

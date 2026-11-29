@@ -34,6 +34,10 @@ pub fn app_info(core: Ctx) -> Value {
         "github_connected": TokenStore::load().is_some(),
         "github_client_id": settings.github_client_id,
         "backup_due": core.backup_due(),
+        "last_backup": core.state().last_backup,
+        "last_backup_path": core.state().last_backup_path,
+        "lock_reason": core.lock_reason(),
+        "trash_days": settings.trash_days,
         "status": core.status_json(),
         "settings": {
             "autolock_minutes": settings.autolock_minutes,
@@ -399,6 +403,31 @@ pub fn install_browser_host() -> R<Vec<String>> {
     Ok(written.iter().map(|p| p.display().to_string()).collect())
 }
 
+/// Number of entries in "All" and in the bin.
+#[tauri::command]
+pub fn counts(core: Ctx) -> Value {
+    let (all, trash) = core.counts();
+    json!({ "all": all, "trash": trash })
+}
+
+/// "Later" on the weekly backup reminder.
+#[tauri::command]
+pub fn snooze_backup(core: Ctx, days: Option<i64>) -> R<()> {
+    core.touch();
+    core.with(|v| v.snooze_backup_reminder(days.unwrap_or(7)))
+}
+
+/// Quick search → "Открыть в Sandiq": show the main window searching for `query`.
+#[tauri::command]
+pub fn open_in_main(app: tauri::AppHandle, query: String) {
+    use tauri::Emitter;
+    if let Some(w) = app.get_webview_window("quick") {
+        let _ = w.hide();
+    }
+    crate::show_main(&app);
+    let _ = app.emit_to("main", "vault://search", json!({ "query": query }));
+}
+
 #[tauri::command]
 pub fn hide_quick(app: tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("quick") {
@@ -409,6 +438,11 @@ pub fn hide_quick(app: tauri::AppHandle) {
 #[tauri::command]
 pub fn show_main(app: tauri::AppHandle) {
     crate::show_main(&app);
+}
+
+#[tauri::command]
+pub fn show_quick(app: tauri::AppHandle) {
+    crate::show_quick(&app);
 }
 
 #[tauri::command]

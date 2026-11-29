@@ -18,6 +18,7 @@ export interface EntrySummary {
   has_otp: boolean;
   attachments: AttachmentInfo[];
   in_trash: boolean;
+  trashed_at: string | null;
   modified: string | null;
 }
 
@@ -51,6 +52,10 @@ export interface Status {
   pending: number;
   offline: boolean;
   error: string | null;
+  /** "auth" | "offline" | "key" | "other" */
+  error_kind?: string | null;
+  remote?: boolean;
+  last_sync?: string | null;
 }
 
 export interface AppInfo {
@@ -64,6 +69,10 @@ export interface AppInfo {
   github_connected: boolean;
   github_client_id: string | null;
   backup_due: boolean;
+  last_backup: string | null;
+  last_backup_path: string | null;
+  lock_reason: string | null;
+  trash_days: number;
   status: Status;
   settings: { autolock_minutes: number; clipboard_seconds: number; sync_interval_minutes: number };
   db_file: string;
@@ -128,7 +137,11 @@ export const api = {
   pairings: () => invoke<Pairing[]>("pairings"),
   unpair: (clientId: string) => invoke<void>("unpair", { clientId }),
   installBrowserHost: () => invoke<string[]>("install_browser_host"),
+  counts: () => invoke<{ all: number; trash: number }>("counts"),
+  snoozeBackup: (days = 7) => invoke<void>("snooze_backup", { days }),
+  openInMain: (query: string) => invoke<void>("open_in_main", { query }),
   hideQuick: () => invoke<void>("hide_quick"),
+  showQuick: () => invoke<void>("show_quick"),
   showMain: () => invoke<void>("show_main"),
 };
 
@@ -154,5 +167,16 @@ export function trackActivity(): void {
   };
   for (const ev of ["mousemove", "keydown", "mousedown", "wheel"]) {
     window.addEventListener(ev, ping, { passive: true });
+  }
+}
+
+/** Esc hides hover tips until the pointer moves (WCAG 1.4.13). */
+export function dismissibleTips(): void {
+  const body = document.body;
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") body.classList.add("tips-off");
+  });
+  for (const ev of ["mousemove", "pointerdown"]) {
+    window.addEventListener(ev, () => body.classList.remove("tips-off"), { passive: true });
   }
 }
