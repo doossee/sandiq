@@ -1,0 +1,6 @@
+node_modules/
+dist/
+# the RSA private key behind the fixed extension ID (scripts/gen-key.mjs) - never commit
+*.pem
+# e2e leftovers
+test-results/

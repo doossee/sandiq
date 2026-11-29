@@ -265,6 +265,17 @@ fn refuses_lookalike_domains_and_foreign_frames() {
 }
 
 #[test]
+fn top_url_is_required() {
+    let (s, mut c) = paired();
+    let b = &s.bridge;
+    let id = id_of(&mut c, b, "https://github.com/login");
+    for cmd in ["lookup", "fill", "totp", "save-check", "save"] {
+        let r = c.call(b, cmd, json!({"entry": id, "url": "https://github.com/login", "username": "u", "password": "p"}));
+        assert_eq!(r["error"], "bad-request", "{cmd}: {r}");
+    }
+}
+
+#[test]
 fn http_needs_confirmation() {
     let (s, mut c) = paired();
     let b = &s.bridge;
@@ -275,32 +286,40 @@ fn http_needs_confirmation() {
     assert_eq!(r["error"], "insecure-needs-confirmation");
     let r = c.call(b, "fill", json!({"entry": id, "url": "http://192.168.1.1/", "top_url": "http://192.168.1.1/", "confirm_insecure": true}));
     assert_eq!(r["password"], "router-pass");
+    // the 2FA code is inserted into the page too, so the same rule applies
+    let r = c.call(b, "totp", json!({"entry": id, "url": "http://192.168.1.1/", "top_url": "http://192.168.1.1/"}));
+    assert_eq!(r["error"], "insecure-needs-confirmation");
 }
 
 #[test]
 fn save_new_and_changed_passwords() {
     let (s, mut c) = paired();
     let b = &s.bridge;
-    let r = c.call(b, "save-check", json!({"url": "https://github.com/login", "username": "octo", "password": "gh-pass"}));
+    let gh = "https://github.com/login";
+    let r = c.call(b, "save-check", json!({"url": gh, "top_url": gh, "username": "octo", "password": "gh-pass"}));
     assert_eq!(r["state"], "same");
-    let r = c.call(b, "save-check", json!({"url": "https://github.com/login", "username": "octo", "password": "new"}));
+    let r = c.call(b, "save-check", json!({"url": gh, "top_url": gh, "username": "octo", "password": "new"}));
     assert_eq!(r["state"], "changed");
     let id = r["entry"].as_str().unwrap().to_string();
-    let r = c.call(b, "save", json!({"url": "https://github.com/login", "username": "octo", "password": "gh-pass-2", "entry": id}));
+    let r = c.call(b, "save", json!({"url": gh, "top_url": gh, "username": "octo", "password": "gh-pass-2", "entry": id}));
     assert_eq!(r["ok"], true, "{r}");
     let r = c.call(b, "fill", json!({"entry": id, "url": "https://github.com/login", "top_url": "https://github.com/login"}));
     assert_eq!(r["password"], "gh-pass-2");
 
-    let r = c.call(b, "save-check", json!({"url": "https://news.ycombinator.com/login", "username": "pg", "password": "x"}));
+    let hn = "https://news.ycombinator.com/login";
+    let r = c.call(b, "save-check", json!({"url": hn, "top_url": hn, "username": "pg", "password": "x"}));
     assert_eq!(r["state"], "new");
-    let r = c.call(b, "save", json!({"url": "https://news.ycombinator.com/login", "username": "pg", "password": "hn-pass"}));
+    // a login form in a frame of another site cannot save
+    let r = c.call(b, "save", json!({"url": hn, "top_url": "https://evil.com/", "username": "pg", "password": "hn-pass"}));
+    assert_eq!(r["error"], "frame-not-allowed");
+    let r = c.call(b, "save", json!({"url": hn, "top_url": hn, "username": "pg", "password": "hn-pass"}));
     assert_eq!(r["ok"], true);
     assert_eq!(lookup_titles(&mut c, b, "https://news.ycombinator.com/", "https://news.ycombinator.com/"), vec!["ycombinator.com"]);
     assert_eq!(s.backend.changes.load(Ordering::SeqCst), 2);
 
     // an entry of another site cannot be overwritten through this page
     let gh = id_of(&mut c, b, "https://github.com/");
-    let r = c.call(b, "save", json!({"url": "https://evil.com/", "username": "octo", "password": "stolen", "entry": gh}));
+    let r = c.call(b, "save", json!({"url": "https://evil.com/", "top_url": "https://evil.com/", "username": "octo", "password": "stolen", "entry": gh}));
     assert_eq!(r["error"], "url-mismatch");
 }
 
@@ -311,7 +330,7 @@ fn locked_vault_asks_to_unlock() {
     let vault = s.backend.vault.lock().unwrap().take();
     drop(vault);
     assert_eq!(c.call(b, "status", json!({}))["locked"], true);
-    assert_eq!(c.call(b, "lookup", json!({"url": "https://github.com/"}))["error"], "locked");
+    assert_eq!(c.call(b, "lookup", json!({"url": "https://github.com/", "top_url": "https://github.com/"}))["error"], "locked");
     c.call(b, "unlock", json!({}));
     assert_eq!(s.backend.unlock_requests.load(Ordering::SeqCst), 1);
 }

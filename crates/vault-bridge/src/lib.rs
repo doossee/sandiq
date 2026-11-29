@@ -330,9 +330,15 @@ fn check_entry_for_page(vault: &Vault, id: EntryId, url: &str, top_url: &str, co
 
 /// Returns (reply, whether the vault was changed).
 fn vault_command(vault: &mut Vault, cmd: &str, req: &Value) -> (Value, bool) {
-    let url = str_arg(req, "url").unwrap_or_default();
-    let top_url = str_arg(req, "top_url").unwrap_or(url);
+    let (Some(url), Some(top_url)) = (str_arg(req, "url"), str_arg(req, "top_url")) else {
+        // both are required: without top_url the frame check could not be done
+        return (err("bad-request", "нужны url и top_url"), false);
+    };
     let confirm_insecure = req.get("confirm_insecure").and_then(Value::as_bool).unwrap_or(false);
+    // forms and fields in a frame of another site are never served
+    if cmd != "lookup" && !urlmatch::frame_allowed(top_url, url) {
+        return (err("frame-not-allowed", "фрейм другого сайта"), false);
+    }
     let entry_id = str_arg(req, "entry").and_then(model::parse_entry_id);
     match cmd {
         "lookup" => {
@@ -363,7 +369,7 @@ fn vault_command(vault: &mut Vault, cmd: &str, req: &Value) -> (Value, bool) {
             let Some(id) = entry_id else {
                 return (err("bad-request", "нет entry"), false);
             };
-            if let Err(e) = check_entry_for_page(vault, id, url, top_url, confirm_insecure || cmd == "totp") {
+            if let Err(e) = check_entry_for_page(vault, id, url, top_url, confirm_insecure) {
                 return (e, false);
             }
             let entry = vault.db().entry(id).expect("checked");

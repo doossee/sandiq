@@ -60,19 +60,24 @@
 | `unlock` | — | приложение выходит на передний план и просит пароль / Touch ID; ответ сразу: `locked` |
 | `lookup` | `url`, `top_url` | `entries: [{id,title,username,match,has_otp}]`, `insecure: bool`, `frame_ok: bool` |
 | `fill` | `entry`, `url`, `top_url`, `confirm_insecure?` | `username`, `password` |
-| `totp` | `entry`, `url`, `top_url` | `code`, `remaining` |
-| `save-check` | `url`, `username`, `password` | `state: "new" \| "changed" \| "same"`, `entry?`, `title?` |
-| `save` | `url`, `username`, `password`, `entry?` | `entry` — создаёт запись или меняет пароль записи `entry` |
+| `totp` | `entry`, `url`, `top_url`, `confirm_insecure?` | `code`, `remaining` |
+| `save-check` | `url`, `top_url`, `username`, `password` | `state: "new" \| "changed" \| "same"`, `entry?`, `title?` |
+| `save` | `url`, `top_url`, `username`, `password`, `entry?` | `entry` — создаёт запись или меняет пароль записи `entry` |
 
 `id` на верхнем уровне запроса и ответа — номер запроса; ID записи всегда в поле `entry`
 (в `lookup` — `entries[].id`).
 
 * `match`: `"exact_host"` или `"same_site"` (см. `vault-core/src/urlmatch.rs`).
+* `url` (адрес фрейма) и `top_url` (адрес вкладки) обязательны во всех командах со страницей;
+  без них — `bad-request`. Кроме `lookup`, команда из фрейма другого сайта получает
+  `frame-not-allowed` (это касается и `save-check` / `save`).
 * `fill` и `totp` приложение проверяет заново: адрес записи должен подходить к `url`,
   а фрейм `url` — относиться к тому же сайту, что и вкладка `top_url`. Иначе
   `error: "url-mismatch"` / `"frame-not-allowed"`.
-* `http://` страницы: `lookup` возвращает `insecure: true`; `fill` требует
+* `http://` страницы: `lookup` возвращает `insecure: true`; `fill` и `totp` требуют
   `"confirm_insecure": true` (расширение спрашивает пользователя).
+* Спаривание занимает соединение, пока пользователь не ответит (не дольше 2 минут);
+  расширение в это время других запросов по нему не шлёт.
 * База заблокирована: любой запрос, кроме `status` и `unlock`, → `error: "locked"`.
 * Коды ошибок: `locked`, `not-found`, `url-mismatch`, `frame-not-allowed`,
   `insecure-needs-confirmation`, `bad-request`, `expired`, `replay`, `internal`.

@@ -1,0 +1,55 @@
+{
+  "manifest_version": 3,
+  "name": "Vault",
+  "short_name": "Vault",
+  "version": "0.3.0",
+  "description": "Подстановка логинов, паролей и кодов 2FA из приложения Vault.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3Et/0xtkDyWp1I5Nz3AzzryG8G4TM6/xiE+OUPW5Zx7gGOmi1/Z6f6IUIzEbYqeDCk+pdHR+ppHsXHbnXWswtwCSJiNFR5VnlDYUKqaL+ftktnjr775mwJpcvhzf5bgp5rovqsvBTYOl/ULMFyT2Siis9vdDgDOXeX+ENDOAncUwEdVoVYGsgLiqsV5SGh+/fFDdfYex92xAyDVT+i+wdpWf70/nRahZSapn72ScyqjgxKoUy2XIQQ0ZH9I09fQJYGGEJTD5vkL37rMk76rxQ2qsztToDfsNL8WnMpmWpX1v1iBMCHQ40x7m8G1hkMK22x2tPAjyz9WxUtHjo+K1hQIDAQAB",
+  "minimum_chrome_version": "116",
+  "permissions": ["nativeMessaging", "storage"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "Vault",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "commands": {
+    "fill-login": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+L",
+        "mac": "Command+Shift+L"
+      },
+      "description": "Заполнить логин и пароль"
+    },
+    "insert-totp": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+K",
+        "mac": "Command+Shift+K"
+      },
+      "description": "Вставить код 2FA"
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'"
+  }
+}
