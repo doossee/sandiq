@@ -4,6 +4,7 @@
 pub mod error;
 pub mod generator;
 pub mod key;
+pub mod merge;
 pub mod model;
 pub mod search;
 pub mod store;
