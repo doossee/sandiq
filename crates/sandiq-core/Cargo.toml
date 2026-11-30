@@ -13,7 +13,7 @@ chrono = { version = "0.4.45", features = ["serde"] }
 dirs = "7.0.0"
 gethostname = "1.1.0"
 getrandom = { version = "0.4", features = ["std"] }
-git2 = { version = "0.21.0", default-features = false, features = ["https"] }
+git2 = { version = "0.21.0", default-features = false, features = ["https", "vendored-openssl"] }
 hex = "0.4.3"
 hmac = "0.13.0"
 keepass = { workspace = true }
