@@ -8,3 +8,14 @@ export function markPlatform(windowKind: "main" | "quick"): void {
   const mac = /Mac/.test(navigator.userAgent);
   if (w.__TAURI_INTERNALS__ && !w.__SANDIQ_PREVIEW__ && mac) html.classList.add("vibrant");
 }
+
+/** The webview's own context menu (Reload, Inspect…) makes the app feel like a web page.
+ *  It stays only where it helps: in text fields and over selected text (Cut, Copy, Paste). */
+export function nativeContextMenuOnlyForText(): void {
+  document.addEventListener("contextmenu", (e) => {
+    const t = e.target as HTMLElement;
+    if (t.closest?.("input, textarea, [contenteditable=true]")) return;
+    if (window.getSelection()?.toString()) return;
+    e.preventDefault();
+  });
+}

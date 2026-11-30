@@ -3,6 +3,7 @@
 
 mod commands;
 pub mod core;
+mod menubar;
 
 use std::{sync::Arc, time::Duration};
 
@@ -247,6 +248,10 @@ pub fn run() {
             }
 
             build_tray(&handle)?;
+            // the menu bar: Sandiq, Файл, Правка, Запись, Вид, Окно (macOS only;
+            // elsewhere it would add a menu row inside the window)
+            #[cfg(target_os = "macos")]
+            app.set_menu(menubar::build(&handle)?)?;
             if let Err(e) = app.global_shortcut().register(QUICK_SHORTCUT) {
                 sandiq_core::config::log_event(&paths, &format!("shortcut not registered: {e}"));
             }
@@ -254,6 +259,7 @@ pub fn run() {
             app.set_activation_policy(tauri::ActivationPolicy::Regular);
             Ok(())
         })
+        .on_menu_event(|app, event| menubar::handle(app, &event))
         .on_window_event(|window, event| match event {
             // closing the main window keeps the app in the menu bar
             WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {

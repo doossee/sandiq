@@ -51,5 +51,9 @@ one of ten gradients from a hash of the site, so a site always has the same colo
 - **Tips:** one floating element for icon buttons; hoverable, Esc hides it, clicks on it do nothing.
 - **Narrow window (≤ 860 px):** the sidebar floats as glass; its button carries a dot when the sidebar hides a
   problem (no network, sync error, backup due); Esc closes it, focus goes to the current section and back to the list.
+- **Menus:** the macOS menu bar (Sandiq, Файл, Правка, Запись, Вид, Окно; `app/src-tauri/src/menubar.rs`) lists
+  every command with its key; a list row has a native context menu (copy password / login / 2FA code / site,
+  edit, delete; in the bin: restore, delete for good). The browser preview draws the same menu in HTML.
+  The webview's own menu appears only in text fields.
 - **Quick search:** Spotlight-like panel: 22 px query, rows with monograms, actions of the selected entry in the footer.
 - **Unlock:** large app mark, reason, pill field with a round submit arrow inside, Touch ID as a round button.

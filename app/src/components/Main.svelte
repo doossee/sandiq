@@ -10,6 +10,7 @@
   import Settings from "./Settings.svelte";
   import Generator from "./Generator.svelte";
   import Dialog from "./Dialog.svelte";
+  import { showMenu, type MenuEntry } from "../lib/contextmenu.svelte";
 
   let { info, onChanged }: { info: AppInfo; onChanged: () => void } = $props();
 
@@ -42,6 +43,7 @@
   let sidebarOpen = $state(true);
   let listFocused = $state(false);
   let retryFailedAt = $state<Date | null>(null);
+  let purging = $state<EntrySummary | null>(null);
   let afterSave: (() => void) | null = null;
   let backupBtn = $state<HTMLButtonElement>();
   let sidebarEl = $state<HTMLElement>();
@@ -311,6 +313,114 @@
     await api.snoozeBackup(7).catch(() => {});
   }
 
+  // ---------- context menu of a list row and menu-bar commands
+  function rowMenuItems(e: EntrySummary): MenuEntry[] {
+    if (e.in_trash) {
+      return [
+        { text: "Восстановить", action: () => restoreFromBin(e) },
+        { separator: true },
+        { text: "Удалить насовсем…", danger: true, action: () => (purging = e) },
+      ];
+    }
+    const items: MenuEntry[] = [
+      { text: "Скопировать пароль", keys: "↵", enabled: e.has_password, action: () => copy("password", e) },
+      { text: "Скопировать логин", keys: "⌘↵", accelerator: "CmdOrCtrl+Enter", enabled: !!e.username, action: () => copy("username", e) },
+    ];
+    if (e.has_otp) items.push({ text: "Скопировать код 2FA", keys: "⌘T", accelerator: "CmdOrCtrl+T", action: () => copy("totp", e) });
+    if (e.urls[0]) items.push({ text: "Скопировать адрес сайта", action: () => copy("url:0", e, e.urls[0]) });
+    items.push(
+      { separator: true },
+      { text: "Изменить", keys: "⌘E", accelerator: "CmdOrCtrl+E", action: () => openView("edit") },
+      { separator: true },
+      { text: "Удалить", keys: "⌘⌫", danger: true, action: () => moveToBin() },
+    );
+    return items;
+  }
+
+  function openRowMenu(e: EntrySummary, x: number, y: number) {
+    if ((view === "edit" || view === "new") && editDirty) {
+      select(e.id); // asks about unsaved changes first
+      return;
+    }
+    select(e.id);
+    showMenu(x, y, rowMenuItems(e));
+  }
+
+  function rowMenuFromKeyboard() {
+    if (!current) return;
+    const r = document.getElementById("opt-" + current.id)?.getBoundingClientRect();
+    if (r) openRowMenu(current, r.left + 40, r.bottom - 4);
+  }
+
+  async function restoreFromBin(e: EntrySummary) {
+    try {
+      await api.restoreEntry(e.id);
+      showToast(`«${e.title}» восстановлена — она снова во «Все»`, "restore");
+      await restored(e.id);
+    } catch (err) {
+      showToast(errorText(err), "alert", undefined, true);
+    }
+  }
+
+  async function purgeNow() {
+    const e = purging;
+    purging = null;
+    if (!e) return;
+    try {
+      await api.deleteEntry(e.id);
+      showToast(`«${e.title}» удалена насовсем`, "trash");
+      selected = null;
+      await load();
+      focusList();
+    } catch (err) {
+      showToast(errorText(err), "alert", undefined, true);
+    }
+  }
+
+  const CATS: Record<string, Category> = { "cat-all": "all", "cat-otp": "otp", "cat-files": "files", "cat-bin": "bin" };
+
+  function toggleSidebar() {
+    if (sidebarOpen) sidebarOpen = false;
+    else openSidebar();
+  }
+
+  function menuAction(action: string) {
+    const onEntry = view === "entry" && !!current;
+    switch (action) {
+      case "settings":
+        return openSettings();
+      case "new":
+        return openView("new");
+      case "generator":
+        return (showGenerator = true);
+      case "backup":
+        return backupNow();
+      case "find":
+        searchInput?.focus();
+        return searchInput?.select();
+      case "sidebar":
+        return toggleSidebar();
+      case "copy-password":
+      case "copy-username":
+      case "copy-totp":
+        if (onEntry && !current!.in_trash) copy(action.slice(5));
+        return;
+      case "edit":
+        if (current && !current.in_trash && view === "entry") openView("edit");
+        return;
+      case "delete":
+        if (!onEntry) return;
+        if (current!.in_trash) purging = current;
+        else moveToBin();
+        return;
+      default:
+        if (CATS[action]) {
+          query = "";
+          setCategory(CATS[action], true);
+        }
+    }
+  }
+
   async function restored(id: string) {
     category = "all";
     selected = id;
@@ -387,6 +497,26 @@
       openSettings();
       return;
     }
+    if (e.ctrlKey && e.metaKey && e.code === "KeyS") {
+      e.preventDefault();
+      toggleSidebar();
+      return;
+    }
+    if (mod && /^Digit[1-4]$/.test(e.code) && !typing) {
+      e.preventDefault();
+      menuAction(["cat-all", "cat-otp", "cat-files", "cat-bin"][Number(e.code.slice(5)) - 1]);
+      return;
+    }
+    if (mod && e.code === "KeyE" && !typing) {
+      e.preventDefault();
+      menuAction("edit");
+      return;
+    }
+    if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && (inList || inSearch) && current) {
+      e.preventDefault();
+      rowMenuFromKeyboard();
+      return;
+    }
     if (mod && e.code === "KeyS" && (view === "edit" || view === "new")) {
       e.preventDefault();
       editor?.submit();
@@ -414,6 +544,7 @@
     const subs = [
       on("vault://changed", () => load()),
       on("vault://status", (s: Status) => (status = s)),
+      on("vault://menu", (p: { action: string }) => menuAction(p.action)),
       on("vault://search", (p: { query: string }) => {
         navigate(() => {
           view = "entry";
@@ -646,6 +777,11 @@
                 select(e.id);
                 listbox?.focus({ preventScroll: true });
               }}
+              oncontextmenu={(ev) => {
+                ev.preventDefault();
+                listbox?.focus({ preventScroll: true });
+                openRowMenu(e, ev.clientX, ev.clientY);
+              }}
               onkeydown={() => {}}
             >
               <Avatar title={e.title} urls={e.urls} size={30} />
@@ -854,6 +990,16 @@
         }}>Не сохранять</button
       >
       <button class="btn" onclick={() => (pendingNav = null)}>Править дальше</button>
+    {/snippet}
+  </Dialog>
+{/if}
+
+{#if purging}
+  <Dialog title="Удалить «{purging.title}» насовсем?" onClose={() => (purging = null)}>
+    <p>Запись и её история исчезнут из базы на всех устройствах. Отменить это нельзя.</p>
+    {#snippet actions()}
+      <button class="btn" data-autofocus onclick={() => (purging = null)}>Оставить</button>
+      <button class="btn btn-danger" onclick={purgeNow}>Удалить</button>
     {/snippet}
   </Dialog>
 {/if}

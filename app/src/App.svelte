@@ -8,6 +8,7 @@
   import PairingDialog from "./components/PairingDialog.svelte";
   import NewPasswordDialog from "./components/NewPasswordDialog.svelte";
   import Icon from "./components/Icon.svelte";
+  import ContextMenu from "./components/ContextMenu.svelte";
 
   let info = $state<AppInfo | null>(null);
   let loadError = $state("");
@@ -82,3 +83,5 @@
     </div>
   {/each}
 </div>
+
+<ContextMenu />
