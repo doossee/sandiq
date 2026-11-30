@@ -69,7 +69,10 @@ gh attestation verify Sandiq_0.3.0_macos-arm64.dmg --repo doossee/sandiq
 Как выпустить новую версию: поднять версию в `Cargo.toml`, `app/package.json`,
 `app/src-tauri/tauri.conf.json`, `extension/static/manifest.json`, описать изменения в
 `docs/releases/v<версия>.md`, затем `git tag v<версия> && git push origin v<версия>` —
-`.github/workflows/release.yml` соберёт все платформы и опубликует релиз.
+`.github/workflows/release.yml` соберёт все платформы и опубликует релиз. Без терминала:
+на github.com «Releases → Draft a new release», новый тег `v<версия>` на `main`, «Publish release» —
+сборка запустится сама и через ~20 минут приложит к релизу все файлы (пустое описание заменит
+заметками из `docs/releases/`).
 
 ## Восстановление доступа — прочитайте до переноса паролей
 
