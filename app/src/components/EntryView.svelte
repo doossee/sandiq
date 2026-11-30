@@ -63,8 +63,14 @@
     load(entry.id);
   });
 
+  // the code is asked from the vault only while it is shown; copying works without it
   async function refreshOtp() {
-    otp = entry.has_otp ? await api.totp(entry.id).catch(() => null) : null;
+    otp = entry.has_otp && reveal.totp ? await api.totp(entry.id).catch(() => null) : null;
+  }
+
+  function toggleOtp() {
+    reveal.totp = !reveal.totp;
+    refreshOtp();
   }
 
   const timer = setInterval(() => {
@@ -234,11 +240,12 @@
           </span>
         {/if}
       </div>
-      {#if otp}
+      {#if entry.has_otp}
         <div class="g-row tall">
           <span class="g-label">Код 2FA</span>
           <span class="g-value otp">
-            <span class="otp-code mono num">{otp.code.slice(0, 3)} {otp.code.slice(3)}</span>
+            {#if otp && reveal.totp}
+            <span class="otp-code mono num selectable">{otp.code.slice(0, 3)} {otp.code.slice(3)}</span>
             <svg class="ring" class:low={otp.remaining <= 5} width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
               <circle cx="10" cy="10" r="9" class="ring-track" />
               <circle
@@ -253,8 +260,23 @@
               />
             </svg>
             <span class="caption num nowrap" class:is-warning={otp.remaining <= 5} class:secondary={otp.remaining > 5}>{otp.remaining}&nbsp;с</span>
+            {:else}
+              <span class="secret masked" role="img" aria-label="скрыт">••• •••</span>
+            {/if}
           </span>
-          <span class="g-acts">{@render copyBtn("totp", "Копировать код 2FA")}</span>
+          <span class="g-acts">
+            <button
+              class="btn btn-icon"
+              aria-pressed={!!reveal.totp}
+              aria-label={reveal.totp ? "Скрыть код 2FA" : "Показать код 2FA"}
+              data-tip={reveal.totp ? "Скрыть" : "Показать"}
+              data-tip-pos="side"
+              onclick={toggleOtp}
+            >
+              <Icon name={reveal.totp ? "eyeOff" : "eye"} />
+            </button>
+            {@render copyBtn("totp", "Копировать код 2FA")}
+          </span>
         </div>
       {/if}
     </div>
@@ -262,7 +284,7 @@
       <p class="keys caption secondary" aria-hidden="true">
         <span><span class="kbd">↵</span> пароль</span>
         {#if data.username}<span><span class="kbd">⌘↵</span> логин</span>{/if}
-        {#if otp}<span><span class="kbd">⌘T</span> код 2FA</span>{/if}
+        {#if entry.has_otp}<span><span class="kbd">⌘T</span> код 2FA</span>{/if}
       </p>
     {/if}
 

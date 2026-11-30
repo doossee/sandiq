@@ -83,6 +83,8 @@ References: Apple Passwords and System Settings on current macOS (layout, groupe
 - Fill and copy only on a user action; nothing secret on screen or disk unless asked. — **told** (spec 4.5, 5)
 
 ## Decisions already taken
+- The 2FA code is hidden like the password until «Показать»; it is not even asked from the vault before that.
+  Copying (button, ⌘T, quick search) works without showing it. — **told**
 - No favicons: entries get monogram avatars coloured from the site, because fetching icons would tell the network
   which sites the vault holds. — **assumed** (spec 5: nothing leaves the Mac except the encrypted file)
 - Search searches every entry outside the bin, whatever sidebar category is selected (like Spotlight). — **assumed**
