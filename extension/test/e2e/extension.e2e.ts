@@ -115,7 +115,7 @@ describe('Sandiq extension in Chromium', { skip: SKIP }, () => {
       w.__codes = [];
       new MutationObserver(() => {
         const el = document.getElementById('pair-code');
-        if (el?.textContent && !w.__codes.includes(el.textContent)) w.__codes.push(el.textContent);
+        const c = el?.textContent?.replace(/\s/g, ''); if (c && !w.__codes.includes(c)) w.__codes.push(c);
       }).observe(document.body, { childList: true, subtree: true, characterData: true });
     });
     const mark = srv.mark();
@@ -391,6 +391,29 @@ describe('Sandiq extension in Chromium', { skip: SKIP }, () => {
     await Promise.all([p3.close(), gh.close(), google.close(), evil.close()]);
   });
 
+  test('popup: an entry of another host of the site says so and needs the same confirmation as the menu', async () => {
+    const page = await open('https://app.example.uz/login');
+    const dialogs: string[] = [];
+    let accept = false;
+    page.on('dialog', (d: any) => {
+      dialogs.push(d.message());
+      void (accept ? d.accept() : d.dismiss());
+    });
+    await iconsReady(page);
+    const popup = await openPopup(await tabIdOf(sw, page));
+    await popup.waitForSelector('li[data-entry]');
+    assert.match(await popup.innerText('li[data-entry]'), /сохранено для example\.uz/);
+    await popup.click('button:has-text("Заполнить")');
+    await waitFor('confirmation', async () => dialogs.length === 1);
+    assert.ok(dialogs[0]!.includes('example.uz') && dialogs[0]!.includes('app.example.uz'), dialogs[0]);
+    await page.waitForTimeout(400);
+    assert.deepEqual(await values(page, ['#login', '#password']), ['', ''], 'refused: nothing filled');
+    accept = true;
+    await popup.click('button:has-text("Заполнить")');
+    await waitFor('filled after confirming', async () => (await page.inputValue('#password')) === 'example-pass-1');
+    await Promise.all([popup.close(), page.close()]);
+  });
+
   test('http:// page: filling asks for confirmation first', async () => {
     const page = await open('http://localhost:8080/login');
     await iconsReady(page);
@@ -442,6 +465,22 @@ describe('Sandiq extension in Chromium', { skip: SKIP }, () => {
     await clickUi(context, page, (n) => n.text === 'Разблокировать Sandiq');
     await srv.waitFor(/unlock requested/, 10_000, mark);
     assert.deepEqual(await values(page, ['#login_field', '#password']), ['', '']);
+    await page.close();
+  });
+
+  test('locked vault: a new login is still offered for saving, and «Сохранить» asks to unlock', async () => {
+    const page = await open('https://news.ycombinator.com/login');
+    await iconsReady(page);
+    await page.fill('input[name=acct]', 'pg-locked');
+    await page.fill('input[name=pw]', 'hn-locked-1');
+    await Promise.all([page.waitForURL('https://news.ycombinator.com/news'), page.click('input[type=submit]')]);
+    const bar = await waitForUiText(context, page, 'Сохранить пароль для news.ycombinator.com?');
+    assert.ok(bar.includes('Sandiq заблокирован'), bar);
+    await clickUi(context, page, (n) => n.text === 'Сохранить');
+    await waitForUiText(context, page, 'Разблокировать Sandiq');
+    const mark = srv.mark();
+    await clickUi(context, page, (n) => n.text === 'Разблокировать Sandiq');
+    await srv.waitFor(/unlock requested/, 10_000, mark);
     await page.close();
   });
 });

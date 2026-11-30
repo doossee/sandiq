@@ -19,7 +19,8 @@ export interface MenuItem {
 }
 
 export interface MenuContent {
-  loading?: boolean;
+  /** A spinner; with a string, that text instead of «Загрузка…». */
+  loading?: boolean | string;
   items?: MenuItem[];
   message?: string;
   note?: string;
@@ -30,8 +31,24 @@ export interface MenuContent {
 export interface BarContent {
   text: string;
   detail?: string;
+  /** A warning line under the detail (e.g. Sandiq is locked). */
+  note?: string;
   onSave: () => void;
   onDismiss: () => void;
+}
+
+export interface BarAction {
+  label: string;
+  run: () => void;
+  primary?: boolean;
+}
+
+export interface BarStatus {
+  kind?: 'busy' | 'ok' | 'error';
+  /** Replaces the question («Сохранить пароль…?») with the outcome. */
+  title?: string;
+  hideAfterMs?: number;
+  actions?: BarAction[];
 }
 
 const LOGO = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5" fill="#1d4ed8"/><path d="M8 11V9a4 4 0 0 1 8 0v2" fill="none" stroke="#fff" stroke-width="2"/><rect x="6.5" y="11" width="11" height="8" rx="1.5" fill="#fff"/><circle cx="12" cy="14.6" r="1.4" fill="#1d4ed8"/></svg>`;
@@ -39,11 +56,11 @@ const LOGO = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" widt
 const CSS = `
 :host { all: initial; }
 * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
-.icon { position: fixed; display: none; align-items: center; justify-content: center; width: 20px; height: 20px;
-  padding: 0; margin: 0; border: 0; border-radius: 5px; background: transparent; cursor: pointer;
+.icon { position: fixed; display: none; align-items: center; justify-content: center; width: 24px; height: 24px;
+  padding: 0; margin: 0; border: 0; border-radius: 6px; background: transparent; cursor: pointer;
   pointer-events: auto; }
 .icon:hover, .icon:focus-visible { opacity: 1; background: rgba(29, 78, 216, .12); outline: none; }
-.icon svg { width: 16px; height: 16px; display: block; }
+.icon svg { width: 16px; height: 16px; display: block; pointer-events: none; }
 .panel { position: fixed; pointer-events: auto; background: #fff; color: #111827; border: 1px solid #d1d5db;
   border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.18); font-size: 13px; line-height: 1.35; }
 .menu { min-width: 240px; max-width: 360px; padding: 6px; }
@@ -52,33 +69,43 @@ const CSS = `
 .item { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 7px 8px;
   border-radius: 6px; cursor: pointer; color: inherit; font: inherit; }
 .item:hover, .item:focus { background: #eff6ff; outline: none; }
+.item:focus-visible { outline: 2px solid #1d4ed8; outline-offset: -2px; }
 .t { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.u { display: block; font-size: 12px; color: #6b7280; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.h { display: block; font-size: 11px; color: #b45309; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.u { display: block; font-size: 12px; color: #4b5563; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.h { display: block; font-size: 11px; color: #b45309; overflow-wrap: anywhere; }
 .msg { padding: 6px 8px; color: #374151; }
 .note { padding: 2px 8px 6px; color: #b45309; font-size: 12px; }
-.btn { font: inherit; font-weight: 600; border-radius: 6px; padding: 6px 12px; cursor: pointer; border: 1px solid #d1d5db;
+.btn { font: inherit; font-weight: 600; border-radius: 6px; padding: 6px 12px; cursor: pointer; border: 1px solid #9ca3af;
   background: #fff; color: #111827; }
 .btn.primary { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
-.btn:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
+.btn:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
 .menu .btn { margin: 4px 8px 6px; }
 .bar { top: 12px; right: 12px; width: 340px; max-width: calc(100vw - 24px); padding: 12px 14px; }
 .bar .text { font-size: 14px; font-weight: 600; margin: 6px 0 2px; word-wrap: break-word; }
-.bar .detail { color: #6b7280; font-size: 12px; margin-bottom: 10px; word-wrap: break-word; }
-.bar .actions { display: flex; gap: 8px; justify-content: flex-end; }
-.bar .status { color: #047857; font-weight: 600; }
-.spin { display: inline-block; width: 12px; height: 12px; border: 2px solid #93c5fd; border-top-color: transparent;
+.bar .detail { color: #4b5563; font-size: 12px; margin-bottom: 10px; word-wrap: break-word; }
+.bar .warn { color: #b45309; font-size: 12px; margin: -4px 0 10px; }
+.bar .actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.bar .status { font-weight: 600; margin: 0 0 8px; }
+.bar .status:empty { display: none; }
+.bar .status.ok { color: #047857; }
+.bar .status.error { color: #b45309; }
+.bar .status.busy { color: #4b5563; font-weight: 400; }
+.spin { display: inline-block; width: 12px; height: 12px; border: 2px solid #1d4ed8; border-top-color: transparent;
   border-radius: 50%; animation: s .8s linear infinite; vertical-align: -2px; margin-right: 6px; }
 @keyframes s { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
 @media (prefers-color-scheme: dark) {
   .panel { background: #1f2937; color: #f3f4f6; border-color: #374151; }
   .head, .msg { color: #d1d5db; }
   .u, .bar .detail { color: #9ca3af; }
-  .item:hover, .item:focus { background: #374151; }
-  .btn { background: #374151; color: #f3f4f6; border-color: #4b5563; }
+  .item:hover, .item:focus { background: #2b3648; }
+  .item:focus-visible, .btn:focus-visible { outline-color: #93c5fd; }
+  .btn { background: #374151; color: #f3f4f6; border-color: #6b7280; }
   .btn.primary { background: #2563eb; border-color: #2563eb; }
-  .note, .h { color: #fbbf24; }
-  .bar .status { color: #34d399; }
+  .note, .h, .bar .warn, .bar .status.error { color: #fbbf24; }
+  .bar .status.ok { color: #34d399; }
+  .bar .status.busy { color: #d1d5db; }
+  .spin { border-color: #93c5fd; border-top-color: transparent; }
 }
 `;
 
@@ -322,11 +349,19 @@ export class PageUi {
         icon.style.display = 'none';
         continue;
       }
-      const size = Math.max(14, Math.min(20, r.height - 4));
+      // a 24 px target (WCAG 2.5.8) around a 16 px logo; in a low field the
+      // whole field height
+      const size = Math.min(24, Math.max(14, Math.round(r.height)));
+      const glyph = Math.min(16, size - 4);
       icon.style.display = 'flex';
       icon.style.width = `${size}px`;
       icon.style.height = `${size}px`;
-      icon.style.left = `${Math.round(r.right - size - 6)}px`;
+      const svg = icon.firstElementChild as SVGElement | null;
+      if (svg) {
+        svg.style.width = `${glyph}px`;
+        svg.style.height = `${glyph}px`;
+      }
+      icon.style.left = `${Math.round(r.right - size - 4)}px`;
       icon.style.top = `${Math.round(r.top + (r.height - size) / 2)}px`;
     }
     if (this.menu && this.menuAnchor) this.placeMenu();
@@ -353,8 +388,9 @@ export class PageUi {
     menu.appendChild(head);
     if (content.loading) {
       const m = el(this.doc, 'div', 'msg');
+      m.setAttribute('role', 'status');
       m.appendChild(el(this.doc, 'span', 'spin'));
-      m.appendChild(this.doc.createTextNode('Загрузка…'));
+      m.appendChild(this.doc.createTextNode(typeof content.loading === 'string' ? content.loading : 'Загрузка…'));
       menu.appendChild(m);
     }
     if (content.note) menu.appendChild(el(this.doc, 'div', 'note', content.note));
@@ -432,14 +468,29 @@ export class PageUi {
     this.hideBar();
     const bar = el(this.doc, 'div', 'panel bar');
     bar.setAttribute('role', 'dialog');
-    bar.setAttribute('aria-label', 'Sandiq');
+    bar.setAttribute('aria-labelledby', 'sandiq-bar-text');
     const head = el(this.doc, 'div', 'head');
     head.style.padding = '0';
     head.innerHTML = LOGO; // static markup
     head.appendChild(this.doc.createTextNode('Sandiq'));
     bar.appendChild(head);
-    bar.appendChild(el(this.doc, 'div', 'text', content.text));
+    const text = el(this.doc, 'div', 'text', content.text);
+    text.id = 'sandiq-bar-text';
+    bar.appendChild(text);
     if (content.detail) bar.appendChild(el(this.doc, 'div', 'detail', content.detail));
+    if (content.note) bar.appendChild(el(this.doc, 'div', 'warn', content.note));
+    // results are announced here (screen readers)
+    const status = el(this.doc, 'div', 'status');
+    status.setAttribute('role', 'status');
+    bar.appendChild(status);
+    // Esc in the bar = «Не сейчас»
+    bar.addEventListener('keydown', (e) => {
+      if (e.isTrusted && e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        content.onDismiss();
+      }
+    });
     const actions = el(this.doc, 'div', 'actions');
     const save = el(this.doc, 'button', 'btn primary', 'Сохранить');
     save.type = 'button';
@@ -453,24 +504,37 @@ export class PageUi {
     this.bar = bar;
   }
 
-  /** Replaces the bar's buttons with a status line; hides the bar after `hideAfterMs`. */
-  setBarStatus(text: string, hideAfterMs?: number, action?: { label: string; run: () => void }): void {
+  /**
+   * Shows the outcome in the bar: a status line (busy, success or error), the
+   * buttons that make sense now, optionally a new title; hides the bar after
+   * `hideAfterMs`.
+   */
+  setBarStatus(text: string, opts: BarStatus = {}): void {
     const bar = this.bar;
     if (!bar) return;
+    if (opts.title) {
+      const t = bar.querySelector('.text');
+      if (t) t.textContent = opts.title;
+      bar.querySelector('.warn')?.remove();
+    }
+    const status = bar.querySelector('.status');
+    if (status) {
+      status.className = `status ${opts.kind ?? 'busy'}`;
+      status.textContent = text;
+    }
     const actions = bar.querySelector('.actions');
     if (actions) {
+      actions.querySelectorAll('button').forEach((b) => this.untrack(b));
       actions.textContent = '';
-      const s = el(this.doc, 'span', 'status', text);
-      actions.appendChild(s);
-      if (action) {
-        const b = el(this.doc, 'button', 'btn', action.label);
+      for (const a of opts.actions ?? []) {
+        const b = el(this.doc, 'button', a.primary ? 'btn primary' : 'btn', a.label);
         b.type = 'button';
-        b.addEventListener('click', this.guarded(b, () => action.run()));
+        b.addEventListener('click', this.guarded(b, () => a.run()));
         actions.appendChild(b);
       }
     }
     clearTimeout(this.barTimer);
-    if (hideAfterMs) this.barTimer = setTimeout(() => this.hideBar(), hideAfterMs);
+    if (opts.hideAfterMs) this.barTimer = setTimeout(() => this.hideBar(), opts.hideAfterMs);
   }
 
   isBarShown(): boolean {

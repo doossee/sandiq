@@ -67,9 +67,32 @@ const FAILURE_TEXT: Record<string, string> = {
   locked: 'Sandiq заблокирован.',
   'not-paired': 'Браузер не подключён к Sandiq.',
   'app-not-running': 'Приложение Sandiq не запущено.',
-  'frame-not-allowed': 'Это окно другого сайта — подставлять нельзя.',
+  'frame-not-allowed': 'Это окно другого сайта — заполнять его нельзя.',
   'url-mismatch': 'Запись не для этого сайта.',
+  'insecure-needs-confirmation': 'Страница без HTTPS: заполнение не подтверждено.',
 };
+
+/** Known error codes in words, with the next step; the code itself goes last, small. */
+const ERROR_TEXT: Record<string, string> = {
+  timeout: 'Sandiq не отвечает. Проверьте, что приложение открыто, и повторите.',
+  disconnected: 'Связь с Sandiq прервалась. Проверьте, что приложение открыто, и повторите.',
+  internal: 'Что-то пошло не так в расширении. Повторите; если не поможет — перезапустите Sandiq.',
+  'bad-reply': 'Sandiq ответил непонятно. Обновите расширение и приложение до одной версии.',
+  'bad-request': 'Sandiq не понял запрос. Обновите расширение и приложение до одной версии.',
+  error: 'Нет связи с фоновой частью расширения. Закройте и откройте это окно.',
+};
+
+function errorText(code: string | undefined): string {
+  return (code && ERROR_TEXT[code]) || ERROR_TEXT.timeout!;
+}
+
+/** Retry with visible feedback: the screen says it is checking. */
+function retry(): void {
+  show(h('p', { class: 'muted', role: 'status' }, 'Проверяем…'));
+  void refresh();
+}
+
+const IS_MAC = /Mac/i.test(navigator.platform);
 
 async function refresh(): Promise<void> {
   clearTimeout(pollTimer);
@@ -85,14 +108,19 @@ function render(st: PopupState, id: number | undefined): void {
       show(
         h('h2', {}, 'Sandiq не запущен'),
         h('p', {}, 'Запустите приложение Sandiq на этом компьютере и нажмите «Повторить».'),
-        button('Повторить', () => void refresh(), true),
+        button('Повторить', retry, true),
       );
       return;
     case 'host-missing':
       show(
         h('h2', {}, 'Нет связи с Sandiq'),
-        h('p', {}, 'Не установлен компонент sandiq-native-host. Запустите install-host.sh из папки расширения (см. README).'),
-        button('Повторить', () => void refresh()),
+        h(
+          'p',
+          {},
+          'Браузер не знает, как связаться с приложением. Откройте Sandiq → Настройки → Браузеры → «Зарегистрировать в браузерах» и нажмите «Повторить».',
+        ),
+        h('p', { class: 'muted small' }, 'Или запустите install-host.sh из папки расширения.'),
+        button('Повторить', retry, true),
       );
       return;
     case 'not-paired':
@@ -118,11 +146,13 @@ function render(st: PopupState, id: number | undefined): void {
       renderEntries(st, id);
       return;
     default: {
-      const s = st as { code?: string; message?: string } | undefined;
+      const s = st as { code?: string; message?: string; status?: string } | undefined;
+      const code = s?.code ?? s?.status;
       show(
-        h('h2', {}, 'Ошибка'),
-        h('p', {}, `Sandiq ответил ошибкой: ${s?.code ?? s?.message ?? 'нет ответа'}`),
-        button('Повторить', () => void refresh()),
+        h('h2', {}, 'Не получилось'),
+        h('p', {}, errorText(code)),
+        h('p', { class: 'muted small' }, `Код: ${code ?? 'нет ответа'}${s?.message && s.message !== code ? ` — ${s.message}` : ''}`),
+        button('Повторить', retry, true),
       );
     }
   }
@@ -137,7 +167,10 @@ function renderEntries(st: Extract<PopupState, { state: 'unlocked' }>, id: numbe
   const nodes: Node[] = [];
   if (st.insecure) nodes.push(h('p', { class: 'warn' }, 'Страница без HTTPS: перед подстановкой будет запрошено подтверждение.'));
   if (!st.entries.length) {
-    nodes.push(h('p', { class: 'muted', id: 'empty' }, 'Нет записей для этого сайта'));
+    nodes.push(
+      h('p', { class: 'muted', id: 'empty' }, 'Нет записей для этого сайта'),
+      h('p', { class: 'muted small' }, `Найти любую запись — быстрый поиск Sandiq: ${IS_MAC ? '⌥ Space' : 'Alt+Space'}`),
+    );
   } else {
     const list = h('ul', { class: 'entries' });
     for (const e of st.entries) list.append(entryRow(e, id));
@@ -157,8 +190,8 @@ function entryRow(e: EntrySummary, id: number): HTMLElement {
     h(
       'div',
       { class: 'entry-text' },
-      h('div', { class: 'entry-title' }, e.title || '(без названия)'),
-      h('div', { class: 'entry-user' }, e.username || '—'),
+      h('div', { class: 'entry-title', title: e.title || '' }, e.title || '(без названия)'),
+      h('div', { class: 'entry-user', title: e.username || '' }, e.username || '—'),
       // saved for another host of the same site: say which
       ...(e.match !== 'exact_host' && e.host ? [h('div', { class: 'entry-host' }, `сохранено для ${e.host}`)] : []),
     ),
@@ -175,7 +208,7 @@ async function act(type: 'popup-fill' | 'popup-totp', id: number, entry: string)
     return;
   }
   const reason = r?.reason ?? r?.status ?? 'error';
-  setStatus(FAILURE_TEXT[reason] ?? `Не получилось: ${reason}`, 'warn');
+  setStatus(FAILURE_TEXT[reason] ?? `${errorText(reason)} (${reason})`, 'warn');
 }
 
 // ---------- pairing ----------
@@ -183,8 +216,9 @@ async function act(type: 'popup-fill' | 'popup-totp', id: number, entry: string)
 function showCode(code: string): void {
   show(
     h('h2', {}, 'Подключение к Sandiq'),
-    h('p', {}, 'Сверьте код с окном Sandiq на компьютере и нажмите там «Подключить».'),
-    h('div', { class: 'code', id: 'pair-code' }, code),
+    h('p', {}, 'Сверьте код с окном Sandiq на компьютере. Если он такой же — нажмите там «Коды совпадают — подключить».'),
+    // grouped like in the app: 123 456
+    h('div', { class: 'code', id: 'pair-code', 'aria-label': `Код ${code.split('').join(' ')}` }, `${code.slice(0, 3)} ${code.slice(3)}`),
     h('p', { class: 'muted', id: 'status' }, 'Ждём подтверждения в Sandiq…'),
   );
 }
@@ -209,7 +243,7 @@ async function waitForPairing(): Promise<void> {
   } else if (w?.state === 'refused') {
     show(
       h('h2', {}, 'Подключение отклонено'),
-      h('p', {}, 'В окне Sandiq нажали «Отмена» или коды не совпали.'),
+      h('p', {}, 'В окне Sandiq нажали «Не подключать» или не ответили вовремя.'),
       button('Попробовать ещё раз', () => void pair(), true),
     );
   } else {
@@ -220,7 +254,9 @@ async function waitForPairing(): Promise<void> {
 // ---------- unlock ----------
 
 async function unlock(): Promise<void> {
-  setStatus('Введите мастер-пароль в окне Sandiq…');
+  const b = document.getElementById('unlock') as HTMLButtonElement | null;
+  if (b) b.disabled = true;
+  setStatus('Разблокируйте Sandiq в его окне — паролем или Touch ID…');
   await send({ type: 'popup-unlock' });
   const started = Date.now();
   const poll = async () => {

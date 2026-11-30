@@ -5,6 +5,8 @@ export interface Offer {
   kind: 'new' | 'changed';
   entry?: string;
   title?: string;
+  /** Sandiq could not compare yet: checked again when the person saves. */
+  blocked?: 'locked' | 'app-not-running';
 }
 
 export interface PendingSave {

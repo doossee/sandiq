@@ -37,19 +37,25 @@ const TEXT = {
   foreignFrame: 'Это окно другого сайта внутри страницы — подставлять сюда нельзя.',
   locked: 'Sandiq заблокирован.',
   unlock: 'Разблокировать Sandiq',
-  unlocking: 'Введите мастер-пароль в окне Sandiq…',
+  unlocking: 'Разблокируйте Sandiq в его окне — паролем или Touch ID…',
   notPaired: 'Браузер не подключён к Sandiq. Нажмите на значок Sandiq на панели браузера и выберите «Подключить».',
   pairing: 'Подтвердите подключение в окне Sandiq.',
   appNotRunning: 'Приложение Sandiq не запущено.',
-  hostMissing: 'Не установлен компонент sandiq-native-host (см. README расширения).',
+  hostMissing:
+    'Браузер не знает, как связаться с Sandiq. Откройте Sandiq → Настройки → Браузеры → «Зарегистрировать в браузерах».',
+  timeout: 'Sandiq не отвечает. Проверьте, что приложение открыто, и повторите.',
+  disconnected: 'Связь с Sandiq прервалась. Проверьте, что приложение открыто, и повторите.',
+  retry: 'Повторить',
   insecureNote: 'Страница открыта без HTTPS',
   insecureConfirm:
     'Эта страница открыта без защищённого соединения (http://). Пароль могут перехватить. Всё равно подставить?',
   noOtpField: 'Не найдено поле для кода 2FA',
   error: 'Ошибка Sandiq',
   otherHost: (entryHost: string, pageHost: string) =>
-    `Эта запись сохранена для ${entryHost}, а вы на ${pageHost}.\n\n` +
-    'Это другой адрес того же сайта. Подставляйте, только если доверяете этой странице.',
+    `Эта запись сохранена для ${entryHost}, а вы на ${pageHost} — это другой адрес того же сайта.\n\n` +
+    `Подставить логин и пароль на ${pageHost}? Соглашайтесь, только если доверяете этой странице.`,
+  barLocked: 'Sandiq заблокирован: после «Сохранить» он попросит разблокировать.',
+  barNotRunning: 'Sandiq не запущен: запустите его, затем нажмите «Сохранить».',
 };
 
 /**
@@ -100,6 +106,8 @@ function main(): void {
       case 'host-missing':
         return TEXT.hostMissing;
       default:
+        if (r.code === 'timeout') return TEXT.timeout;
+        if (r.code === 'disconnected') return TEXT.disconnected;
         return `${TEXT.error}: ${r.code ?? r.message ?? r.status ?? 'нет ответа'}`;
     }
   }
@@ -285,7 +293,16 @@ function main(): void {
     autoPick: boolean,
   ): void {
     if (r.status !== 'locked') {
-      ui.showMenu(anchor, { message: failureText(r) });
+      // a passing hiccup (no answer, broken connection) gets a retry button
+      const retryable = r.status === 'app-not-running' || r.code === 'timeout' || r.code === 'disconnected';
+      ui.showMenu(
+        anchor,
+        {
+          message: failureText(r),
+          action: retryable ? { label: TEXT.retry, run: () => void openMenu(anchor, mode, autoPick) } : undefined,
+        },
+        autoPick,
+      );
       return;
     }
     ui.showMenu(
@@ -302,7 +319,7 @@ function main(): void {
   }
 
   async function unlockAndRetry(anchor: HTMLInputElement | null, mode: 'fill' | 'totp', autoPick: boolean): Promise<void> {
-    ui.showMenu(anchor, { message: TEXT.unlocking });
+    ui.showMenu(anchor, { loading: TEXT.unlocking });
     await send({ type: 'unlock' });
     // wait for the user to unlock in the app, then show the entries
     for (let i = 0; i < 60 && ui.isMenuOpen(); i++) {
@@ -317,6 +334,8 @@ function main(): void {
       }
       await new Promise((res) => setTimeout(res, 1500));
     }
+    // still locked after the wait: back to the button, not a stale message
+    if (ui.isMenuOpen()) renderFailure(anchor, mode, { status: 'locked' }, autoPick);
   }
 
   // ---------- commands from the background (keyboard shortcut, popup) ----------
@@ -336,6 +355,19 @@ function main(): void {
   function hasLoginFields(): boolean {
     const { group, username } = targetGroup(null);
     return !!(group?.password || username);
+  }
+
+  /**
+   * A choice made in the toolbar popup gets the same check as one made in the
+   * menu: an entry saved for another host of the site needs the confirmation.
+   */
+  async function fromPopup(entry: string, act: () => Promise<ActionResult>): Promise<ActionResult> {
+    const r = await send<LookupReply>({ type: 'lookup', ancestors: ancestors() });
+    if (r.status === 'ok') {
+      const e = r.entries.find((x) => x.id === entry);
+      if (e && !sameSiteAllowed(e)) return { done: false, reason: 'cancelled' };
+    }
+    return act();
   }
 
   chrome.runtime.onMessage.addListener((msg: ContentCommand, sender, sendResponse) => {
@@ -373,7 +405,7 @@ function main(): void {
           sendResponse({ done: false, reason: 'no-fields' });
           return false;
         }
-        work = fill(msg.entry, focusedField(), location.protocol === 'http:');
+        work = fromPopup(msg.entry, () => fill(msg.entry, focusedField(), location.protocol === 'http:'));
         break;
       }
       case 'do-totp': {
@@ -383,7 +415,7 @@ function main(): void {
           sendResponse({ done: false, reason: 'no-fields' });
           return false;
         }
-        work = insertTotp(msg.entry, target);
+        work = fromPopup(msg.entry, () => insertTotp(msg.entry, target));
         break;
       }
       case 'show-save-bar': {
@@ -464,8 +496,34 @@ function main(): void {
       text,
       // always the host the form was on
       detail: [offer.username, offer.site].filter(Boolean).join(' · '),
+      // Sandiq could not check the credentials: offer anyway and say why
+      note: offer.blocked === 'locked' ? TEXT.barLocked : offer.blocked === 'app-not-running' ? TEXT.barNotRunning : undefined,
       onSave: () => void decide(offer, true),
       onDismiss: () => void decide(offer, false),
+    });
+  }
+
+  const dismissAction = (offer: SaveOffer) => ({ label: 'Не сейчас', run: () => void decide(offer, false) });
+
+  /** After «Разблокировать Sandiq»: wait for the unlock, then finish saving. */
+  async function unlockThenSave(offer: SaveOffer): Promise<void> {
+    ui.setBarStatus(TEXT.unlocking, { kind: 'busy', actions: [dismissAction(offer)] });
+    await send({ type: 'unlock' });
+    for (let i = 0; i < 60 && ui.isBarShown(); i++) {
+      const s = await send<{ state?: string }>({ type: 'status' });
+      if (s?.state === 'unlocked') {
+        void decide(offer, true);
+        return;
+      }
+      await new Promise((res) => setTimeout(res, 1500));
+    }
+    if (ui.isBarShown()) showLocked(offer);
+  }
+
+  function showLocked(offer: SaveOffer): void {
+    ui.setBarStatus(TEXT.locked, {
+      kind: 'error',
+      actions: [dismissAction(offer), { label: TEXT.unlock, primary: true, run: () => void unlockThenSave(offer) }],
     });
   }
 
@@ -475,22 +533,30 @@ function main(): void {
       await send({ type: 'save-decision', token: offer.token, save: false });
       return;
     }
-    ui.setBarStatus('Сохранение…');
-    const r = await send<{ status: string; code?: string }>({ type: 'save-decision', token: offer.token, save: true });
+    ui.setBarStatus('Сохранение…', { kind: 'busy' });
+    const r = await send<{ status: string; code?: string; kind?: string; same?: boolean }>({
+      type: 'save-decision',
+      token: offer.token,
+      save: true,
+    });
     if (r.status === 'ok') {
-      ui.setBarStatus(offer.kind === 'changed' ? 'Пароль обновлён' : 'Пароль сохранён в Sandiq', 2500);
+      // the question gives way to the outcome
+      const title = r.same
+        ? 'Этот пароль уже есть в Sandiq'
+        : (r.kind ?? offer.kind) === 'changed'
+          ? 'Пароль обновлён'
+          : 'Пароль сохранён в Sandiq';
+      ui.setBarStatus('', { kind: 'ok', title, hideAfterMs: 4500 });
     } else if (r.status === 'locked') {
-      ui.setBarStatus(TEXT.locked, undefined, {
-        label: TEXT.unlock,
-        run: async () => {
-          await send({ type: 'unlock' });
-          showSaveBar(offer); // the background kept the credentials; Save works after unlocking
-        },
-      });
+      showLocked(offer);
     } else if (r.status === 'error' && r.code === 'expired') {
-      ui.setBarStatus('Время истекло. Войдите ещё раз, чтобы сохранить пароль.', 4000);
+      ui.setBarStatus('Время истекло. Войдите ещё раз, чтобы сохранить пароль.', { kind: 'error', hideAfterMs: 6000 });
     } else {
-      ui.setBarStatus(failureText(r), 5000);
+      // not saved: say so in the warning colour and keep the way to retry
+      ui.setBarStatus(`Не сохранено: ${failureText(r)}`, {
+        kind: 'error',
+        actions: [dismissAction(offer), { label: TEXT.retry, primary: true, run: () => void decide(offer, true) }],
+      });
     }
   }
 

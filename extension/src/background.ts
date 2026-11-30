@@ -180,7 +180,30 @@ async function frameOk(page: Page): Promise<boolean> {
 }
 
 function publicOffer(p: PendingSave, offer: Offer): SaveOffer {
-  return { token: p.token, kind: offer.kind, site: exactHost(p.url), title: offer.title, username: p.username };
+  return {
+    token: p.token,
+    kind: offer.kind,
+    site: exactHost(p.url),
+    title: offer.title,
+    username: p.username,
+    ...(offer.blocked ? { blocked: offer.blocked } : {}),
+  };
+}
+
+/** Sandiq's answer to save-check as an offer; null when there is nothing to offer. */
+function offerOf(r: any): Offer | null {
+  if (r.state === 'new') return { kind: 'new' };
+  if (r.state === 'changed' && typeof r.entry === 'string') {
+    return { kind: 'changed', entry: r.entry, title: typeof r.title === 'string' ? r.title : undefined };
+  }
+  return null;
+}
+
+/** Locked or not running: the save can still be offered and checked later. */
+function blockedReason(e: unknown): Offer['blocked'] | null {
+  if (e instanceof VaultError && e.code === 'locked') return 'locked';
+  if (e instanceof VaultError && e.code === 'app-not-running') return 'app-not-running';
+  return null;
 }
 
 // ---------- save password ----------
@@ -192,21 +215,26 @@ async function onSubmitted(msg: { username: string; password: string; ancestors?
   if (!password || password.length > 4096) return { status: 'ok' };
   if (pending.isDuplicate(page.tabId, page.url, username, password)) return { status: 'ok' };
   // only forms of the tab's own site; checked before anything is replaced, so
-  // a foreign frame cannot cancel the page's own offer
-  if (!(await frameOk(page).catch(() => false))) return { status: 'ok' };
+  // a foreign frame cannot cancel the page's own offer. The top frame is the
+  // tab's own page; a frame needs the app (locked: no offer from frames).
+  if (page.frameId !== 0 && !(await frameOk(page).catch(() => false))) return { status: 'ok' };
   if (!saveCheckAllowed(page.tabId)) return { status: 'ok' };
   const p = pending.add(page.tabId, { url: page.url, topUrl: page.top_url, username, password }, async (ps) => {
-    const r = await client.request('save-check', {
-      ...pageArgs(page),
-      url: ps.url,
-      username: ps.username,
-      password: ps.password,
-    });
-    if (r.state === 'new') return { kind: 'new' };
-    if (r.state === 'changed' && typeof r.entry === 'string') {
-      return { kind: 'changed', entry: r.entry, title: typeof r.title === 'string' ? r.title : undefined };
+    try {
+      const r = await client.request('save-check', {
+        ...pageArgs(page),
+        url: ps.url,
+        username: ps.username,
+        password: ps.password,
+      });
+      return offerOf(r);
+    } catch (e) {
+      // locked or not running: offer anyway (the page learns nothing from
+      // it) and compare when the person presses «Сохранить»
+      const blocked = blockedReason(e);
+      if (blocked) return { kind: 'new', blocked };
+      throw e;
     }
-    return null;
   });
   const offer = await p.check;
   if (!offer) {
@@ -257,14 +285,24 @@ async function onSaveDecision(msg: { token: string; save: boolean }, sender: chr
     return { status: 'ok' };
   }
   try {
-    const offer = await p.check;
+    let offer = await p.check;
     if (!offer) return { status: 'error', code: 'expired' };
     if (exactHost(p.topUrl) !== exactHost(page.top_url)) throw new VaultError('frame-not-allowed');
     const args: Record<string, unknown> = { url: p.url, top_url: page.top_url, username: p.username, password: p.password };
+    if (offer.blocked) {
+      // offered while Sandiq was locked or not running: compare now
+      const checked = offerOf(await client.request('save-check', args));
+      if (!checked) {
+        PendingSaves.wipe(p);
+        return { status: 'ok', same: true };
+      }
+      offer = checked;
+      p.check = Promise.resolve(checked);
+    }
     if (offer.kind === 'changed' && offer.entry) args.entry = offer.entry;
     const r = await client.request('save', args);
     PendingSaves.wipe(p);
-    return { status: 'ok', entry: r.entry };
+    return { status: 'ok', entry: r.entry, kind: offer.kind };
   } catch (e) {
     const f = failure(e);
     if (f.status === 'locked' || f.status === 'app-not-running') pending.restore(p);

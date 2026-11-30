@@ -43,6 +43,8 @@ export interface SaveOffer {
   site: string;
   title?: string;
   username: string;
+  /** Sandiq could not compare the credentials yet (locked or not running). */
+  blocked?: 'locked' | 'app-not-running';
 }
 
 /**
