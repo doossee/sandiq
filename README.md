@@ -186,7 +186,9 @@ sandiq get github -f username    другое поле: username, url, notes, to
 sandiq totp github -c            код 2FA
 sandiq ls [запрос]               список / поиск (опечатки и раскладка: «пшерги» найдёт GitHub)
 sandiq show github [--reveal]    запись целиком
-sandiq add GitHub -u me --url github.com --generate [--words 5] [--otp otpauth://…]
+sandiq add GitHub -u me --url github.com --generate [--words 5] [--otp -]
+                                 --otp - и --secret-field ИМЯ спрашивают значение скрыто
+                                 (или читают из stdin): в аргументах его видно в ps и истории
 sandiq edit github --generate    новый пароль; прежний — в истории
 sandiq history github [--reveal] [--restore N]
 sandiq attach github ~/.ssh/id_ed25519      вложение;  sandiq attachment github id_ed25519 -o файл

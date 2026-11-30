@@ -213,15 +213,16 @@ struct EntryArgs {
     /// Метка (можно несколько раз)
     #[arg(long = "tag")]
     tags: Vec<String>,
+    /// Заметка; «-» — прочитать из stdin
     #[arg(long)]
     notes: Option<String>,
-    /// Ссылка otpauth://totp/... или секрет base32
+    /// Ссылка otpauth://totp/... или секрет base32; «-» — спросить скрыто / прочитать из stdin
     #[arg(long)]
     otp: Option<String>,
     /// Своё поле NAME=VALUE (можно несколько раз)
     #[arg(long = "field")]
     fields: Vec<String>,
-    /// Скрытое своё поле NAME=VALUE
+    /// Скрытое своё поле: NAME (спросит значение скрыто), NAME=- (из stdin) или NAME=VALUE
     #[arg(long = "secret-field")]
     secret_fields: Vec<String>,
     /// Сгенерировать пароль
@@ -296,6 +297,35 @@ impl Ctx {
             return Ok(s);
         }
         prompt::secret(prompt_text)
+    }
+
+    /// A secret value given as `-`: a hidden prompt on a terminal, otherwise
+    /// the next line of stdin (after the master password with
+    /// --password-stdin). Secrets in arguments are visible to other programs
+    /// (`ps`) and end up in the shell history.
+    fn read_value(&mut self, prompt_text: &str) -> Result<Zeroizing<String>> {
+        use std::io::IsTerminal;
+        if std::io::stdin().is_terminal() {
+            return prompt::secret(prompt_text);
+        }
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        let s = Zeroizing::new(line.trim_end_matches(['\r', '\n']).to_string());
+        line.zeroize_now();
+        Ok(s)
+    }
+
+    /// The rest of stdin (multi-line notes), or one hidden line on a terminal.
+    fn read_text(&mut self, prompt_text: &str) -> Result<Zeroizing<String>> {
+        use std::io::{IsTerminal, Read};
+        if std::io::stdin().is_terminal() {
+            return prompt::secret(prompt_text);
+        }
+        let mut all = String::new();
+        std::io::stdin().read_to_string(&mut all)?;
+        let s = Zeroizing::new(all.trim_end_matches(['\r', '\n']).to_string());
+        all.zeroize_now();
+        Ok(s)
     }
 
     fn unlock(&mut self, paths: &Paths) -> Result<Vault> {
@@ -700,8 +730,9 @@ fn cmd_sync(ctx: &mut Ctx, vault: &mut Vault) -> Result<()> {
     let auth = github::git_auth();
     let outcome = match vault.sync(&auth, None) {
         Err(Error::RemoteKeyMismatch) => {
-            eprintln!("Мастер-пароль базы на GitHub изменили на другом компьютере.");
-            let pw = ctx.read_secret("Новый мастер-пароль: ")?;
+            eprintln!("База на GitHub не открывается вашим мастер-паролем.");
+            eprintln!("Обычно его сменили на другом вашем компьютере; если вы пароль не меняли, файл могли подменить — прервите (Ctrl+C) и проверьте репозиторий.");
+            let pw = ctx.read_secret("Мастер-пароль базы на GitHub: ")?;
             vault.sync(&auth, Some(&MasterKey::from_password(&pw)))?
         }
         other => other?,
@@ -760,9 +791,19 @@ fn apply_args(ctx: &mut Ctx, data: &mut EntryData, a: &EntryArgs, editing: bool)
         }
     }
     if let Some(n) = &a.notes {
-        data.notes = n.clone();
+        data.notes = if n == "-" { ctx.read_text("Заметка: ")?.to_string() } else { n.clone() };
     }
     if let Some(o) = &a.otp {
+        let read;
+        let o: &str = if o == "-" {
+            read = ctx.read_value("Ссылка otpauth:// или секрет 2FA: ")?;
+            &read
+        } else {
+            if !o.trim().is_empty() {
+                eprintln!("Внимание: секрет 2FA в аргументах виден другим программам и попадёт в историю оболочки. В следующий раз: --otp -");
+            }
+            o
+        };
         data.otp = if o.trim().is_empty() || o.starts_with("otpauth://") {
             o.trim().to_string()
         } else {
@@ -777,9 +818,24 @@ fn apply_args(ctx: &mut Ctx, data: &mut EntryData, a: &EntryArgs, editing: bool)
     }
     for (list, protected) in [(&a.fields, false), (&a.secret_fields, true)] {
         for f in list {
-            let (name, value) = f
-                .split_once('=')
-                .ok_or_else(|| anyhow!("поле должно быть в виде ИМЯ=ЗНАЧЕНИЕ: {f}"))?;
+            let read;
+            let (name, value): (&str, &str) = match f.split_once('=') {
+                Some((name, "-")) if protected => {
+                    read = ctx.read_value(&format!("{name}: "))?;
+                    (name, &read)
+                }
+                Some((name, value)) => {
+                    if protected && !value.is_empty() {
+                        eprintln!("Внимание: значение «{name}» в аргументах видно другим программам и попадёт в историю оболочки. В следующий раз: --secret-field {name}");
+                    }
+                    (name, value)
+                }
+                None if protected => {
+                    read = ctx.read_value(&format!("{f}: "))?;
+                    (f.as_str(), &read)
+                }
+                None => bail!("поле должно быть в виде ИМЯ=ЗНАЧЕНИЕ: {f}"),
+            };
             data.fields.retain(|x| x.name != name);
             if !value.is_empty() {
                 data.fields.push(CustomField {

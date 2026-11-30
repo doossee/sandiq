@@ -64,6 +64,7 @@ export interface AppInfo {
   touch_id_available: boolean;
   quick_unlock: boolean;
   quick_unlock_usable: boolean;
+  quick_unlock_mode?: string | null;
   device_name: string;
   remote: string | null;
   github_connected: boolean;

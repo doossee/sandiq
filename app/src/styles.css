@@ -661,6 +661,9 @@ button.g-row:hover,
   line-height: var(--lh-caption);
   color: var(--label-2);
 }
+.g-foot.warn {
+  color: var(--warning);
+}
 /* editable rows: the input is the row, the row shows the focus */
 .g-edit input,
 .g-edit textarea,

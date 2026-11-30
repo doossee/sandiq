@@ -375,3 +375,26 @@ fn normalize_time(line: &str) -> String {
     }
     line.to_string()
 }
+
+/// Audit L1: secrets can be given on stdin instead of the command line.
+#[test]
+fn secrets_from_stdin_not_arguments() {
+    let env = Env::new();
+    let home = env.home("stdin");
+    ok(&home, &["init", "--remote", &env.remote(), "--device", "Mac"]);
+    let out = vault(
+        &home,
+        &["add", "Bank", "-u", "me", "--otp", "-", "--secret-field", "PIN", "--secret-field", "Card=-"],
+        &format!("{PW}\notpauth://totp/Bank:me?secret=JBSWY3DPEHPK3PXP\n4321\n5555 6666\n"),
+    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("Внимание"), "no warning for stdin values");
+    assert_eq!(ok(&home, &["get", "bank", "-f", "PIN"]), "4321");
+    assert_eq!(ok(&home, &["get", "bank", "-f", "Card"]), "5555 6666");
+    assert_eq!(ok(&home, &["totp", "bank"]).len(), 6);
+    // a secret in the arguments still works, with a warning
+    let out = vault(&home, &["edit", "bank", "--secret-field", "PIN=1111"], &format!("{PW}\n"));
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Внимание"));
+    assert_eq!(ok(&home, &["get", "bank", "-f", "PIN"]), "1111");
+}

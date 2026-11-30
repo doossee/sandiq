@@ -29,6 +29,9 @@ pub fn app_info(core: Ctx) -> Value {
         "touch_id_available": sandiq_macos::biometry_available(),
         "quick_unlock": core.quick_unlock_state().is_some(),
         "quick_unlock_usable": core.quick_unlock_usable(),
+        // "keychain-biometry" (signed build) or "touch-id-gate" (weaker: the
+        // key sits in the login keychain, Touch ID is only a check in Sandiq)
+        "quick_unlock_mode": core.quick_unlock_state().map(|s| s.mode),
         "device_name": settings.device_name,
         "remote": settings.remote.as_ref().map(|r| r.github_slug().unwrap_or_else(|| r.url.clone())),
         "github_connected": TokenStore::load().is_some(),

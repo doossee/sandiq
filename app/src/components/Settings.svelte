@@ -274,8 +274,15 @@
       </div>
       <p class="g-foot" id="tid-hint">
         {isMac ? "Сон Mac и блокировка экрана закрывают базу всегда." : "После сна компьютера база закрывается."}
-        {#if info.touch_id_available}После перезапуска Mac и раз в 7 дней Sandiq спросит мастер-пароль, даже с Touch ID, — чтобы вы его не забыли.{:else}Touch ID на этом Mac недоступен.{/if}
+        {#if info.touch_id_available}После перезапуска Mac и раз в 7 дней Sandiq спросит мастер-пароль, даже с Touch ID, — чтобы вы его не забыли.{:else if isMac}Touch ID на этом Mac недоступен.{/if}
       </p>
+      {#if touchOn && info.quick_unlock_mode === "touch-id-gate"}
+        <p class="g-foot warn" role="note">
+          Эта сборка не подписана Apple, поэтому ключ для Touch ID лежит в обычной связке ключей
+          входа, а Touch ID — только проверка внутри Sandiq. Тот, кто знает пароль входа в этот Mac,
+          может достать ключ и открыть базу без мастер-пароля. Если это важно — выключите Touch ID.
+        </p>
+      {/if}
 
       <h3 class="g-head">Этот Mac</h3>
       <div class="group">

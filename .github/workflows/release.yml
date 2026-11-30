@@ -51,7 +51,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
+          # release (tag) builds start from clean caches
+          cache: ${{ !startsWith(github.ref, 'refs/tags/') && 'npm' || '' }}
           cache-dependency-path: app/package-lock.json
 
       - name: Rust ${{ env.RUST_VERSION }}
@@ -70,6 +71,8 @@ jobs:
             libssl-dev patchelf file libfuse2
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # cargo does not re-check cached crates: none for release (tag) builds
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         with:
           path: |
             ~/.cargo/registry/index
@@ -103,7 +106,7 @@ jobs:
           extra=()
           if [ "$RUNNER_OS" != "Windows" ]; then extra+=(--config src-tauri/tauri.bundle.conf.json); fi
           if [ -n "${{ matrix.bundles }}" ]; then extra+=(--bundles "${{ matrix.bundles }}"); fi
-          npx tauri build --ci --target "${{ matrix.target }}" "${extra[@]}"
+          npx tauri build --ci --target "${{ matrix.target }}" "${extra[@]}" -- --locked
 
       - name: Command line tools
         shell: bash
@@ -129,7 +132,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
+          cache: ${{ !startsWith(github.ref, 'refs/tags/') && 'npm' || '' }}
           cache-dependency-path: extension/package-lock.json
       - name: Build and test
         working-directory: extension

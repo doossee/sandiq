@@ -65,6 +65,7 @@
     app_info: () => ({
       initialized: state.initialized, unlocked: state.unlocked,
       touch_id_available: touch !== "none", quick_unlock: touch !== "none", quick_unlock_usable: touch !== "expired" && touch !== "none",
+      quick_unlock_mode: touch === "none" ? null : touch === "weak" ? "touch-id-gate" : "keychain-biometry",
       device_name: state.device, remote: state.remote, github_connected: state.github, github_client_id: "Iv23liExample",
       backup_due: !state.snoozed, last_backup: "2026-10-12T10:00:00", last_backup_path: null,
       lock_reason: params.get("reason") || "inactivity", trash_days: 30, status,
@@ -74,9 +75,32 @@
     entries: (a) => entries.filter((e) => e.in_trash === !!a.trash && (!a.query || match(e, a.query))),
     recent: () => entries.filter((e) => !e.in_trash).slice(0, 3),
     counts: () => ({ all: entries.filter((e) => !e.in_trash).length, trash: entries.filter((e) => e.in_trash).length }),
+    // like the app: secrets only through reveal_field / entry_for_edit
     entry: (a) => {
       const summary = entries.find((e) => e.id === a.id);
+      const data = dataOf(summary);
+      return {
+        summary,
+        data: { ...data, password: "", otp: "", fields: data.fields.map((f) => (f.protected ? { ...f, value: "" } : f)) },
+      };
+    },
+    entry_for_edit: (a) => {
+      const summary = entries.find((e) => e.id === a.id);
       return { summary, data: dataOf(summary) };
+    },
+    reveal_field: (a) => {
+      const data = dataOf(entries.find((e) => e.id === a.id));
+      if (a.field === "password") return data.password;
+      const name = a.field.replace(/^field:/, "");
+      const f = data.fields.find((x) => x.name === name);
+      if (!f) throw "не найдено: " + name;
+      return f.value;
+    },
+    reveal_history_password: () => "old-Passw0rd-2025",
+    sync_keep_local: () => new Promise((r) => setTimeout(() => r(null), 600)),
+    set_quick_unlock: (a) => {
+      if (a.enabled && a.password !== "correct horse battery staple tavern") throw "Мастер-пароль неверный";
+      return null;
     },
     save_entry: (a) => {
       const id = a.id || "n" + Date.now();
@@ -132,7 +156,7 @@
       { index: 0, modified: "2026-11-20T10:00:00", title: "GitHub", username: "octo", password_differs: true },
       { index: 1, modified: "2026-08-01T10:00:00", title: "GitHub", username: "octo", password_differs: true },
     ],
-    history_version: () => ({ ...dataOf(entries[0]), password: "old-Passw0rd-2025" }),
+    history_version: () => ({ ...dataOf(entries[0]), password: "", otp: "" }),
     pairings: () => [{ client_id: "c1", name: "Chrome на MacBook", created: "1764400000" }],
     github_repos: () => ["owner/vault", "owner/dotfiles"],
     "plugin:event|listen": (a) => { (listeners[a.event] ||= []).push(a.handler); return a.handler; },
