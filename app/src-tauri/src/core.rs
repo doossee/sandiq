@@ -604,7 +604,14 @@ impl Core {
         let id = id.map(parse).transpose()?;
         self.change(|v| {
             v.modify(|db| match id {
-                Some(id) => model::update_entry(db, id, data).map(|_| id),
+                Some(id) => {
+                    model::update_entry(db, id, data)?;
+                    // Some(path): the person changed the group ("" = top level)
+                    if let Some(path) = group {
+                        model::move_entry(db, id, path)?;
+                    }
+                    Ok(id)
+                }
                 None => {
                     let g = group.filter(|g| !g.trim().is_empty()).map(|p| model::ensure_group_path(db, p));
                     model::add_entry(db, g, data)

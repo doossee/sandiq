@@ -145,7 +145,18 @@ pub fn handle(app: &AppHandle, event: &MenuEvent) {
     let Some(action) = event.id().as_ref().strip_prefix(PREFIX) else { return };
     let core = app.state::<Arc<Core>>();
     match action {
-        "lock" => core.lock("manual"),
+        "lock" => {
+            // the open main window decides: unsaved edits get the usual question
+            let main_visible = app
+                .get_webview_window("main")
+                .and_then(|w| w.is_visible().ok())
+                .unwrap_or(false);
+            if main_visible && core.is_unlocked() {
+                let _ = app.emit_to("main", "vault://lock-request", json!({}));
+            } else {
+                core.lock("manual");
+            }
+        }
         "quick" => crate::toggle_quick(app),
         "sync" => core.signal(SyncSignal::Now),
         "open" => crate::show_main(app),

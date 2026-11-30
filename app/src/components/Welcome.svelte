@@ -4,12 +4,16 @@
   import { api, errorText, type AppInfo } from "../lib/api";
   import GitHubConnect from "./GitHubConnect.svelte";
   import Icon from "./Icon.svelte";
+  import PasswordAids from "./PasswordAids.svelte";
+  import { keyState } from "../lib/keystate.svelte";
 
   let { info, onDone }: { info: AppInfo; onDone: () => void } = $props();
 
   type Mode = "choose" | "create" | "clone" | "import";
   let mode = $state<Mode>("choose");
   let password = $state("");
+  let showPw = $state(false);
+  const pwKeys = keyState();
   let password2 = $state("");
   let repo = $state("");
   let file = $state("");
@@ -167,7 +171,8 @@
               <input
                 id="pw"
                 data-first
-                type="password"
+                type={showPw ? "text" : "password"}
+                onkeydown={pwKeys.onkey}
                 placeholder="5+ случайных слов или 16+ символов"
                 bind:value={password}
                 onblur={() => (weakShown = !!password)}
@@ -175,12 +180,14 @@
                 aria-invalid={(weakShown && !!weak) || missing.pw ? "true" : "false"}
                 aria-describedby="pw-hint"
               />
+              <PasswordAids keys={pwKeys.state} bind:show={showPw} what="мастер-пароль" />
             </div>
             <div class="g-row g-edit" data-invalid={(mismatchShown && mismatch) || !!missing.pw2}>
               <label class="g-label" for="pw2">Ещё раз</label>
               <input
                 id="pw2"
-                type="password"
+                type={showPw ? "text" : "password"}
+                onkeydown={pwKeys.onkey}
                 placeholder="повторите пароль"
                 bind:value={password2}
                 onblur={() => (mismatchShown = !!password2)}

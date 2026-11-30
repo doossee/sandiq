@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { api, on, errorText, type AppInfo } from "./lib/api";
   import { toasts, toast } from "./lib/toast.svelte";
+  import { draft, noteDraftLost, takeDraftLost } from "./lib/draft";
   import Welcome from "./components/Welcome.svelte";
   import Unlock from "./components/Unlock.svelte";
   import Main from "./components/Main.svelte";
@@ -25,6 +26,10 @@
       info = await api.info();
       loadError = "";
       if (info.unlocked) unlockSource = null;
+      // an edit the lock cut short is gone: say so instead of failing silently
+      if (info.unlocked && takeDraftLost()) {
+        toast("Правки записи не сохранены: база заблокировалась раньше, чем вы нажали «Сохранить».", "error", 12000);
+      }
     } catch (e) {
       loadError = errorText(e);
     }
@@ -34,9 +39,12 @@
     refresh();
     const subs = [
       on("vault://locked", () => {
+        if (draft.dirty) noteDraftLost();
         // a fresh page: nothing the unlocked session loaded stays in this webview
         location.reload();
       }),
+      // ⌘L / menu bar: the main window asks about unsaved edits first
+      on("vault://lock-request", () => (draft.requestLock ? draft.requestLock() : api.lock())),
       on("vault://unlocked", () => refresh()),
       on("vault://unlock-request", (p: { source?: "quick" | "browser" }) => {
         unlockSource = p?.source ?? null;

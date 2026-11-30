@@ -11,6 +11,7 @@
   import Generator from "./Generator.svelte";
   import Dialog from "./Dialog.svelte";
   import { showMenu, type MenuEntry } from "../lib/contextmenu.svelte";
+  import { draft } from "../lib/draft";
 
   let { info, onChanged }: { info: AppInfo; onChanged: () => void } = $props();
 
@@ -130,6 +131,20 @@
     void category;
     load();
   });
+
+  // the app shell needs to know about unsaved edits when the vault locks
+  $effect(() => {
+    draft.dirty = (view === "edit" || view === "new") && editDirty;
+  });
+
+  /** Locking is a way out of the editor too: ask about unsaved changes first. */
+  function lockVault() {
+    navigate(() => {
+      editDirty = false;
+      draft.dirty = false;
+      api.lock();
+    });
+  }
 
   // ---------- navigation that respects unsaved edits (ui-rules ACT-9)
   function navigate(fn: () => void) {
@@ -505,7 +520,7 @@
     }
     if (mod && e.code === "KeyL") {
       e.preventDefault();
-      api.lock();
+      lockVault();
       return;
     }
     if (mod && e.code === "Comma") {
@@ -557,6 +572,7 @@
   }
 
   onMount(() => {
+    draft.requestLock = lockVault;
     const subs = [
       on("vault://changed", () => load()),
       on("vault://status", (s: Status) => (status = s)),
@@ -840,7 +856,7 @@
         <div class="capsule">
           <button class="btn btn-icon" onclick={() => (showGenerator = true)} aria-label="Генератор паролей" data-tip="Генератор паролей"><Icon name="dice" /></button>
           <button class="btn btn-icon" onclick={() => openSettings()} aria-label="Настройки" data-tip="Настройки — ⌘," ><Icon name="sliders" /></button>
-          <button class="btn btn-icon" onclick={() => api.lock()} aria-label="Заблокировать" data-tip="Заблокировать — ⌘L" data-tip-pos="left"><Icon name="lock" /></button>
+          <button class="btn btn-icon" onclick={lockVault} aria-label="Заблокировать" data-tip="Заблокировать — ⌘L" data-tip-pos="left"><Icon name="lock" /></button>
         </div>
       {/if}
     </header>
@@ -879,6 +895,7 @@
         <EntryEdit
           bind:this={editor}
           id={null}
+          groups={groups.map((g) => g.path)}
           onDirty={(d) => (editDirty = d)}
           onBusy={(b) => (editBusy = b)}
           onSaved={async (id) => {
@@ -901,6 +918,7 @@
         <EntryEdit
           bind:this={editor}
           id={selected}
+          groups={groups.map((g) => g.path)}
           onDirty={(d) => (editDirty = d)}
           onBusy={(b) => (editBusy = b)}
           onSaved={async () => {
@@ -974,7 +992,7 @@
           {#if clip.left > 0}
             <Icon name="checkCircle" />
             <span>{clip.text}</span>
-            <span class="secondary num nowrap">очистится через {clip.left} с</span>
+            <span class="secondary num nowrap" aria-hidden="true">очистится через {clip.left} с</span>
           {:else}
             <Icon name="check" />
             <span>Буфер обмена очищен</span>

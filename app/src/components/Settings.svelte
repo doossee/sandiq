@@ -7,6 +7,8 @@
   import GitHubConnect from "./GitHubConnect.svelte";
   import Dialog from "./Dialog.svelte";
   import Icon from "./Icon.svelte";
+  import PasswordAids from "./PasswordAids.svelte";
+  import { keyState } from "../lib/keystate.svelte";
 
   let {
     info,
@@ -48,9 +50,19 @@
   let device = $state("");
   let pairings = $state<Pairing[]>([]);
   let current = $state("");
+  let showMp = $state(false);
+  const mpKeys = keyState();
   let next = $state("");
   let next2 = $state("");
   let pwError = $state<{ field: "current" | "next" | "next2"; text: string } | null>(null);
+  // the outcome of the last password change stays in the tab
+  let pwChangedAt = $state<Date | null>(null);
+  // an error of a settings action shows in the sheet, not in a toast under it
+  let sheetError = $state("");
+  $effect(() => {
+    void tab;
+    sheetError = "";
+  });
   let pwBusy = $state(false);
   let unpairing = $state<Pairing | null>(null);
 
@@ -80,18 +92,20 @@
       clearTimeout(savedTimer);
       savedTimer = setTimeout(() => (saved = null), 3000);
       onChanged();
+      sheetError = "";
     } catch (e) {
-      toast(errorText(e), "error", 8000);
+      sheetError = errorText(e);
     }
   }
 
   async function run(fn: () => Promise<unknown>, ok: string) {
     try {
       await fn();
+      sheetError = "";
       toast(ok);
       onChanged();
     } catch (e) {
-      toast(errorText(e), "error", 8000);
+      sheetError = errorText(e);
     }
   }
 
@@ -158,7 +172,8 @@
     try {
       await api.changeMasterPassword(current, next);
       current = next = next2 = "";
-      toast("Мастер-пароль изменён. Другие Mac спросят его при следующей синхронизации.");
+      showMp = false;
+      pwChangedAt = new Date();
     } catch (err) {
       const text = errorText(err);
       pwError = { field: /парол/i.test(text) ? "current" : "next", text };
@@ -249,6 +264,9 @@
   </div>
 
   <div class="panel" id="tabpanel" role="tabpanel" aria-labelledby={"tab-" + tab}>
+    {#if sheetError}
+      <p class="error sheet-error" role="alert"><Icon name="alert" /><span>Не получилось: {sheetError}</span></p>
+    {/if}
     {#if tab === "general"}
       <div class="group">
         <div class="g-row">
@@ -359,19 +377,25 @@
         {/if}
       </div>
     {:else if tab === "master"}
+      {#if pwChangedAt}
+        <p class="changed" role="status">
+          <Icon name="checkCircle" /><span>Мастер-пароль изменён сегодня в {pwChangedAt.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}. Другие компьютеры спросят его при следующей синхронизации.</span>
+        </p>
+      {/if}
       <form onsubmit={changePassword} novalidate>
         <div class="group">
           <div class="g-row g-edit" data-invalid={pwError?.field === "current"}>
             <label class="g-label wide" for="mp-cur">Текущий</label>
-            <input id="mp-cur" type="password" placeholder="нынешний мастер-пароль" bind:value={current} autocomplete="current-password" aria-invalid={pwError?.field === "current" ? "true" : "false"} aria-describedby="mp-msg" />
+            <input id="mp-cur" type={showMp ? "text" : "password"} onkeydown={mpKeys.onkey} placeholder="нынешний мастер-пароль" bind:value={current} autocomplete="current-password" aria-invalid={pwError?.field === "current" ? "true" : "false"} aria-describedby="mp-msg" />
           </div>
           <div class="g-row g-edit" data-invalid={pwError?.field === "next"}>
             <label class="g-label wide" for="mp-new">Новый</label>
-            <input id="mp-new" type="password" placeholder="5+ случайных слов или 16+ символов" bind:value={next} autocomplete="new-password" aria-invalid={pwError?.field === "next" ? "true" : "false"} aria-describedby="mp-msg mp-rule" />
+            <input id="mp-new" type={showMp ? "text" : "password"} onkeydown={mpKeys.onkey} placeholder="5+ случайных слов или 16+ символов" bind:value={next} autocomplete="new-password" aria-invalid={pwError?.field === "next" ? "true" : "false"} aria-describedby="mp-msg mp-rule" />
+            <PasswordAids keys={mpKeys.state} bind:show={showMp} what="пароли" />
           </div>
           <div class="g-row g-edit" data-invalid={pwError?.field === "next2"}>
             <label class="g-label wide" for="mp-new2">Новый ещё раз</label>
-            <input id="mp-new2" type="password" placeholder="повторите новый" bind:value={next2} autocomplete="new-password" aria-invalid={pwError?.field === "next2" ? "true" : "false"} aria-describedby="mp-msg" />
+            <input id="mp-new2" type={showMp ? "text" : "password"} onkeydown={mpKeys.onkey} placeholder="повторите новый" bind:value={next2} autocomplete="new-password" aria-invalid={pwError?.field === "next2" ? "true" : "false"} aria-describedby="mp-msg" />
           </div>
         </div>
         {#if pwError}
@@ -424,6 +448,24 @@
 </div>
 
 <style>
+  .sheet-error {
+    margin: 0 0 var(--s-3);
+  }
+  .changed {
+    display: flex;
+    gap: var(--s-2);
+    align-items: flex-start;
+    margin: 0 0 var(--s-3);
+    padding: var(--s-2) var(--s-3);
+    border-radius: var(--r-md, 8px);
+    background: var(--card);
+    color: var(--label);
+  }
+  .changed :global(.ico) {
+    flex: none;
+    margin-top: 2px;
+    color: var(--success, var(--accent));
+  }
   .tabs {
     display: flex;
     justify-content: center;

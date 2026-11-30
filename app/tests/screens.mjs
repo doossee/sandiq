@@ -55,7 +55,7 @@ await shot("welcome-mismatch", "/index.html?state=welcome", { act: async (p) => 
 } });
 await shot("unlock-wrong", "/index.html?state=locked", { act: async (p) => { await p.getByLabel("Мастер-пароль").fill("сщккусе рщкыу"); await p.keyboard.press("Enter"); } });
 await shot("unlock-expired", "/index.html?state=locked&touch=expired", { act: (p) => p.evaluate(() => window.__mockEmit("vault://unlock-request", { source: "quick" })) });
-await shot("history", "/index.html?state=main", { act: async (p) => { await p.getByRole("option", { name: /GitHub/ }).click(); await p.getByRole("button", { name: /История пароля/ }).click(); } });
+await shot("history", "/index.html?state=main", { act: async (p) => { await p.getByRole("option", { name: /GitHub/ }).click(); await p.getByRole("button", { name: /История изменений/ }).click(); } });
 await shot("edit-tall", "/index.html?state=main", { size: [980, 1000], act: async (p) => { await p.getByRole("option", { name: /GitHub/ }).click(); await p.getByRole("button", { name: "Изменить" }).click(); } });
 await shot("new", "/index.html?state=main", { act: (p) => p.getByRole("button", { name: "Новая запись" }).first().click() });
 await shot("generator", "/index.html?state=main", { act: (p) => p.getByRole("button", { name: "Генератор паролей" }).click() });

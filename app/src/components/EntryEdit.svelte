@@ -8,12 +8,15 @@
 
   let {
     id,
+    groups = [],
     onSaved,
     onCancel,
     onDirty,
     onBusy,
   }: {
     id: string | null;
+    /** Existing group paths, offered while typing the group. */
+    groups?: string[];
     onSaved: (id: string) => void;
     onCancel: () => void;
     onDirty?: (dirty: boolean) => void;
@@ -24,10 +27,14 @@
   let urls = $state<string[]>([""]);
   let tagsText = $state("");
   let group = $state("");
+  let initialGroup = "";
   let showPassword = $state(false);
   let showOtp = $state(false);
   let showGenerator = $state(false);
   let error = $state("");
+  // a problem with the 2FA secret is shown at its field
+  let otpError = $state("");
+  let errorEl = $state<HTMLElement>();
   let busy = $state(false);
   let askEmpty = $state(false);
   let initial = $state("");
@@ -44,6 +51,7 @@
       data = r.data;
       urls = r.data.urls.length ? [...r.data.urls] : [""];
       tagsText = r.data.tags.join(", ");
+      group = initialGroup = r.summary.group.join("/");
     } else {
       data = emptyEntry();
       // a new entry starts with a strong password already in its field
@@ -96,15 +104,29 @@
     askEmpty = false;
     busy = true;
     error = "";
+    otpError = "";
     data.urls = urls.map((u) => u.trim()).filter(Boolean);
     data.tags = tagsText.split(",").map((t) => t.trim()).filter(Boolean);
     data.fields = data.fields.filter((f) => f.name.trim() || f.value);
     try {
-      const saved = await api.saveEntry(id, $state.snapshot(data), id ? null : group.trim() || null);
+      const g = group.split("/").map((p) => p.trim()).filter(Boolean).join("/");
+      // editing: send the group only when it changed ("" moves to the top level)
+      const saved = await api.saveEntry(id, $state.snapshot(data), id ? (g !== initialGroup ? g : null) : g || null);
       onDirty?.(false);
       onSaved(saved);
     } catch (err) {
-      error = errorText(err);
+      const text = errorText(err);
+      if (/otpauth|base32|2FA|TOTP/i.test(text)) {
+        otpError = text;
+        await tick();
+        document.getElementById("otp")?.focus();
+      } else {
+        // the Save button is in the toolbar: bring the message into view
+        error = text;
+        await tick();
+        errorEl?.scrollIntoView({ block: "nearest" });
+        errorEl?.focus();
+      }
     } finally {
       busy = false;
     }
@@ -172,6 +194,9 @@
   {#if titleMissing}
     <p class="error" id="t-msg" role="alert"><Icon name="alert" /><span>Назовите запись — по названию её потом ищут.</span></p>
   {/if}
+  {#if error}
+    <p class="error save-error" role="alert" tabindex="-1" bind:this={errorEl}><Icon name="alert" /><span>Не сохранено: {error}</span></p>
+  {/if}
 
   <div class="group">
     <div class="g-row g-edit">
@@ -206,7 +231,7 @@
         </button>
       </span>
     </div>
-    <div class="g-row g-edit">
+    <div class="g-row g-edit" data-invalid={otpError ? "true" : "false"}>
       <label class="g-label" for="otp">Код 2FA</label>
       <input
         id="otp"
@@ -216,7 +241,9 @@
         autocomplete="off"
         spellcheck="false"
         placeholder="otpauth://… или секрет"
-        aria-describedby="otp-hint"
+        aria-describedby={otpError ? "otp-msg" : "otp-hint"}
+        aria-invalid={otpError ? "true" : "false"}
+        oninput={() => (otpError = "")}
       />
       {#if data.otp}
         <span class="g-acts">
@@ -235,6 +262,9 @@
       {/if}
     </div>
   </div>
+  {#if otpError}
+    <p class="error" id="otp-msg" role="alert"><Icon name="alert" /><span>Не сохранено: {otpError}</span></p>
+  {/if}
   {#if !id && generated && data.password === generated}
     <p class="g-foot">Пароль уже придуман — 20 случайных символов. Можно заменить своим или подобрать другой.</p>
   {:else}
@@ -279,14 +309,15 @@
       <label class="g-label" for="tags">Метки</label>
       <input id="tags" bind:value={tagsText} autocomplete="off" placeholder="работа, банк" />
     </div>
-    {#if !id}
-      <div class="g-row g-edit">
-        <label class="g-label" for="g">Группа</label>
-        <input id="g" bind:value={group} autocomplete="off" placeholder="например, Work/Servers" />
-      </div>
-    {/if}
+    <div class="g-row g-edit">
+      <label class="g-label" for="g">Группа</label>
+      <input id="g" bind:value={group} autocomplete="off" placeholder="без группы" list="g-list" />
+      <datalist id="g-list">
+        {#each groups as p (p)}<option value={p}></option>{/each}
+      </datalist>
+    </div>
   </div>
-  <p class="g-foot">Метки — через запятую. Группа — папка, как в KeePassXC; необязательно.</p>
+  <p class="g-foot">Метки — через запятую. Группа — папка, как в KeePassXC, например Work/Servers; необязательно. Новое название создаст новую группу.</p>
 
   <h2 class="g-head" id="fields-h">Другие поля</h2>
   <div class="group" role="group" aria-labelledby="fields-h">
@@ -320,7 +351,6 @@
   </div>
   <p class="g-foot">Например, кодовое слово, ПИН или ключ API. Скрытые поля показываются точками, как пароль.</p>
 
-  {#if error}<p class="error" role="alert"><Icon name="alert" /><span>{error}</span></p>{/if}
   <p class="g-foot keys-foot"><span class="kbd">⌘S</span> сохранить · <span class="kbd">Esc</span> отменить</p>
   <button type="submit" class="sr-only" tabindex="-1">Сохранить</button>
 </form>

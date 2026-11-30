@@ -35,7 +35,7 @@ export function dateTime(d: Date): string {
 export function purgeShort(trashedAt: string | null, days: number): string {
   const t = parseUtc(trashedAt);
   if (!t) return "в удалённых";
-  return "удалится до " + dateDayMonth(new Date(t.getTime() + days * 86400000));
+  return "удалится " + dateDayMonth(new Date(t.getTime() + days * 86400000));
 }
 
 export function purgeText(trashedAt: string | null, days: number): string {

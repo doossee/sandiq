@@ -487,6 +487,27 @@ pub fn delete_entry(db: &mut Database, id: EntryId) -> Result<()> {
     Ok(())
 }
 
+/// Moves an entry to the group at `path` ("Work/Servers"; empty = the root),
+/// creating missing groups. Not for entries in the recycle bin.
+pub fn move_entry(db: &mut Database, id: EntryId, path: &str) -> Result<()> {
+    let parent = db.entry_parent_id(id).ok_or_else(|| Error::NotFound(id.to_string()))?;
+    if is_in_trash(db, parent) {
+        return Err(Error::Invalid("запись в удалённых".into()));
+    }
+    let target = if path.split('/').all(|p| p.trim().is_empty()) {
+        db.root_id()
+    } else {
+        ensure_group_path(db, path)
+    };
+    if target == parent {
+        return Ok(());
+    }
+    let mut e: Entry = db.entry_value(id).expect("entry exists").clone();
+    e.times.location_changed = Some(Times::now());
+    db.put_entry(e, target).map_err(|e| Error::Invalid(e.to_string()))?;
+    Ok(())
+}
+
 /// Moves an entry out of the recycle bin to where it was (or to the root).
 pub fn restore_entry(db: &mut Database, id: EntryId) -> Result<()> {
     let mut e: Entry = db

@@ -208,6 +208,30 @@
     }
   }
 
+  /** The usual reason to open the history: a site wants the previous password. */
+  async function copyOld(i: number) {
+    try {
+      const pw = secrets["h" + i] ?? (await api.revealHistoryPassword(entry.id, i));
+      onCopy("password", pw);
+    } catch (e) {
+      onToast(errorText(e), "alert", undefined, true);
+    }
+  }
+
+  /** What else «Сделать текущей» would change, besides login and password. */
+  function versionDiffs(v: EntryData): string[] {
+    if (!data) return [];
+    const out: string[] = [];
+    const same = (a: string[] = [], b: string[] = []) => a.join("\n") === b.join("\n");
+    if (v.title !== data.title) out.push("название");
+    if (!same(v.urls, data.urls)) out.push("сайты");
+    if ((v.notes ?? "") !== (data.notes ?? "")) out.push("заметка");
+    if (!same(v.tags, data.tags)) out.push("метки");
+    const fieldKey = (fs: EntryData["fields"]) => fs.map((f) => f.name + (f.protected ? "" : "=" + f.value));
+    if (!same(fieldKey(v.fields ?? []), fieldKey(data.fields ?? []))) out.push("свои поля");
+    return out;
+  }
+
   async function toggleVersion(i: number) {
     if (version?.index === i) {
       version = null;
@@ -413,7 +437,7 @@
       {#if history.length}
         <button class="g-row" onclick={() => ((showHistory = true), (version = null))}>
           <Icon name="restore" cls="row-ico" />
-          <span class="g-value">История пароля</span>
+          <span class="g-value">История изменений</span>
           <span class="secondary">{history.length} {plural(history.length, "версия", "версии", "версий")}</span>
           <Icon name="chevronRight" cls="chev" />
         </button>
@@ -430,8 +454,8 @@
   </article>
 
   {#if showHistory}
-    <Dialog title="История пароля" kind="sheet" width={520} onClose={() => ((showHistory = false), (version = null))}>
-      <p class="caption secondary hist-intro">Прежние версии записи «{data.title}». Если сделать одну из них текущей, нынешняя версия не пропадёт — она уйдёт в историю.</p>
+    <Dialog title="История изменений" kind="sheet" width={520} onClose={() => ((showHistory = false), (version = null))}>
+      <p class="caption secondary hist-intro">Прежние версии записи «{data.title}». «Сделать текущей» возвращает всю запись — логин, пароль, сайты, заметку и поля; нынешняя версия не пропадёт — она уйдёт в историю.</p>
       <div class="group">
         {#each history as h (h.index)}
           {@const when = parseUtc(h.modified)}
@@ -467,7 +491,14 @@
                   >
                     <Icon name={reveal["h" + h.index] ? "eyeOff" : "eye"} />
                   </button>
+                  <button class="btn btn-icon" aria-label="Копировать пароль этой версии" data-tip="Копировать" onclick={() => copyOld(h.index)}>
+                    <Icon name="copy" />
+                  </button>
                 </dd>
+                {#if versionDiffs(version.data).length}
+                  <dt class="secondary">Ещё отличается</dt>
+                  <dd>{versionDiffs(version.data).join(", ")}</dd>
+                {/if}
               </dl>
             {/if}
           </div>

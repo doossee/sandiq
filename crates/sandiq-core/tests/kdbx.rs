@@ -203,3 +203,20 @@ fn trash_restore_and_purge() {
     assert!(db.entry(keep).is_none());
     assert!(db.deleted_objects.contains_key(&keep.uuid()));
 }
+
+#[test]
+fn entries_move_between_groups() {
+    let mut db = new_db();
+    let id = model::add_entry(&mut db, None, &data("Hetzner", "pw")).unwrap();
+    model::move_entry(&mut db, id, " Work / Servers ").unwrap();
+    let g = db.entry_parent_id(id).unwrap();
+    assert_eq!(model::group_path(&db, g), vec!["Work", "Servers"]);
+    // the same path again changes nothing; an empty path is the top level
+    model::move_entry(&mut db, id, "Work/Servers").unwrap();
+    assert_eq!(db.entry_parent_id(id), Some(g));
+    model::move_entry(&mut db, id, "").unwrap();
+    assert_eq!(db.entry_parent_id(id), Some(db.root_id()));
+    // not from the recycle bin
+    model::delete_entry(&mut db, id).unwrap();
+    assert!(model::move_entry(&mut db, id, "Work").is_err());
+}

@@ -72,7 +72,12 @@
       settings: state.settings,
       db_file: "/Users/me/Library/Application Support/Sandiq/repo/vault.kdbx",
     }),
-    entries: (a) => entries.filter((e) => e.in_trash === !!a.trash && (!a.query || match(e, a.query))),
+    // ?searchdelay=150: a slow backend, to see how the UI copes with late answers
+    entries: (a) => {
+      const found = entries.filter((e) => e.in_trash === !!a.trash && (!a.query || match(e, a.query)));
+      const delay = Number(params.get("searchdelay") || 0);
+      return delay ? wait(delay).then(() => found) : found;
+    },
     recent: () => entries.filter((e) => !e.in_trash).slice(0, 3),
     counts: () => ({ all: entries.filter((e) => !e.in_trash).length, trash: entries.filter((e) => e.in_trash).length }),
     // like the app: secrets only through reveal_field / entry_for_edit
@@ -103,6 +108,9 @@
       return null;
     },
     save_entry: (a) => {
+      // ?savefail=otp|disk: the backend refuses the save
+      if (params.get("savefail") === "otp") throw "секрет 2FA не в формате base32";
+      if (params.get("savefail")) throw "не удалось записать файл: на диске нет места";
       const id = a.id || "n" + Date.now();
       const e = entries.find((x) => x.id === id);
       const s = { title: a.data.title, username: a.data.username, urls: a.data.urls, tags: a.data.tags, has_otp: !!a.data.otp, has_password: !!a.data.password, modified: new Date().toISOString().slice(0, 19) };

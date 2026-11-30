@@ -13,6 +13,12 @@
   let clipboardSeconds = $state(30);
   let input = $state<HTMLInputElement>();
   let lastPointer = { x: -1, y: -1 };
+  // Each search has a number; only the answer to the newest one is shown, and
+  // a key pressed before that answer arrived waits for it (never acts on an
+  // older list).
+  let seq = 0;
+  let shownSeq = 0;
+  let waiting: "password" | "username" | "totp" | null = null;
 
   const recent = $derived(!query.trim());
   const fixed = $derived(layoutFix(query, list));
@@ -20,12 +26,22 @@
   const selected = $derived(list[index] ?? null);
 
   async function load() {
+    const my = ++seq;
     try {
-      list = query.trim() ? await api.entries(query) : await api.recent();
+      const found = query.trim() ? await api.entries(query) : await api.recent();
+      if (my !== seq) return; // a newer search is on its way
+      list = found;
       message = null;
     } catch (e) {
+      if (my !== seq) return;
       list = [];
       message = { text: errorText(e), kind: "error" };
+    }
+    shownSeq = my;
+    if (waiting) {
+      const field = waiting;
+      waiting = null;
+      void act(field);
     }
   }
 
@@ -44,6 +60,11 @@
   const WHAT: Record<string, string> = { password: "Пароль", username: "Логин", totp: "Код 2FA" };
 
   async function act(field: "password" | "username" | "totp") {
+    if (shownSeq !== seq) {
+      // the list on screen is not the answer to what was typed yet
+      waiting = field;
+      return;
+    }
     const e = selected;
     if (!e) return;
     if (field === "totp" && !e.has_otp) {
@@ -53,7 +74,8 @@
     try {
       await api.copyField(e.id, field);
       message = null;
-      done = WHAT[field];
+      // name the entry: the confirmation says what went to the clipboard
+      done = `${WHAT[field]} «${e.title || "без названия"}»`;
       setTimeout(async () => {
         query = "";
         done = null;
@@ -66,6 +88,11 @@
 
   function key(e: KeyboardEvent) {
     const mod = e.metaKey || e.ctrlKey;
+    if (e.key === "Tab") {
+      // one field, one list: Tab has nowhere to go and must not lose the keyboard
+      e.preventDefault();
+      return;
+    }
     if (e.key === "Escape") {
       e.preventDefault();
       api.hideQuick();
@@ -147,6 +174,7 @@
         bind:value={query}
         bind:this={input}
         onkeydown={key}
+        onblur={() => setTimeout(() => document.hasFocus() && input?.focus())}
       />
     </label>
     <span class="kbd" aria-hidden="true">Esc</span>

@@ -552,6 +552,11 @@ input.switch:checked {
 input.switch:checked::after {
   transform: translateX(16px);
 }
+/* its own focus ring, also inside a row that highlights as a whole */
+input.switch:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
 
 /* ==== segmented control ==== */
 .seg {
@@ -665,7 +670,7 @@ button.g-row:hover,
   color: var(--warning);
 }
 /* editable rows: the input is the row, the row shows the focus */
-.g-edit input,
+.g-edit input:not(.switch),
 .g-edit textarea,
 .g-edit select:not(.keep) {
   border: 0;
@@ -677,7 +682,7 @@ button.g-row:hover,
 .g-edit:focus-within {
   box-shadow: inset 0 0 0 2px var(--focus);
 }
-.g-edit input:focus-visible,
+.g-edit input:not(.switch):focus-visible,
 .g-edit textarea:focus-visible {
   outline: none;
 }
