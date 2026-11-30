@@ -86,9 +86,8 @@ References: Apple Passwords and System Settings on current macOS (layout, groupe
 - No favicons: entries get monogram avatars coloured from the site, because fetching icons would tell the network
   which sites the vault holds. — **assumed** (spec 5: nothing leaves the Mac except the encrypted file)
 - Search searches every entry outside the bin, whatever sidebar category is selected (like Spotlight). — **assumed**
-- Hover tips stay pointer-transparent and are dismissed with Esc: a hoverable tip over the next row would take the
-  click meant for that row's copy button (wrong secret copied). Trade-off against WCAG 1.4.13 "hoverable", taken on
-  purpose by the implementer; the owner has not confirmed it yet. — **assumed**
+- Tips are one floating element (`app/src/lib/tips.ts`): they can be hovered and dismissed with Esc (WCAG 1.4.13),
+  and a click that lands on a tip does nothing, so a tip lying over another button can never trigger it. — **found**
 - Quick search keys: ⌥Space opens; Enter copies the password, ⌘Enter the login, ⌘T the 2FA code. — **told** (spec 4.2)
 - Clipboard is cleared after 30 s, only if it still holds what Sandiq copied. — **told** (spec 4.2)
 - Auto-lock after 10 minutes, on sleep and screen lock. — **told** (spec 4.1)

@@ -103,7 +103,7 @@
   <p class="error" role="alert">{#if error}<Icon name="alert" /><span>{error}</span>{/if}</p>
 
   {#if onUse}
-    <button type="button" class="btn btn-primary btn-lg use" onclick={() => onUse?.(result)}>Вставить в поле «Пароль»</button>
+    <button type="button" class="btn btn-primary btn-lg use" data-autofocus onclick={() => onUse?.(result)}>Вставить в поле «Пароль»</button>
   {/if}
 </div>
 

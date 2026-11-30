@@ -47,7 +47,7 @@
   --focus: #0066cc;
   --danger: #c4001a;
   --danger-soft: #fdecee;
-  --warning: #a05a00;
+  --warning: #955300;
   --warning-soft: #fdf1dc;
   --success: #1f7a35;
   --match: #ffe48a;
@@ -386,7 +386,7 @@ button {
   border-radius: var(--r-xs);
   background: var(--fill-2);
   font: var(--w-medium) 12px/16px var(--font);
-  color: var(--label-2);
+  color: var(--label);
   white-space: nowrap;
 }
 
@@ -721,65 +721,27 @@ button.g-row:hover,
   font-size: var(--t-caption);
 }
 
-/* ==== tooltip (hover and keyboard focus) ==== */
-[data-tip] {
-  position: relative;
-}
-[data-tip]:hover::after,
-[data-tip]:focus-visible::after {
-  content: attr(data-tip);
-  position: absolute;
-  z-index: 40;
-  top: calc(100% + 6px);
-  left: 50%;
-  transform: translateX(-50%);
+/* ==== tooltip: one floating element, see lib/tips.ts ==== */
+.tip {
+  position: fixed;
+  z-index: 80;
+  top: 0;
+  left: 0;
+  max-width: 280px;
   padding: 3px 8px;
   border-radius: var(--r-s);
   background: var(--tip-bg);
   color: var(--tip-fg);
   font: var(--w-regular) var(--t-caption) / var(--lh-caption) var(--font);
-  white-space: nowrap;
-  pointer-events: none;
-  animation: tip-in var(--motion-fast) var(--ease) 450ms both;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  animation: tip-in var(--motion-fast) var(--ease);
 }
-[data-tip]:focus-visible::after {
-  animation-delay: 0ms;
-}
-[data-tip-pos="left"]:hover::after,
-[data-tip-pos="left"]:focus-visible::after {
-  left: auto;
-  right: 0;
-  transform: none;
-}
-[data-tip-pos="up"]:hover::after,
-[data-tip-pos="up"]:focus-visible::after {
-  top: auto;
-  bottom: calc(100% + 6px);
-  left: auto;
-  right: 0;
-  transform: none;
-}
-/* beside the control, for icon buttons stacked in rows: the tip covers the row's
-   own text instead of the next row's buttons */
-[data-tip-pos="side"]:hover::after,
-[data-tip-pos="side"]:focus-visible::after {
-  top: 50%;
-  left: auto;
-  right: calc(100% + 6px);
-  transform: translateY(-50%);
-}
-/* Esc hides tips until the pointer moves again (WCAG 1.4.13 "dismissible").
-   Tips stay pointer-transparent on purpose: a hoverable tip lying over the next
-   row would take the click meant for that row's button. */
-body.tips-off [data-tip]::after {
+.tip[hidden] {
   display: none;
 }
 @keyframes tip-in {
   from {
     opacity: 0;
-  }
-  to {
-    opacity: 1;
   }
 }
 

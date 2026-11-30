@@ -125,6 +125,10 @@
     width: 100%;
     margin-top: var(--s-2);
   }
+  /* three choices stack, the default on top (macOS) */
+  .a-actions:global(:has(> :nth-child(3))) {
+    grid-auto-flow: row;
+  }
   .a-actions :global(.btn) {
     width: 100%;
     white-space: normal;

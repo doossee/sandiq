@@ -13,6 +13,7 @@
     copied,
     onCopy,
     onMoveToBin,
+    onRestored,
     onToast,
     onChanged,
   }: {
@@ -21,6 +22,7 @@
     copied: string | null;
     onCopy: (field: string, text?: string) => void;
     onMoveToBin: () => void;
+    onRestored: (id: string) => void;
     onToast: (text: string, icon: string, undo?: () => Promise<void>, alert?: boolean) => void;
     onChanged: (nextId?: string | null) => Promise<void>;
   } = $props();
@@ -78,7 +80,7 @@
     try {
       await api.restoreEntry(entry.id);
       onToast(`«${entry.title}» восстановлена — она снова во «Все»`, "restore");
-      await onChanged(null);
+      onRestored(entry.id);
     } catch (e) {
       onToast(errorText(e), "alert", undefined, true);
     }
@@ -323,8 +325,8 @@
           <Icon name="clip" cls="row-ico" />
           <span class="g-value">{@html breakable(a.name)} <span class="caption secondary num nowrap">{sizeText(a.size)}</span></span>
           <span class="g-acts">
-            <button class="btn btn-plain" onclick={() => exportAttachment(a.name)}>Сохранить…</button>
-            {#if !entry.in_trash}<button class="btn btn-plain btn-danger" onclick={() => removeAttachment(a.name)}>Убрать</button>{/if}
+            <button class="btn btn-plain" onclick={() => exportAttachment(a.name)} aria-label={"Сохранить файл " + a.name + "…"}>Сохранить…</button>
+            {#if !entry.in_trash}<button class="btn btn-plain btn-danger" onclick={() => removeAttachment(a.name)} aria-label={"Убрать файл " + a.name}>Убрать</button>{/if}
           </span>
         </div>
       {:else}
@@ -338,13 +340,13 @@
     <div class="group spaced">
       {#if history.length}
         <button class="g-row" onclick={() => ((showHistory = true), (version = null))}>
-          <Icon name="clock" cls="row-ico" />
+          <Icon name="restore" cls="row-ico" />
           <span class="g-value">История пароля</span>
           <span class="secondary">{history.length} {plural(history.length, "версия", "версии", "версий")}</span>
           <Icon name="chevronRight" cls="chev" />
         </button>
       {:else}
-        <div class="g-row"><Icon name="clock" cls="row-ico" /><span class="g-value secondary">Прежних версий нет</span></div>
+        <div class="g-row"><Icon name="restore" cls="row-ico" /><span class="g-value secondary">Прежних версий нет</span></div>
       {/if}
     </div>
 

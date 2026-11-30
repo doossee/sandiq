@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, on, errorText, type AppInfo, type EntrySummary, type Status } from "../lib/api";
-  import { plural, highlight, layoutFix, dateDayMonth, parseUtc, breakable, purgeText } from "../lib/format";
+  import { plural, highlight, layoutFix, dateDayMonth, parseUtc, breakable, purgeText, purgeShort } from "../lib/format";
   import Icon from "./Icon.svelte";
   import Avatar from "./Avatar.svelte";
   import EntryView from "./EntryView.svelte";
@@ -41,6 +41,10 @@
   let narrow = $state(false);
   let sidebarOpen = $state(true);
   let listFocused = $state(false);
+  let retryFailedAt = $state<Date | null>(null);
+  let afterSave: (() => void) | null = null;
+  let backupBtn = $state<HTMLButtonElement>();
+  let sidebarEl = $state<HTMLElement>();
 
   let clip = $state<{ text: string; left: number } | null>(null);
   let toast = $state<{ text: string; icon: string; undo?: () => Promise<void>; alert?: boolean } | null>(null);
@@ -94,6 +98,10 @@
   const markQuery = $derived(fixedQuery ?? query.trim());
   const current = $derived(list.find((e) => e.id === selected) ?? null);
   const showsEntry = $derived(view === "entry" || view === "edit");
+  // what the floating sidebar hides: shown as a dot on its button
+  const sidebarAlert = $derived(
+    status?.error ? "ошибка синхронизации" : status?.offline ? "нет сети" : backupDue && counts.all > 0 ? "пора сделать копию" : null,
+  );
 
   $effect(() => {
     status = info.status;
@@ -132,6 +140,7 @@
 
   function select(id: string | null) {
     navigate(() => {
+      if (id !== selected) copied = null;
       selected = id;
       view = "entry";
       editDirty = false;
@@ -150,7 +159,10 @@
       category = c;
       view = "entry";
       selected = null;
-      if (narrow) sidebarOpen = false;
+      if (narrow) {
+        sidebarOpen = false;
+        thenFocusList = true;
+      }
       if (thenFocusList) {
         await load();
         focusList();
@@ -262,6 +274,7 @@
   async function syncNow() {
     if (syncing) return;
     syncing = true;
+    const hadError = !!status?.error;
     try {
       await api.syncNow();
     } catch {
@@ -269,6 +282,7 @@
     } finally {
       syncing = false;
       status = await api.status();
+      retryFailedAt = hadError && status?.error ? new Date() : null;
     }
   }
 
@@ -286,6 +300,7 @@
       backupError = errorText(e);
     } finally {
       backupBusy = false;
+      if (backupError) tick().then(() => backupBtn?.focus());
     }
   }
 
@@ -294,6 +309,35 @@
     backupError = null;
     searchInput?.focus();
     await api.snoozeBackup(7).catch(() => {});
+  }
+
+  async function restored(id: string) {
+    category = "all";
+    selected = id;
+    view = "entry";
+    await load();
+    focusList();
+  }
+
+  async function openSidebar() {
+    sidebarOpen = true;
+    await tick();
+    (sidebarEl?.querySelector<HTMLElement>('.s-item[aria-current="page"]') ?? sidebarEl?.querySelector<HTMLElement>(".s-item"))?.focus();
+  }
+
+  // the sidebar is one Tab stop; arrows move between sections (as in macOS)
+  function sidebarKey(e: KeyboardEvent) {
+    const items = Array.from(sidebarEl?.querySelectorAll<HTMLElement>(".s-item") ?? []);
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    if (i < 0) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      items[Math.max(0, Math.min(items.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))].focus();
+    } else if (e.key === "Escape" && narrow) {
+      e.preventDefault();
+      sidebarOpen = false;
+      tick().then(() => document.querySelector<HTMLElement>("[data-sidebar-toggle]")?.focus());
+    }
   }
 
   function openSettings(focus: "github" | "repo" | null = null) {
@@ -406,7 +450,12 @@
 
 {#snippet catItem(c: Category, label: string, tile: string, icon: string, n: number)}
   <li>
-    <button class="s-item" aria-current={category === c && !searching ? "page" : undefined} onclick={() => ((query = ""), setCategory(c))}>
+    <button
+      class="s-item"
+      aria-current={category === c && (!searching || c === "bin") ? "page" : undefined}
+      tabindex={category === c ? 0 : -1}
+      onclick={() => ((query = ""), setCategory(c))}
+    >
       <span class="tile {tile}"><Icon name={icon} /></span>
       <span class="s-name">{label}</span>
       <span class="s-count num">{n}</span>
@@ -416,7 +465,8 @@
 
 <div class="app" class:sb-hidden={!sidebarOpen} class:sb-overlay={narrow && sidebarOpen} class:has-banner={!!status?.error}>
   <!-- ============ sidebar ============ -->
-  <nav class="sidebar" aria-label="Разделы">
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <nav class="sidebar" aria-label="Разделы" bind:this={sidebarEl} onkeydown={sidebarKey}>
     <div class="sb-top" data-tauri-drag-region>
       {#if narrow}
         <button class="btn btn-icon" onclick={() => (sidebarOpen = false)} aria-label="Скрыть боковую панель" data-tip="Скрыть боковую панель"><Icon name="sidebar" /></button>
@@ -438,6 +488,7 @@
                 class="s-item"
                 style="padding-left:{8 + g.depth * 16}px"
                 aria-current={category === "g:" + g.path && !searching ? "page" : undefined}
+                tabindex={category === "g:" + g.path ? 0 : -1}
                 onclick={() => ((query = ""), setCategory(`g:${g.path}`))}
               >
                 <Icon name="folder" cls="s-folder" />
@@ -467,7 +518,7 @@
             <p class="error caption" role="alert"><Icon name="alert" /><span>Копия не сохранена: {backupError}</span></p>
           {/if}
           <div class="b-acts">
-            <button class="btn" onclick={backupNow} aria-busy={backupBusy} disabled={backupBusy}>
+            <button class="btn" bind:this={backupBtn} onclick={backupNow} aria-busy={backupBusy} disabled={backupBusy}>
               {#if backupBusy}<Icon name="spinner" cls="spin" />Сохраняю и проверяю…{:else if backupError}Ещё раз…{:else}Сохранить на флешку…{/if}
             </button>
             {#if !backupBusy}<button class="btn btn-plain" onclick={backupLater}>Позже</button>{/if}
@@ -502,9 +553,18 @@
   <section class="col-list" aria-label="Список записей">
     <header class="tb tb-list" data-tauri-drag-region>
       {#if !sidebarOpen}
-        <button class="btn btn-icon" onclick={() => (sidebarOpen = true)} aria-label="Показать разделы" data-tip="Показать разделы"><Icon name="sidebar" /></button>
+        <button
+          class="btn btn-icon sb-toggle"
+          data-sidebar-toggle
+          onclick={openSidebar}
+          aria-label={"Показать разделы" + (sidebarAlert ? " — " + sidebarAlert : "")}
+          data-tip={"Показать разделы" + (sidebarAlert ? " — " + sidebarAlert : "")}
+        >
+          <Icon name="sidebar" />
+          {#if sidebarAlert}<span class="dot" class:danger={!!status?.error} aria-hidden="true"></span>{/if}
+        </button>
       {/if}
-      <h1 class="l-title" data-tauri-drag-region>{searching ? "Поиск" : categoryName}</h1>
+      <h1 class="l-title" data-tauri-drag-region>{searching ? (inBin ? "Поиск в удалённых" : "Поиск") : categoryName}</h1>
       <button class="btn btn-icon" onclick={() => openView("new")} aria-label="Новая запись" data-tip="Новая запись — ⌘N" data-tip-pos="left">
         <Icon name="plus" />
       </button>
@@ -592,7 +652,7 @@
               <span class="l-text">
                 <span class="l-name">{@html highlight(e.title || "(без названия)", markQuery)}</span>
                 <span class="l-sub">
-                  {#if e.in_trash}{purgeText(e.trashed_at, info.trash_days)}{:else}{@html highlight(e.username || "без логина", markQuery)}{/if}
+                  {#if e.in_trash}{purgeShort(e.trashed_at, info.trash_days)}{:else}{@html highlight(e.username || "без логина", markQuery)}{/if}
                 </span>
               </span>
               <span class="l-marks" aria-hidden="true">
@@ -643,6 +703,7 @@
             {status.pending}
             {plural(status.pending, "изменение сохранено", "изменения сохранены", "изменений сохранено")} на этом Mac и {plural(status.pending, "ждёт", "ждут", "ждут")} отправки.
           {/if}
+          {#if retryFailedAt}<span class="retry-note">Повтор в {retryFailedAt.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })} тоже не удался.</span>{/if}
         </p>
         <span class="banner-acts">
           {#if status.error_kind === "auth"}
@@ -650,7 +711,9 @@
           {:else if status.error_kind === "repo"}
             <button class="btn" onclick={() => openSettings("repo")}>Проверить репозиторий</button>
           {/if}
-          <button class="btn btn-plain" onclick={syncNow} aria-busy={syncing}>Повторить</button>
+          <button class="btn btn-plain" onclick={syncNow} aria-busy={syncing} disabled={syncing}>
+            {#if syncing}<Icon name="spinner" cls="spin" />Повторяю…{:else}Повторить{/if}
+          </button>
         </span>
       </div>
     {/if}
@@ -669,6 +732,9 @@
             if (inBin) category = "all";
             await load();
             focusList();
+            const next = afterSave;
+            afterSave = null;
+            next?.();
           }}
           onCancel={() => {
             openView("entry");
@@ -686,6 +752,9 @@
             view = "entry";
             await load();
             focusList();
+            const next = afterSave;
+            afterSave = null;
+            next?.();
           }}
           onCancel={() => {
             openView("entry");
@@ -709,6 +778,7 @@
           {copied}
           onCopy={(field, text) => copy(field, current, text)}
           onMoveToBin={moveToBin}
+          onRestored={restored}
           onToast={showToast}
           onChanged={async (nextId) => {
             if (nextId !== undefined) selected = nextId;
@@ -765,6 +835,15 @@
     <p>Если уйти сейчас, правки в этой записи пропадут.</p>
     {#snippet actions()}
       <button
+        class="btn btn-primary"
+        data-autofocus
+        onclick={() => {
+          afterSave = pendingNav;
+          pendingNav = null;
+          editor?.submit();
+        }}>Сохранить</button
+      >
+      <button
         class="btn"
         onclick={() => {
           const fn = pendingNav;
@@ -774,7 +853,7 @@
           fn?.();
         }}>Не сохранять</button
       >
-      <button class="btn btn-primary" data-autofocus onclick={() => (pendingNav = null)}>Продолжить правку</button>
+      <button class="btn" onclick={() => (pendingNav = null)}>Править дальше</button>
     {/snippet}
   </Dialog>
 {/if}
@@ -844,6 +923,22 @@
     z-index: 25;
     border: 0;
     background: transparent;
+  }
+  .sb-toggle {
+    position: relative;
+  }
+  .dot {
+    position: absolute;
+    top: 4px;
+    right: 3px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--warning);
+    box-shadow: 0 0 0 1.5px var(--window);
+  }
+  .dot.danger {
+    background: var(--danger);
   }
   .sb-top {
     flex: none;
@@ -1137,8 +1232,9 @@
   }
   .banner {
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-start;
-    gap: var(--s-3);
+    gap: var(--s-2) var(--s-3);
     margin: 0 var(--s-4) var(--s-2);
     padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4);
     border-radius: var(--r-l);
@@ -1152,10 +1248,18 @@
     flex: 1;
     min-width: 0;
   }
+  .retry-note {
+    display: block;
+    margin-top: var(--s-1);
+    font-weight: var(--w-medium);
+  }
+  /* the actions get their own line, so the message is never squeezed */
   .banner-acts {
+    flex-basis: 100%;
     display: flex;
     flex-wrap: wrap;
     gap: var(--s-1);
+    padding-left: 28px;
   }
   .d-empty {
     display: grid;

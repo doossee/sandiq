@@ -70,7 +70,7 @@
     <div class="group">
       <div class="g-row g-edit">
         <label class="g-label" for="tok">Токен</label>
-        <input id="tok" type="password" bind:value={token} autocomplete="off" aria-describedby="tok-hint" />
+        <input id="tok" type="password" placeholder="github_pat_…" bind:value={token} autocomplete="off" aria-describedby="tok-hint" />
       </div>
     </div>
     <p class="g-foot" id="tok-hint">

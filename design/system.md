@@ -48,5 +48,8 @@ one of ten gradients from a hash of the site, so a site always has the same colo
 - **Edit:** the same cards with borderless inputs; the row shows the focus ring. Cancel and Save in the toolbar.
 - **Sheets:** settings (tabs with tiles: Основные, Синхронизация, Мастер-пароль, Браузеры, Копии), generator,
   password history. **Alerts:** app mark, bold title, short text, two equal buttons, the safe one focused.
+- **Tips:** one floating element for icon buttons; hoverable, Esc hides it, clicks on it do nothing.
+- **Narrow window (≤ 860 px):** the sidebar floats as glass; its button carries a dot when the sidebar hides a
+  problem (no network, sync error, backup due); Esc closes it, focus goes to the current section and back to the list.
 - **Quick search:** Spotlight-like panel: 22 px query, rows with monograms, actions of the selected entry in the footer.
 - **Unlock:** large app mark, reason, pill field with a round submit arrow inside, Touch ID as a round button.

@@ -133,7 +133,7 @@
       </div>
       <h1 class:big={mode === "choose"}>{mode === "create" ? "Новая база" : mode === "clone" ? "База с другого Mac" : mode === "import" ? "Файл KeePass" : "Добро пожаловать в Sandiq"}</h1>
       <p class="secondary">
-        {#if mode === "choose"}Пароли в одном зашифрованном файле KeePass. Синхронизация — через ваш приватный репозиторий GitHub.
+        {#if mode === "choose"}Пароли в одном зашифрованном файле KeePass. Синхронизация&nbsp;— через ваш приватный репозиторий GitHub.
         {:else if mode === "create"}Файл vault.kdbx на этом Mac, зашифрованный мастер-паролем.
         {:else if mode === "clone"}Скачаю vault.kdbx из вашего репозитория и открою тем же мастер-паролем.
         {:else}Файл останется совместимым с KeePassXC. Старую защиту ключа заменю на Argon2id.{/if}
@@ -168,6 +168,7 @@
                 id="pw"
                 data-first
                 type="password"
+                placeholder="5+ случайных слов или 16+ символов"
                 bind:value={password}
                 onblur={() => (weakShown = !!password)}
                 autocomplete="new-password"
@@ -180,6 +181,7 @@
               <input
                 id="pw2"
                 type="password"
+                placeholder="повторите пароль"
                 bind:value={password2}
                 onblur={() => (mismatchShown = !!password2)}
                 oninput={() => {
@@ -266,7 +268,7 @@
             </div>
             <div class="g-row g-edit" data-invalid={!!missing.pw}>
               <label class="g-label" for="pw3">Мастер-пароль</label>
-              <input id="pw3" type="password" bind:value={password} autocomplete="current-password" aria-invalid={missing.pw ? "true" : "false"} />
+              <input id="pw3" type="password" placeholder="пароль от этой базы" bind:value={password} autocomplete="current-password" aria-invalid={missing.pw ? "true" : "false"} />
             </div>
           </div>
           <datalist id="repos">
@@ -299,7 +301,7 @@
           </div>
           <div class="g-row g-edit" data-invalid={!!missing.pw}>
             <label class="g-label" for="pw4">Мастер-пароль</label>
-            <input id="pw4" type="password" bind:value={password} autocomplete="current-password" aria-invalid={missing.pw ? "true" : "false"} />
+            <input id="pw4" type="password" placeholder="пароль от этого файла" bind:value={password} autocomplete="current-password" aria-invalid={missing.pw ? "true" : "false"} />
           </div>
           <div class="g-row g-edit">
             <label class="g-label" for="repo3">Репозиторий</label>

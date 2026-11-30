@@ -169,14 +169,3 @@ export function trackActivity(): void {
     window.addEventListener(ev, ping, { passive: true });
   }
 }
-
-/** Esc hides hover tips until the pointer moves (WCAG 1.4.13). */
-export function dismissibleTips(): void {
-  const body = document.body;
-  window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") body.classList.add("tips-off");
-  });
-  for (const ev of ["mousemove", "pointerdown"]) {
-    window.addEventListener(ev, () => body.classList.remove("tips-off"), { passive: true });
-  }
-}

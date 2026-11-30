@@ -311,15 +311,15 @@
         <div class="group">
           <div class="g-row g-edit" data-invalid={pwError?.field === "current"}>
             <label class="g-label wide" for="mp-cur">Текущий</label>
-            <input id="mp-cur" type="password" bind:value={current} autocomplete="current-password" aria-invalid={pwError?.field === "current" ? "true" : "false"} aria-describedby="mp-msg" />
+            <input id="mp-cur" type="password" placeholder="нынешний мастер-пароль" bind:value={current} autocomplete="current-password" aria-invalid={pwError?.field === "current" ? "true" : "false"} aria-describedby="mp-msg" />
           </div>
           <div class="g-row g-edit" data-invalid={pwError?.field === "next"}>
             <label class="g-label wide" for="mp-new">Новый</label>
-            <input id="mp-new" type="password" bind:value={next} autocomplete="new-password" aria-invalid={pwError?.field === "next" ? "true" : "false"} aria-describedby="mp-msg mp-rule" />
+            <input id="mp-new" type="password" placeholder="5+ случайных слов или 16+ символов" bind:value={next} autocomplete="new-password" aria-invalid={pwError?.field === "next" ? "true" : "false"} aria-describedby="mp-msg mp-rule" />
           </div>
           <div class="g-row g-edit" data-invalid={pwError?.field === "next2"}>
             <label class="g-label wide" for="mp-new2">Новый ещё раз</label>
-            <input id="mp-new2" type="password" bind:value={next2} autocomplete="new-password" aria-invalid={pwError?.field === "next2" ? "true" : "false"} aria-describedby="mp-msg" />
+            <input id="mp-new2" type="password" placeholder="повторите новый" bind:value={next2} autocomplete="new-password" aria-invalid={pwError?.field === "next2" ? "true" : "false"} aria-describedby="mp-msg" />
           </div>
         </div>
         {#if pwError}

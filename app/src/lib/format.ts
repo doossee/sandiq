@@ -31,9 +31,16 @@ export function dateTime(d: Date): string {
 }
 
 /** "удалится 1 декабря, через 2 дня" */
+/** Short form for list rows: "до 20 декабря". */
+export function purgeShort(trashedAt: string | null, days: number): string {
+  const t = parseUtc(trashedAt);
+  if (!t) return "в удалённых";
+  return "удалится до " + dateDayMonth(new Date(t.getTime() + days * 86400000));
+}
+
 export function purgeText(trashedAt: string | null, days: number): string {
   const t = parseUtc(trashedAt);
-  if (!t) return "в корзине";
+  if (!t) return "в удалённых";
   const purge = new Date(t.getTime() + days * 86400000);
   const left = Math.max(0, Math.ceil((purge.getTime() - Date.now()) / 86400000));
   return "удалится " + dateDayMonth(purge) + ", через " + left + " " + plural(left, "день", "дня", "дней");

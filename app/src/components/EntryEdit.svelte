@@ -192,8 +192,16 @@
         >
           <Icon name={showPassword ? "eyeOff" : "eye"} />
         </button>
-        <button type="button" class="btn btn-plain" bind:this={genButton} onclick={() => (showGenerator = true)}>
-          <Icon name="dice" />Подобрать
+        <button
+          type="button"
+          class="btn btn-icon"
+          bind:this={genButton}
+          onclick={() => (showGenerator = true)}
+          aria-label="Подобрать пароль"
+          data-tip="Подобрать пароль"
+          data-tip-pos="left"
+        >
+          <Icon name="dice" />
         </button>
       </span>
     </div>
