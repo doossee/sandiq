@@ -1,0 +1,183 @@
+# Builds Sandiq for every supported platform and, for a version tag, publishes a
+# GitHub release with checksums and build provenance (SLSA attestations).
+#
+#   git tag v0.3.0 && git push origin v0.3.0      → release
+#   Actions → Release → Run workflow              → test build, files kept as run artifacts
+#
+# Every third-party step is pinned to a commit. Nothing here uses secrets other than the
+# workflow's own GITHUB_TOKEN; installers are not signed with a developer certificate
+# (macOS gets an ad-hoc signature) — see README → «Установка».
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RUST_VERSION: "1.97.0"
+  NODE_VERSION: "22"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "macOS · Apple Silicon", os: macos-14, target: aarch64-apple-darwin, id: macos-arm64, test: true }
+          - { name: "macOS · Intel", os: macos-14, target: x86_64-apple-darwin, id: macos-x64, test: false }
+          - { name: "Linux · x64", os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, id: linux-x64, test: true }
+          - { name: "Linux · ARM64", os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, id: linux-arm64, test: false }
+          - { name: "Windows · x64", os: windows-latest, target: x86_64-pc-windows-msvc, id: windows-x64, test: false }
+          # WiX (MSI) cannot target ARM64: the ARM64 build ships the NSIS installer only
+          - { name: "Windows · ARM64", os: windows-11-arm, target: aarch64-pc-windows-msvc, id: windows-arm64, test: false, bundles: nsis }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Rust ${{ env.RUST_VERSION }}
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target "${{ matrix.target }}"
+          rustup default "$RUST_VERSION"
+          rustc -vV
+
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
+            libssl-dev patchelf file libfuse2
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-registry-${{ runner.os }}-
+
+      - name: Tests
+        if: matrix.test
+        shell: bash
+        run: cargo test --workspace --locked
+
+      - name: Frontend
+        working-directory: app
+        run: |
+          npm ci
+          npm run check
+
+      - name: Browser host (bundled with the app)
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: app/scripts/build-host.sh
+
+      - name: App
+        shell: bash
+        working-directory: app
+        run: |
+          extra=()
+          if [ "$RUNNER_OS" != "Windows" ]; then extra+=(--config src-tauri/tauri.bundle.conf.json); fi
+          if [ -n "${{ matrix.bundles }}" ]; then extra+=(--bundles "${{ matrix.bundles }}"); fi
+          npx tauri build --ci --target "${{ matrix.target }}" "${extra[@]}"
+
+      - name: Command line tools
+        shell: bash
+        run: cargo build --release --locked --target "${{ matrix.target }}" -p sandiq-cli -p sandiq-bridge --bin sandiq --bin sandiq-native-host
+
+      - name: Collect
+        shell: bash
+        run: scripts/release/collect.sh "${{ matrix.target }}" "${{ matrix.id }}" dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandiq-${{ matrix.id }}
+          path: dist/*
+          if-no-files-found: error
+
+  extension:
+    name: Browser extension
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+      - name: Build and test
+        working-directory: extension
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - name: Package
+        shell: bash
+        run: |
+          version="$(sed -n 's/^ *"version": "\([^"]*\)".*/\1/p' extension/static/manifest.json | head -1)"
+          mkdir -p dist
+          (cd extension/dist && zip -r -X "../../dist/sandiq-extension_${version}.zip" .)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandiq-extension
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, extension]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write # create the release
+      id-token: write # sign the provenance
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: sandiq-*
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          notes="docs/releases/${TAG}.md"
+          if [ -f "$notes" ]; then args=(--notes-file "$notes"); else args=(--generate-notes); fi
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "Sandiq ${TAG#v}" --verify-tag "${args[@]}"

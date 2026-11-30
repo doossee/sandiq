@@ -15,6 +15,13 @@ fn not_running(reason: &str) -> ! {
     std::process::exit(0);
 }
 
+/// Windows: the app has no named-pipe server yet, so browsers cannot reach it.
+#[cfg(not(unix))]
+fn main() {
+    let _ = read_frame(&mut io::stdin().lock());
+    not_running("Sandiq for this OS has no browser integration yet");
+}
+
 #[cfg(unix)]
 fn main() {
     use std::os::unix::net::UnixStream;

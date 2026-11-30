@@ -25,6 +25,52 @@ KeePassXC (Mac, Windows, Linux), KeePassDX (Android) и KeePassium (iPhone).
 Снимки сделаны в превью интерфейса в браузере (`cd app && npm run screens:readme`); в самом
 приложении на macOS боковая панель и окно поиска полупрозрачные, шрифт — системный SF Pro.
 
+## Установка
+
+Готовые сборки — на странице [Releases](https://github.com/doossee/sandiq/releases/latest):
+
+| Система | Приложение | Командная строка |
+|---|---|---|
+| macOS, Apple Silicon (M1 и новее) | `Sandiq_<версия>_macos-arm64.dmg` | `sandiq-cli_<версия>_macos-arm64.tar.gz` |
+| macOS, Intel | `Sandiq_<версия>_macos-x64.dmg` | `sandiq-cli_<версия>_macos-x64.tar.gz` |
+| Linux x64 | `.AppImage`, `.deb` или `.rpm` (`linux-x64`) | `sandiq-cli_<версия>_linux-x64.tar.gz` |
+| Linux ARM64 | `.AppImage`, `.deb` или `.rpm` (`linux-arm64`) | `sandiq-cli_<версия>_linux-arm64.tar.gz` |
+| Windows x64 | `.msi` или `setup.exe` (`windows-x64`) | `sandiq-cli_<версия>_windows-x64.zip` |
+| Windows ARM64 | `setup.exe` (`windows-arm64`) | `sandiq-cli_<версия>_windows-arm64.zip` |
+| Chrome / Edge | `sandiq-extension_<версия>.zip` (см. «Расширение браузера») | |
+
+**macOS.** Сборки не подписаны сертификатом Apple Developer (у проекта его нет), поэтому при
+первом запуске macOS скажет, что не может проверить разработчика. Перетащите Sandiq в «Программы»
+и снимите карантин:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Sandiq.app
+```
+
+или откройте «Системные настройки → Конфиденциальность и безопасность → Всё равно открыть».
+Touch ID в неподписанной сборке работает в упрощённом режиме (см. «Сборка из исходников на Mac»).
+
+**Windows** — сборки тоже без подписи: SmartScreen попросит «Подробнее → Выполнить в любом случае».
+Расширение браузера на Windows пока не подключается к приложению (нужен named pipe, см. «Дальше»);
+база, синхронизация и CLI работают. Windows и Linux проверяются только сборкой и тестами
+в CI — на настоящих машинах приложение не запускалось.
+
+**Проверка файлов.** У каждой версии есть `SHA256SUMS.txt` и подписанное GitHub свидетельство
+о сборке (build provenance): файл собран из этого репозитория этим workflow, а не подменён.
+
+```bash
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+```
+
+```bash
+gh attestation verify Sandiq_0.3.0_macos-arm64.dmg --repo doossee/sandiq
+```
+
+Как выпустить новую версию: поднять версию в `Cargo.toml`, `app/package.json`,
+`app/src-tauri/tauri.conf.json`, `extension/static/manifest.json`, описать изменения в
+`docs/releases/v<версия>.md`, затем `git tag v<версия> && git push origin v<версия>` —
+`.github/workflows/release.yml` соберёт все платформы и опубликует релиз.
+
 ## Восстановление доступа — прочитайте до переноса паролей
 
 1. **Мастер-пароль на бумаге, дома.** Его потеря — единственное, что нельзя исправить.
@@ -51,7 +97,7 @@ KeePassXC (Mac, Windows, Linux), KeePassDX (Android) и KeePassium (iPhone).
 | Расширение Chrome / Edge (Manifest V3) | `extension/` | готово: 47 юнит-тестов и 16 e2e-тестов в Chromium с настоящим хостом; см. [extension/README.md](extension/README.md) |
 | Библиотека KDBX | `third_party/keepass` | keepass-rs 0.17.0 с небольшими правками, см. [SANDIQ_PATCHES.md](third_party/keepass/SANDIQ_PATCHES.md) |
 
-## Сборка на Mac
+## Сборка из исходников на Mac
 
 Нужны Xcode Command Line Tools (`xcode-select --install`), Rust (`rustup`, 1.89+) и Node.js 20.19+.
 
@@ -197,14 +243,16 @@ cd app && npm ci && npm run preview:design
 
 ## Расширение браузера
 
-ID расширения: `bhlpibdigffbkniamnjlcohffbebnhfo`. Сборка и установка — в
-[extension/README.md](extension/README.md). Коротко:
+ID расширения: `bhlpibdigffbkniamnjlcohffbebnhfo`. Готовое расширение — `sandiq-extension_<версия>.zip`
+в [Releases](https://github.com/doossee/sandiq/releases/latest): распакуйте в постоянную папку, затем
+Chrome → `chrome://extensions` → «Режим разработчика» → «Загрузить распакованное» → эта папка.
+Собрать самому (подробности — в [extension/README.md](extension/README.md)):
 
 ```bash
 cd extension && npm ci && npm run build
 ```
 
-Chrome → `chrome://extensions` → «Режим разработчика» → «Загрузить распакованное» → `extension/dist`.
+и загрузите `extension/dist` тем же способом.
 Затем зарегистрируйте хост: в приложении «Настройки → Браузеры → Зарегистрировать в браузерах»
 или `sandiq browser-host`. В расширении нажмите «Подключить», сверьте 6 цифр с окном Sandiq.
 

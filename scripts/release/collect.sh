@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Collects one platform's release files into a folder with stable names:
+#   Sandiq_<version>_<platform>.<dmg|deb|rpm|AppImage|msi|exe>
+#   sandiq-cli_<version>_<platform>.<tar.gz|zip>   (sandiq + sandiq-native-host)
+# Usage: scripts/release/collect.sh <rust-target> <platform-id> <out-dir>
+set -euo pipefail
+target="$1"
+platform="$2"
+mkdir -p "$3"
+out="$(cd "$3" && pwd)"
+cd "$(dirname "$0")/../.."
+version="$(sed -n 's/^ *"version": "\([^"]*\)".*/\1/p' app/src-tauri/tauri.conf.json | head -1)"
+bundle="target/$target/release/bundle"
+copy() { # <glob> <extension>
+  local f
+  for f in $1; do
+    [ -e "$f" ] || continue
+    cp "$f" "$out/Sandiq_${version}_${platform}.$2"
+    echo "  $f -> Sandiq_${version}_${platform}.$2"
+  done
+}
+copy "$bundle/dmg/*.dmg" dmg
+copy "$bundle/deb/*.deb" deb
+copy "$bundle/rpm/*.rpm" rpm
+copy "$bundle/appimage/*.AppImage" AppImage
+copy "$bundle/msi/*.msi" msi
+copy "$bundle/nsis/*-setup.exe" setup.exe
+
+# command line tools
+ext=""
+case "$target" in *windows*) ext=".exe" ;; esac
+stage="$(mktemp -d)/sandiq-cli_${version}_${platform}"
+mkdir -p "$stage"
+cp "target/$target/release/sandiq$ext" "target/$target/release/sandiq-native-host$ext" "$stage/"
+cp LICENSE NOTICE.md README.md "$stage/"
+(
+  cd "$(dirname "$stage")"
+  name="$(basename "$stage")"
+  if [ -n "$ext" ]; then
+    if command -v 7z >/dev/null; then
+      7z a -tzip "$name.zip" "$name" >/dev/null
+    else
+      pwsh -NoProfile -Command "Compress-Archive -Path '$name' -DestinationPath '$name.zip'"
+    fi
+    mv "$name.zip" "$out/"
+  else
+    tar -czf "$out/$name.tar.gz" "$name"
+  fi
+)
+ls -la "$out"
