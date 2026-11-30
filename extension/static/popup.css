@@ -148,3 +148,14 @@ ul.entries li:hover {
   min-height: 18px;
   margin-top: 8px;
 }
+
+.entry-host {
+  font-size: 11px;
+  color: #b45309;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (prefers-color-scheme: dark) {
+  .entry-host { color: #fbbf24; }
+}

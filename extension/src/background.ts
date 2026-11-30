@@ -46,6 +46,10 @@ const client = new VaultClient({
 
 const pending = new PendingSaves();
 
+// The extension's key pair lives in storage.local: keep it away from content
+// scripts (only the worker and extension pages may read it).
+void chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })?.catch(() => undefined);
+
 // ---------- helpers ----------
 
 function failure(e: unknown): Failure {
@@ -64,8 +68,20 @@ function failure(e: unknown): Failure {
   return { status: 'error', code: 'internal', message: String(e) };
 }
 
-/** URLs of the frame that sent the message and of its tab, from the browser, never from the page. */
-function pageOf(sender: chrome.runtime.MessageSender): { url: string; top_url: string; tabId: number; frameId: number } {
+interface Page {
+  url: string;
+  top_url: string;
+  ancestors: string[];
+  tabId: number;
+  frameId: number;
+}
+
+/**
+ * URLs of the frame that sent the message and of its tab, from the browser,
+ * never from the page. The frame chain comes from our content script
+ * (`location.ancestorOrigins`, which the page cannot change).
+ */
+function pageOf(sender: chrome.runtime.MessageSender, msg?: { ancestors?: unknown }): Page {
   const url = sender.url;
   const top = sender.tab?.url;
   const tabId = sender.tab?.id;
@@ -73,7 +89,26 @@ function pageOf(sender: chrome.runtime.MessageSender): { url: string; top_url: s
     throw new VaultError('bad-request', 'нет адреса страницы');
   }
   if (!/^https?:/i.test(url) || !/^https?:/i.test(top)) throw new VaultError('bad-request', 'страница не http(s)');
-  return { url, top_url: top, tabId, frameId: sender.frameId };
+  // A sandboxed document (CSP sandbox, <iframe sandbox>) has an opaque origin:
+  // it is not the site its URL names.
+  let urlOrigin = '';
+  try {
+    urlOrigin = new URL(url).origin;
+  } catch {
+    /* refused below */
+  }
+  if (sender.origin !== undefined && (sender.origin === 'null' || sender.origin !== urlOrigin)) {
+    throw new VaultError('frame-not-allowed', 'изолированная страница');
+  }
+  const raw = msg?.ancestors;
+  const ancestors = Array.isArray(raw) ? raw.slice(0, 32).map((a) => String(a)) : [];
+  if (sender.frameId !== 0 && !Array.isArray(raw)) throw new VaultError('frame-not-allowed', 'нет цепочки фреймов');
+  return { url, top_url: top, ancestors, tabId, frameId: sender.frameId };
+}
+
+/** The page part of a request to the app. */
+function pageArgs(page: Page): Record<string, unknown> {
+  return { url: page.url, top_url: page.top_url, ancestors: page.ancestors };
 }
 
 function isFromContentScript(sender: chrome.runtime.MessageSender): boolean {
@@ -91,6 +126,7 @@ function entriesOf(reply: any): EntrySummary[] {
     title: String(e.title ?? ''),
     username: String(e.username ?? ''),
     match: String(e.match ?? ''),
+    host: String(e.host ?? ''),
     has_otp: e.has_otp === true,
   }));
 }
@@ -103,6 +139,32 @@ function hostOf(url: string): string {
   }
 }
 
+/** `host[:port]` exactly as in the URL (no www stripping). */
+function exactHost(url: string): string {
+  try {
+    return new URL(url).host.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+// A page could submit forms in a loop to test guesses: at most a few save
+// checks per tab and minute.
+const SAVE_CHECKS_PER_MINUTE = 5;
+const saveChecks = new Map<number, number[]>();
+
+function saveCheckAllowed(tabId: number): boolean {
+  const now = Date.now();
+  const recent = (saveChecks.get(tabId) ?? []).filter((t) => now - t < 60_000);
+  if (recent.length >= SAVE_CHECKS_PER_MINUTE) {
+    saveChecks.set(tabId, recent);
+    return false;
+  }
+  recent.push(now);
+  saveChecks.set(tabId, recent);
+  return true;
+}
+
 function browserName(): string {
   const brands = (navigator as Navigator & { userAgentData?: { brands: { brand: string }[] } }).userAgentData?.brands ?? [];
   const names = brands.map((b) => b.brand);
@@ -111,30 +173,32 @@ function browserName(): string {
   return 'Chromium';
 }
 
-/** Whether `a` and `b` are the same site (the app decides, by the Public Suffix List). */
-async function sameSite(a: string, b: string): Promise<boolean> {
-  const r = await client.request('lookup', { url: a, top_url: b });
+/** Whether the frame may use the vault: same site as the tab, all the way up (the app decides, by the Public Suffix List). */
+async function frameOk(page: Page): Promise<boolean> {
+  const r = await client.request('lookup', pageArgs(page));
   return r.frame_ok === true;
 }
 
 function publicOffer(p: PendingSave, offer: Offer): SaveOffer {
-  return { token: p.token, kind: offer.kind, site: hostOf(p.url), title: offer.title, username: p.username };
+  return { token: p.token, kind: offer.kind, site: exactHost(p.url), title: offer.title, username: p.username };
 }
 
 // ---------- save password ----------
 
-async function onSubmitted(msg: { username: string; password: string }, sender: chrome.runtime.MessageSender) {
-  const page = pageOf(sender);
+async function onSubmitted(msg: { username: string; password: string; ancestors?: string[] }, sender: chrome.runtime.MessageSender) {
+  const page = pageOf(sender, msg);
   const username = String(msg.username ?? '').slice(0, 1024);
   const password = String(msg.password ?? '');
   if (!password || password.length > 4096) return { status: 'ok' };
   if (pending.isDuplicate(page.tabId, page.url, username, password)) return { status: 'ok' };
-  const p = pending.add(page.tabId, { url: page.url, username, password }, async (ps) => {
-    // only forms of the tab's own site (not a foreign frame)
-    if (!(await sameSite(page.url, page.top_url))) return null;
+  // only forms of the tab's own site; checked before anything is replaced, so
+  // a foreign frame cannot cancel the page's own offer
+  if (!(await frameOk(page).catch(() => false))) return { status: 'ok' };
+  if (!saveCheckAllowed(page.tabId)) return { status: 'ok' };
+  const p = pending.add(page.tabId, { url: page.url, topUrl: page.top_url, username, password }, async (ps) => {
     const r = await client.request('save-check', {
+      ...pageArgs(page),
       url: ps.url,
-      top_url: page.top_url,
       username: ps.username,
       password: ps.password,
     });
@@ -157,7 +221,8 @@ async function onSubmitted(msg: { username: string; password: string }, sender: 
 async function showOfferInTab(p: PendingSave, offer: Offer): Promise<void> {
   try {
     const tab = await chrome.tabs.get(p.tabId);
-    if (!tab.url || !(await sameSite(p.url, tab.url))) return;
+    // only while the tab is on the host it was on at submit time
+    if (!tab.url || exactHost(tab.url) !== exactHost(p.topUrl)) return;
     const cmd: ContentCommand = { type: 'show-save-bar', offer: publicOffer(p, offer) };
     await chrome.tabs.sendMessage(p.tabId, cmd, { frameId: 0 });
   } catch {
@@ -172,8 +237,10 @@ async function onPageReady(sender: chrome.runtime.MessageSender): Promise<{ offe
   if (!p) return { offer: null };
   const offer = await p.check;
   if (!offer || pending.get(page.tabId) !== p) return { offer: null };
-  // only on a page of the same site as the form; the tab left the site: forget it
-  if (!(await sameSite(p.url, page.top_url).catch(() => false))) {
+  // only on the host the tab was on at submit time (a page elsewhere, even
+  // on the same site, could have produced the "submit"); the tab left it:
+  // forget it
+  if (exactHost(p.topUrl) !== exactHost(page.top_url)) {
     pending.clear(page.tabId, p.token);
     return { offer: null };
   }
@@ -192,7 +259,7 @@ async function onSaveDecision(msg: { token: string; save: boolean }, sender: chr
   try {
     const offer = await p.check;
     if (!offer) return { status: 'error', code: 'expired' };
-    if (!(await sameSite(p.url, page.top_url))) throw new VaultError('frame-not-allowed');
+    if (exactHost(p.topUrl) !== exactHost(page.top_url)) throw new VaultError('frame-not-allowed');
     const args: Record<string, unknown> = { url: p.url, top_url: page.top_url, username: p.username, password: p.password };
     if (offer.kind === 'changed' && offer.entry) args.entry = offer.entry;
     const r = await client.request('save', args);
@@ -211,8 +278,8 @@ async function onSaveDecision(msg: { token: string; save: boolean }, sender: chr
 async function handleContent(msg: ContentRequest, sender: chrome.runtime.MessageSender): Promise<unknown> {
   switch (msg.type) {
     case 'lookup': {
-      const page = pageOf(sender);
-      const r = await client.request('lookup', { url: page.url, top_url: page.top_url });
+      const page = pageOf(sender, msg);
+      const r = await client.request('lookup', pageArgs(page));
       return {
         status: 'ok',
         entries: r.frame_ok === true ? entriesOf(r) : [],
@@ -221,15 +288,15 @@ async function handleContent(msg: ContentRequest, sender: chrome.runtime.Message
       };
     }
     case 'fill': {
-      const page = pageOf(sender);
-      const args: Record<string, unknown> = { entry: String(msg.entry), url: page.url, top_url: page.top_url };
+      const page = pageOf(sender, msg);
+      const args: Record<string, unknown> = { entry: String(msg.entry), ...pageArgs(page) };
       if (msg.confirmInsecure === true) args.confirm_insecure = true;
       const r = await client.request('fill', args);
       return { status: 'ok', username: String(r.username ?? ''), password: String(r.password ?? '') };
     }
     case 'totp': {
-      const page = pageOf(sender);
-      const args: Record<string, unknown> = { entry: String(msg.entry), url: page.url, top_url: page.top_url };
+      const page = pageOf(sender, msg);
+      const args: Record<string, unknown> = { entry: String(msg.entry), ...pageArgs(page) };
       if (msg.confirmInsecure === true) args.confirm_insecure = true;
       const r = await client.request('totp', args);
       return { status: 'ok', code: String(r.code ?? ''), remaining: Number(r.remaining ?? 0) };
@@ -356,9 +423,13 @@ chrome.commands.onCommand.addListener((name, tab) => {
   void runCommand(name, tab);
 });
 
-chrome.tabs.onRemoved.addListener((tabId) => pending.clear(tabId));
+chrome.tabs.onRemoved.addListener((tabId) => {
+  pending.clear(tabId);
+  saveChecks.delete(tabId);
+});
 
-// For the end-to-end tests (headless Chromium does not deliver keyboard
-// shortcuts): the same path as chrome.commands. Reachable only from the
-// extension's own worker context.
-(globalThis as { sandiqRunCommand?: typeof runCommand }).sandiqRunCommand = runCommand;
+declare const __SANDIQ_E2E__: boolean;
+
+// For the end-to-end tests only (headless Chromium does not deliver keyboard
+// shortcuts): the same path as chrome.commands. Release builds leave it out.
+if (__SANDIQ_E2E__) (globalThis as { sandiqRunCommand?: typeof runCommand }).sandiqRunCommand = runCommand;

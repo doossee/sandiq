@@ -6,7 +6,10 @@ export interface EntrySummary {
   id: string;
   title: string;
   username: string;
+  /** 'exact_host' or 'same_site' (stored for another host of the same site). */
   match: string;
+  /** Host of the stored address that matched. */
+  host: string;
   has_otp: boolean;
 }
 
@@ -42,14 +45,23 @@ export interface SaveOffer {
   username: string;
 }
 
+/**
+ * Origins of the frames between the sender and the tab
+ * (`location.ancestorOrigins`); the app requires all of them to be on the
+ * tab's site.
+ */
+export interface FrameChain {
+  ancestors?: string[];
+}
+
 // content script -> background
 export type ContentRequest =
-  | { type: 'lookup' }
-  | { type: 'fill'; entry: string; confirmInsecure?: boolean }
-  | { type: 'totp'; entry: string; confirmInsecure?: boolean }
+  | ({ type: 'lookup' } & FrameChain)
+  | ({ type: 'fill'; entry: string; confirmInsecure?: boolean } & FrameChain)
+  | ({ type: 'totp'; entry: string; confirmInsecure?: boolean } & FrameChain)
   | { type: 'unlock' }
   | { type: 'status' }
-  | { type: 'submitted'; username: string; password: string }
+  | ({ type: 'submitted'; username: string; password: string } & FrameChain)
   | { type: 'page-ready' }
   | { type: 'save-decision'; token: string; save: boolean };
 

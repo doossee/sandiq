@@ -4,7 +4,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { x25519 } from '@noble/curves/ed25519.js';
 import { VaultClient, VaultError, type PortLike, type StoredState } from '../../src/lib/client.ts';
-import { deriveFromShared, fromB64, fromUtf8, open, seal, toB64, utf8 } from '../../src/lib/crypto.ts';
+import {
+  commitment,
+  fromB64,
+  fromUtf8,
+  open,
+  pairingCodeFromShared,
+  seal,
+  sessionKeyFromShared,
+  toB64,
+  utf8,
+} from '../../src/lib/crypto.ts';
 
 interface FakeOptions {
   approve?: boolean;
@@ -23,12 +33,15 @@ class FakeApp {
   frames: any[] = [];
   opts: FakeOptions;
   connections = 0;
+  pending = new Map<string, { commit: string; nonce: Uint8Array }>();
+  codes: string[] = [];
+  paired = 0;
   constructor(opts: FakeOptions = {}) {
     this.opts = opts;
   }
 
   keyFor(clientPub: Uint8Array) {
-    return deriveFromShared(x25519.getSharedSecret(this.secret, clientPub), clientPub, this.pub);
+    return sessionKeyFromShared(x25519.getSharedSecret(this.secret, clientPub), clientPub, this.pub);
   }
 
   handle(msg: any): any {
@@ -37,17 +50,29 @@ class FakeApp {
     if (this.opts.silent) return undefined;
     switch (msg.type) {
       case 'hello':
-        return { type: 'hello', v: 1, app_pub: toB64(this.pub) };
+        return { type: 'hello', v: 2, app_pub: toB64(this.pub) };
       case 'pair': {
+        if (this.opts.locked) return { type: 'error', error: 'locked' };
+        const nonce = crypto.getRandomValues(new Uint8Array(32));
+        this.pending.set(msg.client_pub, { commit: msg.commit, nonce });
+        return { type: 'pair-nonce', nonce: toB64(nonce) };
+      }
+      case 'pair-reveal': {
+        const p = this.pending.get(msg.client_pub);
+        this.pending.delete(msg.client_pub);
+        const cp = fromB64(msg.client_pub);
+        const cn = fromB64(msg.nonce);
+        if (!p || toB64(commitment(cp, cn)) !== p.commit) return { type: 'pair-result', ok: false, error: 'commitment' };
+        this.codes.push(pairingCodeFromShared(x25519.getSharedSecret(this.secret, cp), cp, this.pub, cn, p.nonce));
         if (!this.opts.approve) return { type: 'pair-result', ok: false };
-        const id = `c${this.clients.size + 1}`;
-        this.clients.set(id, fromB64(msg.client_pub));
+        const id = `c${++this.paired}`;
+        this.clients.set(id, cp);
         return { type: 'pair-result', ok: true, client_id: id };
       }
       case 'msg': {
         const cp = this.clients.get(msg.client_id);
         if (!cp) return { type: 'error', error: 'not-paired' };
-        const { key } = this.keyFor(cp);
+        const key = this.keyFor(cp);
         const req = JSON.parse(fromUtf8(open(key, msg.client_id, 'e2a', msg.nonce, msg.data)));
         this.requests.push(req);
         let body = this.opts.onRequest?.(req);
@@ -56,7 +81,8 @@ class FakeApp {
         }
         if (body === null) return undefined;
         const reply = { ...body, id: req.id };
-        return { type: 'msg', client_id: msg.client_id, ...seal(key, msg.client_id, 'a2e', utf8(JSON.stringify(reply))) };
+        // bound to the request's nonce
+        return { type: 'msg', client_id: msg.client_id, ...seal(key, msg.client_id, 'a2e', utf8(JSON.stringify(reply)), msg.nonce) };
       }
       default:
         return { type: 'error', error: 'bad-request' };
@@ -124,11 +150,42 @@ test('pairing computes the code locally and stores only keys and ids', async () 
   const saved = mem.get()!;
   assert.deepEqual(Object.keys(saved).sort(), ['appPub', 'clientId', 'pub', 'secret']);
   assert.equal(saved.appPub, toB64(app.pub));
-  assert.equal(h.code, app.keyFor(fromB64(saved.pub)).code, 'app and extension show the same code');
+  assert.deepEqual(app.codes, [h.code], 'app and extension show the same code');
   const pair = app.frames.find((f) => f.type === 'pair');
   assert.equal(pair.name, 'Chrome');
   assert.equal(pair.client_pub, saved.pub);
+  assert.equal(typeof pair.commit, 'string');
+  assert.equal(pair.nonce, undefined, 'the nonce is revealed only after the app answered');
+  const reveal = app.frames.find((f) => f.type === 'pair-reveal');
+  assert.equal(toB64(commitment(fromB64(saved.pub), fromB64(reveal.nonce))), pair.commit);
   assert.equal(c.currentPairing(), null);
+});
+
+test('pairing while the vault is locked is refused', async () => {
+  const app = new FakeApp({ approve: true, locked: true });
+  const c = new VaultClient({ connect: () => app.port(), store: memoryStore().store });
+  await assert.rejects(c.startPairing('Chrome'), (e: VaultError) => e.code === 'locked');
+  assert.equal(c.currentPairing(), null);
+});
+
+test('a recorded reply cannot answer a later request (audit M4)', async () => {
+  const app = new FakeApp({ approve: true, onRequest: (r) => (r.cmd === 'fill' ? { ok: true, password: 'bank-password' } : undefined) });
+  const { mem } = await pairedClient(app);
+  // a relay between extension and app records the reply to a fill...
+  let recorded: any = null;
+  const orig = app.handle.bind(app);
+  app.handle = (m: any) => {
+    const r = orig(m);
+    if (m.type === 'msg' && !recorded) recorded = r;
+    else if (m.type === 'msg' && recorded) return recorded;
+    return r;
+  };
+  const first = new VaultClient({ connect: () => app.port(), store: mem.store });
+  assert.equal((await first.request('fill', { url: 'https://bank.example/' })).password, 'bank-password');
+  first.close();
+  // ...and after a worker restart (request ids start at 1 again) replays it
+  const second = new VaultClient({ connect: () => app.port(), store: mem.store });
+  await assert.rejects(second.request('fill', { url: 'https://forum.example/' }), (e: VaultError) => e.code === 'bad-reply');
 });
 
 test('refused pairing leaves the client unpaired', async () => {
@@ -170,14 +227,18 @@ test('app errors become VaultError codes', async () => {
   await assert.rejects(c.request('fill', {}), (e: VaultError) => e.code === 'url-mismatch');
 });
 
-test('not-paired from the app forgets the pairing', async () => {
+test('not-paired from the app is reported; an unauthenticated answer deletes nothing', async () => {
   const app = new FakeApp({ approve: true });
   const { c, mem } = await pairedClient(app);
+  const before = mem.get()!.clientId;
   app.clients.clear(); // e.g. removed in the app's settings
   await assert.rejects(c.request('status'), (e: VaultError) => e.code === 'not-paired');
-  assert.equal(mem.get()!.clientId, undefined);
-  assert.ok(mem.get()!.secret, 'own key pair is kept');
+  assert.equal(mem.get()!.clientId, before, 'the stored pairing stays until a new one replaces it');
   assert.deepEqual(await c.connectionState(), { state: 'not-paired' });
+  // pairing again replaces it
+  assert.equal(await (await c.startPairing('again')).done, true);
+  assert.notEqual(mem.get()!.clientId, before);
+  assert.deepEqual(await c.connectionState(), { state: 'unlocked' });
 });
 
 test('a different app key invalidates the pairing (pinned app_pub)', async () => {
@@ -192,7 +253,7 @@ test('a different app key invalidates the pairing (pinned app_pub)', async () =>
   c.close();
   await assert.rejects(c.request('status'), (e: VaultError) => e.code === 'not-paired');
   assert.equal(impostor.requests.length, 0, 'nothing is sent to an app with another key');
-  assert.equal(mem.get()!.clientId, undefined);
+  assert.equal(mem.get()!.appPub, toB64(app.pub), 'the pinned key is not replaced by an unauthenticated hello');
 });
 
 test('app not running, missing host, timeout', async () => {

@@ -55,7 +55,6 @@ describe('interop with sandiq-bridge-dev', { skip: SKIP }, () => {
     const m = await srv.waitFor(/PAIRING (.+) CODE (\d{6})/, 10_000, mark);
     assert.equal(m[1], 'Chrome');
     assert.equal(m[2], h.code);
-    assert.equal(h.code, '800393', 'known answer for the fixed keys');
     assert.equal(st.get()!.appPub, toB64(publicKeyOf(APP_SECRET)));
   });
 
@@ -79,7 +78,7 @@ describe('interop with sandiq-bridge-dev', { skip: SKIP }, () => {
     const g = await client.request('lookup', { url: 'https://accounts.google.com/signin', top_url: 'https://accounts.google.com/signin' });
     assert.deepEqual(g.entries.map((e: any) => e.title), ['Google']);
     const l = await client.request('lookup', { url: 'https://app.example.uz/login', top_url: 'https://app.example.uz/login' });
-    assert.deepEqual(l.entries.map((e: any) => [e.title, e.match]), [['Example', 'same_site']]);
+    assert.deepEqual(l.entries.map((e: any) => [e.title, e.match, e.host]), [['Example', 'same_site', 'example.uz']]);
   });
 
   test('lookalike domains, foreign frames and http are handled by the app', async () => {
@@ -163,9 +162,9 @@ describe('interop with sandiq-bridge-dev', { skip: SKIP }, () => {
     // replay the last request frame the client sent, byte for byte
     const { connect } = await import('node:net');
     const { encodeFrame, frameReader } = await import('../helpers/socket-port.ts');
-    const { deriveSession, seal, utf8, open, fromUtf8 } = await import('../../src/lib/crypto.ts');
+    const { sessionKey, seal, utf8, open, fromUtf8 } = await import('../../src/lib/crypto.ts');
     const s = st.get()!;
-    const { key } = deriveSession(fromB64(s.secret), fromB64(s.appPub!));
+    const key = sessionKey(fromB64(s.secret), fromB64(s.appPub!));
     const env = { type: 'msg', client_id: s.clientId, ...seal(key, s.clientId!, 'e2a', utf8(JSON.stringify({ id: 1, ts: Date.now(), cmd: 'status' }))) };
     const sock = connect(srv.socket);
     const replies: any[] = [];
@@ -174,7 +173,7 @@ describe('interop with sandiq-bridge-dev', { skip: SKIP }, () => {
     sock.write(encodeFrame(env));
     while (replies.length < 2) await new Promise((r) => setTimeout(r, 20));
     sock.destroy();
-    const plain = replies.map((r) => JSON.parse(fromUtf8(open(key, s.clientId!, 'a2e', r.nonce, r.data))));
+    const plain = replies.map((r) => JSON.parse(fromUtf8(open(key, s.clientId!, 'a2e', r.nonce, r.data, env.nonce))));
     assert.equal(plain[0].ok, true);
     assert.equal(plain[1].error, 'replay');
   });

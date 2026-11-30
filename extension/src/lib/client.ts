@@ -2,18 +2,21 @@
 // hello, pairing, encrypted requests over one Native Messaging port.
 // Transport-agnostic so the same code runs against the real app in tests.
 import {
-  deriveSession,
+  commitment,
   fromB64,
   fromUtf8,
   generateKeyPair,
   key32FromB64,
   open,
+  pairingCode,
+  randomNonce32,
   seal,
+  sessionKey,
   toB64,
   utf8,
 } from './crypto.ts';
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const REQUEST_TIMEOUT_MS = 15_000;
 export const PAIR_TIMEOUT_MS = 180_000;
 
@@ -81,6 +84,8 @@ export interface ClientOptions {
 
 interface Inflight {
   id?: number;
+  /** Nonce of an encrypted request: its reply is bound to it. */
+  nonce?: string;
   resolve: (v: any) => void;
   reject: (e: Error) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -138,14 +143,6 @@ export class VaultClient {
     return this.statePromise;
   }
 
-  private async forgetPairing(): Promise<void> {
-    const s = await this.state();
-    delete s.clientId;
-    delete s.appPub;
-    this.session = null;
-    await this.opts.store.save(s);
-  }
-
   async isPaired(): Promise<boolean> {
     return Boolean((await this.state()).clientId);
   }
@@ -196,30 +193,36 @@ export class VaultClient {
 
   /**
    * The app answers frames strictly in order on a connection, so plain replies
-   * (hello, pair-result, error) belong to the oldest request in flight;
-   * encrypted replies are matched by their `id`.
+   * (hello, pair-result, error) belong to the oldest request in flight.
+   * An encrypted reply is bound to its request's nonce: it opens only for
+   * that request, so a recorded reply cannot answer a later one.
    */
   private dispatch(msg: any): void {
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'msg') {
-      let reply: any;
-      try {
-        if (!this.session) throw new Error('no session');
-        const plain = open(this.session.key, this.session.clientId, 'a2e', String(msg.nonce), String(msg.data));
-        reply = JSON.parse(fromUtf8(plain));
-        plain.fill(0);
-      } catch {
-        const head = this.inflight.shift();
-        if (head) {
-          clearTimeout(head.timer);
-          head.reject(new VaultError('bad-reply', 'не удалось расшифровать ответ'));
+      const session = this.session;
+      for (const f of this.inflight) {
+        if (f.nonce === undefined || !session) continue;
+        let reply: any;
+        try {
+          const plain = open(session.key, session.clientId, 'a2e', String(msg.nonce), String(msg.data), f.nonce);
+          reply = JSON.parse(fromUtf8(plain));
+          plain.fill(0);
+        } catch {
+          continue;
         }
+        if (reply?.id !== f.id) continue;
+        this.inflight.splice(this.inflight.indexOf(f), 1);
+        this.settle(f, reply);
         return;
       }
-      const idx = this.inflight.findIndex((f) => f.id !== undefined && f.id === reply?.id);
-      if (idx < 0) return;
-      const [f] = this.inflight.splice(idx, 1);
-      this.settle(f!, reply);
+      // nothing it answers: the stream is out of step
+      const head = this.inflight.find((f) => f.nonce !== undefined);
+      if (head) {
+        this.inflight.splice(this.inflight.indexOf(head), 1);
+        clearTimeout(head.timer);
+        head.reject(new VaultError('bad-reply', 'не удалось расшифровать ответ'));
+      }
     } else if (msg.type === 'app-not-running') {
       // the host exits after this answer; do not send anything more on this port
       const port = this.port;
@@ -237,7 +240,7 @@ export class VaultClient {
     }
   }
 
-  private send(msg: object, timeoutMs: number, id?: number): Promise<any> {
+  private send(msg: object, timeoutMs: number, id?: number, nonce?: string): Promise<any> {
     return new Promise((resolve, reject) => {
       let port: PortLike;
       try {
@@ -248,6 +251,7 @@ export class VaultClient {
       }
       const f: Inflight = {
         id,
+        nonce,
         resolve,
         reject,
         timer: setTimeout(() => {
@@ -294,15 +298,29 @@ export class VaultClient {
   }
 
   /**
-   * Computes the 6-digit code locally, then sends `pair`. `done` resolves when
-   * the user confirms (true) or refuses (false) in the app.
+   * Pairing (docs/browser-protocol.md): commit to a random nonce, get the
+   * app's nonce, compute the 6-digit code, then reveal the nonce. `done`
+   * resolves when the user confirms (true) or refuses (false) in the app.
    */
   async startPairing(name: string): Promise<PairingHandle> {
     if (this.pairing) return this.pairing;
     const st = await this.state();
     const appPub = await this.appPub();
-    const { code } = deriveSession(fromB64(st.secret), appPub);
-    const done = this.send({ type: 'pair', client_pub: st.pub, name }, this.opts.pairTimeoutMs).then(async (r) => {
+    const nonce = randomNonce32();
+    const commit = commitment(fromB64(st.pub), nonce);
+    const r1 = await this.send(
+      { type: 'pair', client_pub: st.pub, commit: toB64(commit), name },
+      this.opts.requestTimeoutMs,
+    );
+    if (r1?.type === 'error') throw new VaultError(r1.error || 'bad-request');
+    if (r1?.type !== 'pair-nonce' || typeof r1.nonce !== 'string') {
+      throw new VaultError('bad-reply', 'неожиданный ответ на pair');
+    }
+    const appNonce = fromB64(r1.nonce);
+    if (appNonce.length !== 32) throw new VaultError('bad-reply', 'nonce');
+    const code = pairingCode(fromB64(st.secret), appPub, nonce, appNonce);
+    const reveal = { type: 'pair-reveal', client_pub: st.pub, nonce: toB64(nonce) };
+    const done = this.send(reveal, this.opts.pairTimeoutMs).then(async (r) => {
       if (r?.type === 'pair-result' && r.ok === true && typeof r.client_id === 'string' && r.client_id) {
         st.clientId = r.client_id;
         st.appPub = toB64(appPub);
@@ -333,13 +351,13 @@ export class VaultClient {
     if (!st.clientId) throw new VaultError('not-paired');
     const appPub = await this.appPub();
     if (st.appPub && st.appPub !== toB64(appPub)) {
-      // a different app key: the old pairing cannot be valid any more
-      await this.forgetPairing();
+      // A different app key: this pairing does not work with it. The stored
+      // pairing is kept (an unauthenticated answer must not delete it); a new
+      // pairing replaces it.
       throw new VaultError('not-paired', 'ключ приложения изменился');
     }
     if (!this.session || this.session.clientId !== st.clientId) {
-      const { key } = deriveSession(fromB64(st.secret), appPub);
-      this.session = { clientId: st.clientId, key };
+      this.session = { clientId: st.clientId, key: sessionKey(fromB64(st.secret), appPub) };
     }
     const id = this.nextId++;
     const body = { ...args, id, ts: this.opts.now(), cmd };
@@ -348,12 +366,10 @@ export class VaultClient {
       { type: 'msg', client_id: this.session.clientId, nonce, data },
       timeoutMs ?? this.opts.requestTimeoutMs,
       id,
+      nonce,
     );
     if (reply?.type === 'error') {
-      if (reply.error === 'not-paired') {
-        await this.forgetPairing();
-        throw new VaultError('not-paired');
-      }
+      // plain (unauthenticated) answers only report; they change nothing stored
       throw new VaultError(reply.error || 'bad-request');
     }
     if (reply?.ok !== true) {

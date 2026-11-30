@@ -173,7 +173,15 @@ pub fn refresh_tray(app: &AppHandle) {
 
 pub fn run() {
     let paths = Paths::from_env().expect("data directory");
-    let _ = paths.ensure_home();
+    // the data folder must exist and be private (mode 700): the browser
+    // socket is created inside it before its own mode can be set
+    let home_ok = match paths.ensure_home() {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("Sandiq: cannot prepare {}: {e}", paths.home.display());
+            false
+        }
+    };
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
@@ -206,6 +214,11 @@ pub fn run() {
             });
             let core = Core::new(paths.clone(), emit);
             app.manage(core.clone());
+            // An expired Touch ID key (older than the allowed days, or stored
+            // before this boot) is deleted now, not on the next Touch ID try.
+            if core.quick_unlock_state().is_some() && !core.quick_unlock_usable() {
+                let _ = core.set_quick_unlock(false, None);
+            }
 
             // sync scheduler
             let (tx, rx) = std::sync::mpsc::channel();
@@ -236,7 +249,7 @@ pub fn run() {
                 app: handle.clone(),
             });
             match sandiq_bridge::Bridge::new(&sandiq_bridge::bridge_dir(&paths.home), backend) {
-                Ok(bridge) => {
+                Ok(bridge) if home_ok => {
                     let bridge = Arc::new(bridge);
                     #[cfg(unix)]
                     if let Err(e) = sandiq_bridge::serve_unix(bridge.clone(), &sandiq_bridge::socket_path(&paths.home)) {
@@ -244,7 +257,7 @@ pub fn run() {
                     }
                     app.manage(bridge);
                 }
-                Err(_) => sandiq_core::config::log_event(&paths, "bridge init failed"),
+                _ => sandiq_core::config::log_event(&paths, "bridge init failed"),
             }
 
             build_tray(&handle)?;

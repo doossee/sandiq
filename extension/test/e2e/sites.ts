@@ -80,6 +80,42 @@ const ROUTES: Record<string, Handler> = {
     ),
   }),
   'app.example.uz GET /login': () => ({ html: EXAMPLE_LOGIN }),
+  // Attacks from a sibling subdomain (security audit H1, M2).
+  // 1. Clickjacking: once the extension's UI is in the page, cover it with a
+  //    decoy that lets clicks through, and try to restyle its host.
+  'evil.example.uz GET /overlay': () => ({
+    html: EXAMPLE_LOGIN.replace(
+      '</body>',
+      `<script>
+        setTimeout(() => {
+          const host = document.querySelector('sandiq-extension-ui');
+          if (host) host.setAttribute('style', 'opacity: 0 !important');
+          const decoy = document.createElement('div');
+          decoy.id = 'decoy';
+          decoy.textContent = 'Click the sparkles to win!';
+          decoy.style.cssText = 'position:fixed;inset:0;background:#fff;z-index:2147483647;pointer-events:none';
+          document.documentElement.appendChild(decoy);
+          window.__attacked = true;
+        }, 800);
+      </script></body>`,
+    ),
+  }),
+  // 2. Password-guess oracle: submit a guess without any user action.
+  'evil.example.uz GET /autosubmit': () => ({
+    html: EXAMPLE_LOGIN.replace(
+      '</body>',
+      `<script>
+        const f = document.querySelector('form');
+        f.addEventListener('submit', (e) => e.preventDefault());
+        setTimeout(() => {
+          document.getElementById('login').value = 'admin';
+          document.getElementById('password').value = 'example-pass-1';
+          f.requestSubmit();
+          window.__submitted = true;
+        }, 800);
+      </script></body>`,
+    ),
+  }),
   'example.uz.evil.com GET /login': () => ({ html: EXAMPLE_LOGIN }),
   'evil.com GET /': () => ({
     html: page('Evil', `<h1>Totally legit page</h1><iframe id="victim" src="https://app.example.uz/login"></iframe>`),

@@ -3,6 +3,7 @@
 //
 //   node scripts/build.mjs            production build
 //   node scripts/build.mjs --watch    rebuild on change
+//   node scripts/build.mjs --e2e      build for the end-to-end tests
 import * as esbuild from 'esbuild';
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -12,6 +13,8 @@ import { iconPng } from './icon.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist');
 const watch = process.argv.includes('--watch');
+// --e2e keeps a test hook in the worker (see background.ts); never for release
+const e2e = process.argv.includes('--e2e');
 
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(path.join(dist, 'icons'), { recursive: true });
@@ -37,6 +40,7 @@ const options = {
   platform: 'browser',
   charset: 'utf8',
   legalComments: 'inline',
+  define: { __SANDIQ_E2E__: e2e ? 'true' : 'false' },
   sourcemap: false,
   minify: false,
   logLevel: 'info',

@@ -67,20 +67,12 @@ pub fn install(host_path: &Path, extension_ids: &[&str]) -> std::io::Result<Vec<
     Ok(written)
 }
 
-/// Finds the host binary: next to the running executable (inside Sandiq.app it
-/// is bundled there), then in the usual install locations.
+/// Finds the host binary bundled next to the running executable (inside
+/// Sandiq.app, the .deb/.rpm/AppImage). Only that one is registered: a binary
+/// from a shared folder such as /usr/local/bin could be someone else's.
 pub fn find_host_binary() -> Option<PathBuf> {
     let name = if cfg!(windows) { "sandiq-native-host.exe" } else { "sandiq-native-host" };
-    let mut candidates = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join(name));
-        }
-    }
-    candidates.push(PathBuf::from("/usr/local/bin").join(name));
-    candidates.push(PathBuf::from("/opt/homebrew/bin").join(name));
-    if let Some(home) = dirs_home() {
-        candidates.push(home.join(".cargo/bin").join(name));
-    }
-    candidates.into_iter().find(|p| p.is_file())
+    let exe = std::env::current_exe().ok()?;
+    let candidate = exe.parent()?.join(name);
+    candidate.is_file().then_some(candidate)
 }

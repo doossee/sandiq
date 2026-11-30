@@ -12,6 +12,8 @@ export interface PendingSave {
   tabId: number;
   /** URL of the frame the form was submitted in. */
   url: string;
+  /** URL of the tab at submit time: the offer is shown only on this host. */
+  topUrl: string;
   username: string;
   password: string;
   createdAt: number;
@@ -64,7 +66,7 @@ export class PendingSaves {
 
   add(
     tabId: number,
-    data: { url: string; username: string; password: string },
+    data: { url: string; topUrl?: string; username: string; password: string },
     check: (p: PendingSave) => Promise<Offer | null>,
   ): PendingSave {
     this.clear(tabId);
@@ -72,6 +74,7 @@ export class PendingSaves {
       token: randomToken(),
       tabId,
       url: data.url,
+      topUrl: data.topUrl ?? data.url,
       username: data.username,
       password: data.password,
       createdAt: this.now(),

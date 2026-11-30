@@ -154,7 +154,14 @@ function entryRow(e: EntrySummary, id: number): HTMLElement {
   return h(
     'li',
     { 'data-entry': e.id },
-    h('div', { class: 'entry-text' }, h('div', { class: 'entry-title' }, e.title || '(без названия)'), h('div', { class: 'entry-user' }, e.username || '—')),
+    h(
+      'div',
+      { class: 'entry-text' },
+      h('div', { class: 'entry-title' }, e.title || '(без названия)'),
+      h('div', { class: 'entry-user' }, e.username || '—'),
+      // saved for another host of the same site: say which
+      ...(e.match !== 'exact_host' && e.host ? [h('div', { class: 'entry-host' }, `сохранено для ${e.host}`)] : []),
+    ),
     actions,
   );
 }

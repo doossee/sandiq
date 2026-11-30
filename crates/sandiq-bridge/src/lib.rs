@@ -9,7 +9,7 @@ use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use keepass::db::EntryId;
@@ -24,8 +24,15 @@ use zeroize::Zeroizing;
 
 pub use crypto::AppKeys;
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 const MAX_AGE_MS: i64 = 60_000;
+/// How long a started pairing waits for the extension's reveal.
+const PAIR_TTL: Duration = Duration::from_secs(180);
+/// Pairings started but not finished, at most (a local process could spam).
+const MAX_PENDING_PAIRS: usize = 8;
+/// Simultaneous socket connections (one per browser profile is normal).
+#[cfg(unix)]
+const MAX_CONNECTIONS: usize = 16;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -54,6 +61,10 @@ pub struct Pairing {
     pub client_pub: String,
     pub name: String,
     pub created: String,
+    /// Protocol version the pairing was made with. Pairings from version 1
+    /// (no commitment, so a relay could fake the code) are not accepted.
+    #[serde(default)]
+    pub protocol: u32,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -101,8 +112,9 @@ impl Pairings {
         self.file.clients.push(Pairing {
             client_id: client_id.clone(),
             client_pub: client_pub.to_string(),
-            name: name.chars().take(64).collect(),
+            name: clean_name(name),
             created: chrono_now(),
+            protocol: PROTOCOL_VERSION,
         });
         self.save()?;
         Ok(client_id)
@@ -111,6 +123,22 @@ impl Pairings {
     pub fn remove(&mut self, client_id: &str) -> Result<(), Error> {
         self.file.clients.retain(|p| p.client_id != client_id);
         self.save()
+    }
+}
+
+/// A browser name fit for a dialog: no control or formatting characters, at
+/// most 40 characters.
+pub fn clean_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(*c as u32, 0x200B..=0x200F | 0x202A..=0x202E | 0x2066..=0x2069 | 0xFEFF))
+        .take(40)
+        .collect();
+    let cleaned = cleaned.trim().to_string();
+    if cleaned.is_empty() {
+        "Браузер".to_string()
+    } else {
+        cleaned
     }
 }
 
@@ -126,12 +154,25 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// A pairing between `pair` and `pair-reveal`.
+struct PendingPair {
+    client_pub: [u8; 32],
+    commit: [u8; 32],
+    app_nonce: [u8; 32],
+    name: String,
+    started: Instant,
+}
+
 pub struct Bridge {
     keys: AppKeys,
     pairings: Mutex<Pairings>,
     backend: Arc<dyn Backend>,
     seen_nonces: Mutex<VecDeque<(i64, String)>>,
     session_keys: Mutex<HashMap<String, Zeroizing<[u8; 32]>>>,
+    pending_pairs: Mutex<Vec<PendingPair>>,
+    /// One pairing dialog at a time: a second request waits instead of
+    /// replacing the dialog the user is about to confirm.
+    pair_dialog: Mutex<()>,
 }
 
 /// Where the bridge keeps its files inside the Sandiq folder.
@@ -154,6 +195,8 @@ impl Bridge {
             backend,
             seen_nonces: Mutex::new(VecDeque::new()),
             session_keys: Mutex::new(HashMap::new()),
+            pending_pairs: Mutex::new(Vec::new()),
+            pair_dialog: Mutex::new(()),
         })
     }
 
@@ -182,27 +225,91 @@ impl Bridge {
                 "v": PROTOCOL_VERSION,
                 "app_pub": self.keys.public_b64(),
             }),
-            Some("pair") => self.pair(msg),
+            Some("pair") => self.pair_start(msg),
+            Some("pair-reveal") => self.pair_reveal(msg),
             Some("msg") => self.encrypted(msg),
             _ => json!({"type": "error", "error": "bad-request"}),
         }
     }
 
-    fn pair(&self, msg: &Value) -> Value {
-        let Some(client_pub_b64) = msg.get("client_pub").and_then(Value::as_str) else {
-            return json!({"type": "error", "error": "bad-request"});
+    /// Pairing, step 1: the extension sends its key and a commitment to its
+    /// nonce; the app answers with its own fresh nonce.
+    fn pair_start(&self, msg: &Value) -> Value {
+        let bad = json!({"type": "error", "error": "bad-request"});
+        let (Some(client_pub), Some(commit)) = (
+            msg.get("client_pub").and_then(Value::as_str).and_then(|k| crypto::decode_key(k).ok()),
+            msg.get("commit").and_then(Value::as_str).and_then(|k| crypto::decode_key(k).ok()),
+        ) else {
+            return bad;
         };
-        let name = msg.get("name").and_then(Value::as_str).unwrap_or("Браузер");
-        let Ok(client_pub) = crypto::decode_key(client_pub_b64) else {
-            return json!({"type": "error", "error": "bad-request"});
+        if self.keys.shared(&client_pub).is_err() {
+            return bad;
+        }
+        if self.backend.is_locked() {
+            // a browser is connected only by someone who can unlock the vault
+            self.backend.request_unlock();
+            return json!({"type": "error", "error": "locked"});
+        }
+        let name = clean_name(msg.get("name").and_then(Value::as_str).unwrap_or_default());
+        let app_nonce = crypto::random32();
+        let mut pending = self.pending_pairs.lock().unwrap();
+        pending.retain(|p| p.started.elapsed() < PAIR_TTL && p.client_pub != client_pub);
+        if pending.len() >= MAX_PENDING_PAIRS {
+            pending.remove(0);
+        }
+        pending.push(PendingPair {
+            client_pub,
+            commit,
+            app_nonce,
+            name,
+            started: Instant::now(),
+        });
+        json!({"type": "pair-nonce", "nonce": crypto::encode(&app_nonce)})
+    }
+
+    /// Pairing, step 2: the extension reveals its nonce; both sides now show
+    /// the same code and the user confirms it in the app.
+    fn pair_reveal(&self, msg: &Value) -> Value {
+        let bad = json!({"type": "error", "error": "bad-request"});
+        let (Some(client_pub), Some(client_nonce)) = (
+            msg.get("client_pub").and_then(Value::as_str).and_then(|k| crypto::decode_key(k).ok()),
+            msg.get("nonce").and_then(Value::as_str).and_then(|k| crypto::decode_key(k).ok()),
+        ) else {
+            return bad;
         };
-        let Ok((_, code)) = self.keys.derive(&client_pub) else {
-            return json!({"type": "error", "error": "bad-request"});
+        let pending = {
+            let mut all = self.pending_pairs.lock().unwrap();
+            let i = all.iter().position(|p| p.client_pub == client_pub);
+            i.map(|i| all.remove(i))
         };
-        if !self.backend.confirm_pairing(name, &code) {
+        let Some(p) = pending.filter(|p| p.started.elapsed() < PAIR_TTL) else {
+            return json!({"type": "pair-result", "ok": false, "error": "expired"});
+        };
+        if crypto::commitment(&client_pub, &client_nonce) != p.commit {
+            return json!({"type": "pair-result", "ok": false, "error": "commitment"});
+        }
+        let Ok(shared) = self.keys.shared(&client_pub) else {
+            return bad;
+        };
+        let code = crypto::pairing_code(&shared, &client_pub, self.keys.public.as_bytes(), &client_nonce, &p.app_nonce);
+        drop(shared);
+        let approved = {
+            let _one_dialog = self.pair_dialog.lock().unwrap_or_else(|e| e.into_inner());
+            !self.backend.is_locked() && self.backend.confirm_pairing(&p.name, &code)
+        };
+        if !approved {
             return json!({"type": "pair-result", "ok": false});
         }
-        match self.pairings.lock().unwrap().add(client_pub_b64, name) {
+        let client_pub_b64 = crypto::encode(&client_pub);
+        let added = {
+            let mut pairings = self.pairings.lock().unwrap();
+            let r = pairings.add(&client_pub_b64, &p.name);
+            let live: Vec<String> = pairings.list().iter().map(|p| p.client_id.clone()).collect();
+            // a browser that paired again gets a new id; the old one stops working
+            self.session_keys.lock().unwrap().retain(|id, _| live.contains(id));
+            r
+        };
+        match added {
             Ok(client_id) => json!({"type": "pair-result", "ok": true, "client_id": client_id}),
             Err(_) => json!({"type": "pair-result", "ok": false}),
         }
@@ -213,8 +320,11 @@ impl Bridge {
             return Some(k.clone());
         }
         let pairing = self.pairings.lock().unwrap().get(client_id).cloned()?;
+        if pairing.protocol < PROTOCOL_VERSION {
+            return None;
+        }
         let client_pub = crypto::decode_key(&pairing.client_pub).ok()?;
-        let (key, _) = self.keys.derive(&client_pub).ok()?;
+        let key = self.keys.session_key(&client_pub).ok()?;
         self.session_keys
             .lock()
             .unwrap()
@@ -246,7 +356,7 @@ impl Bridge {
         let Some(key) = self.key_for(client_id) else {
             return json!({"type": "error", "error": "not-paired"});
         };
-        let Ok(plain) = crypto::open(&key, client_id, "e2a", nonce, data) else {
+        let Ok(plain) = crypto::open(&key, client_id, "e2a", "", nonce, data) else {
             return json!({"type": "error", "error": "bad-request"});
         };
         let request: Value = match serde_json::from_slice(&plain) {
@@ -273,8 +383,10 @@ impl Bridge {
                 }
             }
         }
-        let (nonce, data) = crypto::seal(&key, client_id, "a2e", &plaintext);
-        json!({"type": "msg", "client_id": client_id, "nonce": nonce, "data": data})
+        // the reply is bound to this request: it cannot be passed off as the
+        // answer to another one
+        let (reply_nonce, data) = crypto::seal(&key, client_id, "a2e", nonce, &plaintext);
+        json!({"type": "msg", "client_id": client_id, "nonce": reply_nonce, "data": data})
     }
 
     fn command(&self, req: &Value) -> Value {
@@ -311,12 +423,27 @@ fn str_arg<'a>(req: &'a Value, name: &str) -> Option<&'a str> {
     req.get(name).and_then(Value::as_str)
 }
 
-/// Checks that entry `id` may be used on `url` inside tab `top_url`.
-fn check_entry_for_page(vault: &Vault, id: EntryId, url: &str, top_url: &str, confirm_insecure: bool) -> Result<(), Value> {
+/// The page a request is about: the frame, its tab and the origins of the
+/// frames in between (`location.ancestorOrigins`).
+struct Page<'a> {
+    url: &'a str,
+    top_url: &'a str,
+    ancestors: Vec<String>,
+}
+
+impl Page<'_> {
+    fn frame_ok(&self) -> bool {
+        urlmatch::frame_chain_allowed(self.top_url, self.url, &self.ancestors)
+    }
+}
+
+/// Checks that entry `id` may be used on the page.
+fn check_entry_for_page(vault: &Vault, id: EntryId, page: &Page, confirm_insecure: bool) -> Result<(), Value> {
+    let url = page.url;
     if model::entry_in_trash(vault.db(), id) {
         return Err(err("not-found", "запись не найдена"));
     }
-    if !urlmatch::frame_allowed(top_url, url) {
+    if !page.frame_ok() {
         return Err(err("frame-not-allowed", "фрейм другого сайта"));
     }
     if urlmatch::is_insecure(url) && !confirm_insecure {
@@ -328,21 +455,36 @@ fn check_entry_for_page(vault: &Vault, id: EntryId, url: &str, top_url: &str, co
     Ok(())
 }
 
+fn exact_matches(vault: &Vault, url: &str) -> Vec<urlmatch::UrlMatch> {
+    urlmatch::entries_for_page(vault.db(), url)
+        .into_iter()
+        .filter(|m| m.kind == urlmatch::MatchKind::ExactHost)
+        .collect()
+}
+
 /// Returns (reply, whether the vault was changed).
 fn vault_command(vault: &mut Vault, cmd: &str, req: &Value) -> (Value, bool) {
     let (Some(url), Some(top_url)) = (str_arg(req, "url"), str_arg(req, "top_url")) else {
         // both are required: without top_url the frame check could not be done
         return (err("bad-request", "нужны url и top_url"), false);
     };
+    let ancestors = match req.get("ancestors") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(a)) if a.len() <= 32 && a.iter().all(Value::is_string) => {
+            a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()
+        }
+        Some(_) => return (err("bad-request", "ancestors"), false),
+    };
+    let page = Page { url, top_url, ancestors };
     let confirm_insecure = req.get("confirm_insecure").and_then(Value::as_bool).unwrap_or(false);
     // forms and fields in a frame of another site are never served
-    if cmd != "lookup" && !urlmatch::frame_allowed(top_url, url) {
+    if cmd != "lookup" && !page.frame_ok() {
         return (err("frame-not-allowed", "фрейм другого сайта"), false);
     }
     let entry_id = str_arg(req, "entry").and_then(model::parse_entry_id);
     match cmd {
         "lookup" => {
-            let frame_ok = urlmatch::frame_allowed(top_url, url);
+            let frame_ok = page.frame_ok();
             let entries: Vec<Value> = if frame_ok {
                 urlmatch::entries_for_page(vault.db(), url)
                     .into_iter()
@@ -353,6 +495,7 @@ fn vault_command(vault: &mut Vault, cmd: &str, req: &Value) -> (Value, bool) {
                             "title": e.get_title().unwrap_or_default(),
                             "username": e.get_username().unwrap_or_default(),
                             "match": m.kind,
+                            "host": m.host,
                             "has_otp": totp::otp_uri_of(&e).is_some(),
                         }))
                     })
@@ -369,7 +512,7 @@ fn vault_command(vault: &mut Vault, cmd: &str, req: &Value) -> (Value, bool) {
             let Some(id) = entry_id else {
                 return (err("bad-request", "нет entry"), false);
             };
-            if let Err(e) = check_entry_for_page(vault, id, url, top_url, confirm_insecure) {
+            if let Err(e) = check_entry_for_page(vault, id, &page, confirm_insecure) {
                 return (e, false);
             }
             let entry = vault.db().entry(id).expect("checked");
@@ -395,7 +538,10 @@ fn vault_command(vault: &mut Vault, cmd: &str, req: &Value) -> (Value, bool) {
         "save-check" => {
             let username = str_arg(req, "username").unwrap_or_default();
             let password = str_arg(req, "password").unwrap_or_default();
-            let matches = urlmatch::entries_for_page(vault.db(), url);
+            // Only entries stored for this very host are compared: a page on
+            // a sibling subdomain must not learn whether a guess matches the
+            // main site's password, nor offer to overwrite it.
+            let matches = exact_matches(vault, url);
             for m in &matches {
                 let e = vault.db().entry(m.id).expect("exists");
                 if e.get_username().unwrap_or_default() == username {
@@ -419,13 +565,13 @@ fn vault_command(vault: &mut Vault, cmd: &str, req: &Value) -> (Value, bool) {
             if password.is_empty() {
                 return (err("bad-request", "пустой пароль"), false);
             }
-            let Some(origin) = urlmatch::parse_page(url) else {
+            let (Some(origin), Some(origin_url)) = (urlmatch::parse_page(url), urlmatch::origin_string(url)) else {
                 return (err("bad-request", "адрес"), false);
             };
             let result = match entry_id {
                 Some(id) => {
-                    // only an entry that belongs to this site may be changed
-                    if !urlmatch::entries_for_page(vault.db(), url).iter().any(|m| m.id == id) {
+                    // only an entry stored for this very host may be changed
+                    if !exact_matches(vault, url).iter().any(|m| m.id == id) {
                         return (err("url-mismatch", "запись не для этого сайта"), false);
                     }
                     vault.modify(|db| {
@@ -442,7 +588,8 @@ fn vault_command(vault: &mut Vault, cmd: &str, req: &Value) -> (Value, bool) {
                     d.title = origin.site.clone().unwrap_or_else(|| origin.host.clone());
                     d.username = username.clone();
                     d.password = password.to_string();
-                    d.urls = vec![format!("{}://{}", origin.scheme, origin.host)];
+                    // with the port: on localhost and IPs it tells services apart
+                    d.urls = vec![origin_url.clone()];
                     model::add_entry(db, None, &d)
                 }),
             };
@@ -459,20 +606,37 @@ fn vault_command(vault: &mut Vault, cmd: &str, req: &Value) -> (Value, bool) {
 #[cfg(unix)]
 pub fn serve_unix(bridge: Arc<Bridge>, path: &Path) -> std::io::Result<std::thread::JoinHandle<()>> {
     use std::os::unix::{fs::PermissionsExt, net::UnixListener};
-    let _ = std::fs::remove_file(path);
+    use std::sync::atomic::{AtomicUsize, Ordering};
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
+        // the socket is created before its mode can be set: only the owner
+        // may enter the folder it is in
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     }
+    let _ = std::fs::remove_file(path);
     let listener = UnixListener::bind(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    let open = Arc::new(AtomicUsize::new(0));
     Ok(std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
             if !same_user(&stream) {
                 continue;
             }
+            if open.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                open.fetch_sub(1, Ordering::SeqCst);
+                continue;
+            }
             let bridge = bridge.clone();
+            let open = open.clone();
             std::thread::spawn(move || {
+                struct Slot(Arc<AtomicUsize>);
+                impl Drop for Slot {
+                    fn drop(&mut self) {
+                        self.0.fetch_sub(1, Ordering::SeqCst);
+                    }
+                }
+                let _slot = Slot(open);
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(24 * 3600)));
                 let mut reader = match stream.try_clone() {
                     Ok(s) => s,

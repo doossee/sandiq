@@ -134,12 +134,18 @@ describe('Sandiq extension in Chromium', { skip: SKIP }, () => {
   const SITES = [
     { name: 'GitHub', url: 'https://github.com/login', user: '#login_field', pass: '#password', expect: ['octo', 'gh-pass-1'] },
     { name: 'Google', url: 'https://accounts.google.com/signin', user: '#identifierId', pass: '#Passwd', expect: ['me@gmail.com', 'g-pass-1'] },
-    { name: 'Example', url: 'https://app.example.uz/login', user: '#login', pass: '#password', expect: ['admin', 'example-pass-1'] },
+    // saved for example.uz: another host of the same site needs a confirmation
+    { name: 'Example', url: 'https://app.example.uz/login', user: '#login', pass: '#password', expect: ['admin', 'example-pass-1'], savedFor: 'example.uz' },
   ];
 
   for (const site of SITES) {
     test(`${site.url}: nothing on load; the icon lists ${site.name}; choosing it fills`, async () => {
       const page = await open(site.url);
+      const dialogs: string[] = [];
+      page.on('dialog', (d: any) => {
+        dialogs.push(d.message());
+        void d.accept();
+      });
       await iconsReady(page);
       await page.waitForTimeout(700);
       assert.deepEqual(await values(page, [site.user, site.pass]), ['', ''], 'nothing is filled on page load');
@@ -150,9 +156,16 @@ describe('Sandiq extension in Chromium', { skip: SKIP }, () => {
       assert.ok(menu.includes(site.expect[0]!), `menu shows the username: ${menu}`);
       assert.deepEqual(await values(page, [site.user, site.pass]), ['', ''], 'opening the menu fills nothing');
 
+      if (site.savedFor) assert.ok(menu.includes(`сохранено для ${site.savedFor}`), `menu names the saved host: ${menu}`);
       await clickUi(context, page, (n) => /\bitem\b/.test(n.cls) && n.text.includes(site.name));
       await waitFor('filled fields', async () => (await page.inputValue(site.pass)) !== '');
       assert.deepEqual(await values(page, [site.user, site.pass]), site.expect);
+      if (site.savedFor) {
+        assert.equal(dialogs.length, 1, 'one confirmation for an entry of another host');
+        assert.ok(dialogs[0]!.includes(site.savedFor) && dialogs[0]!.includes(new URL(site.url).host), dialogs[0]);
+      } else {
+        assert.deepEqual(dialogs, [], 'no confirmation for an entry of this very host');
+      }
       const events: string[] = await page.evaluate(() => (window as any).__events);
       const u = site.user.slice(1);
       const p = site.pass.slice(1);
@@ -171,6 +184,35 @@ describe('Sandiq extension in Chromium', { skip: SKIP }, () => {
       await page.close();
     });
   }
+
+  test('clickjacking: a covered or restyled Sandiq UI ignores clicks (audit H1)', async () => {
+    const page = await open('https://evil.example.uz/overlay');
+    await iconsReady(page);
+    await waitFor('attack in place', async () => page.evaluate(() => (window as any).__attacked === true));
+    // the host's style is put back at once
+    const opacity = await page.evaluate(() => getComputedStyle(document.querySelector('sandiq-extension-ui')!).opacity);
+    assert.equal(opacity, '1');
+    // the click goes through the decoy to the (hidden) icon: nothing happens
+    await clickFieldIcon(page, page.locator('#password'));
+    await page.waitForTimeout(800);
+    assert.equal(await uiText(context, page), '', 'no menu under the decoy');
+    // without the decoy the same click works (and names the saved host)
+    await page.evaluate(() => document.getElementById('decoy')!.remove());
+    await clickFieldIcon(page, page.locator('#password'));
+    const menu = await waitForUiText(context, page, 'Example');
+    assert.ok(menu.includes('сохранено для example.uz'), menu);
+    await page.close();
+  });
+
+  test('a form submitted by page script alone is not compared or offered for saving (audit M2)', async () => {
+    const page = await open('https://evil.example.uz/autosubmit');
+    // no page.evaluate before the submit: Playwright runs it as a user gesture,
+    // which would give the page the activation it must not have here
+    await page.waitForTimeout(2500);
+    assert.equal(await page.evaluate(() => (window as any).__submitted === true), true);
+    assert.equal(await uiText(context, page), '', 'no save bar: the page cannot learn whether its guess was right');
+    await page.close();
+  });
 
   test('https://example.uz.evil.com/login: nothing is offered and nothing is filled', async () => {
     const page = await open('https://example.uz.evil.com/login');

@@ -12,7 +12,7 @@
     "build": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json",
     "test": "npm run typecheck && node --test --test-reporter=spec \"test/unit/*.test.ts\"",
-    "e2e": "npm run build && node --test --test-reporter=spec --test-concurrency=1 \"test/e2e/*.e2e.ts\""
+    "e2e": "node scripts/build.mjs --e2e && node --test --test-reporter=spec --test-concurrency=1 \"test/e2e/*.e2e.ts\""
   },
   "dependencies": {
     "@noble/ciphers": "2.4.0",

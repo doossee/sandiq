@@ -7,9 +7,11 @@
 //!    Hosts under a public suffix never match each other across owners:
 //!    `alice.github.io` ≠ `bob.github.io`, `example.uz.evil.com` ≠ `example.uz`.
 //! 3. IP addresses, `localhost` and single-label hosts match only exactly,
-//!    including the port.
+//!    including the port (a stored address without a port means the default
+//!    port of its scheme, or of the page when no scheme was stored).
 //! 4. Only `http` and `https` pages; `http` pages are flagged as insecure so the
-//!    caller asks for confirmation.
+//!    caller asks for confirmation. An address stored with `https://` is never
+//!    offered on an `http` page (a downgrade).
 
 use std::net::IpAddr;
 
@@ -26,6 +28,8 @@ pub struct Origin {
     pub port: Option<u16>,
     /// Registrable domain (eTLD+1), None for IPs, localhost and the like.
     pub site: Option<String>,
+    /// Whether the scheme was written out (entry addresses may omit it).
+    pub explicit_scheme: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -40,6 +44,8 @@ pub struct UrlMatch {
     #[serde(serialize_with = "ser_id")]
     pub id: EntryId,
     pub kind: MatchKind,
+    /// Host of the stored address that matched (shown for same-site matches).
+    pub host: String,
 }
 
 fn ser_id<S: serde::Serializer>(id: &EntryId, s: S) -> Result<S::Ok, S::Error> {
@@ -76,6 +82,7 @@ fn origin_of(url: &Url) -> Option<Origin> {
         site: site_of(&host),
         host: host_str,
         port: url.port(),
+        explicit_scheme: true,
     })
 }
 
@@ -90,12 +97,11 @@ pub fn parse_entry_url(s: &str) -> Option<Origin> {
     if s.is_empty() {
         return None;
     }
-    let with_scheme = if s.contains("://") {
-        s.to_string()
-    } else {
-        format!("https://{s}")
-    };
-    origin_of(&Url::parse(&with_scheme).ok()?)
+    let explicit = s.contains("://");
+    let with_scheme = if explicit { s.to_string() } else { format!("https://{s}") };
+    let mut o = origin_of(&Url::parse(&with_scheme).ok()?)?;
+    o.explicit_scheme = explicit;
+    Some(o)
 }
 
 fn is_ip_or_local(o: &Origin) -> bool {
@@ -104,12 +110,21 @@ fn is_ip_or_local(o: &Origin) -> bool {
 
 /// How a stored address relates to the page, if at all.
 pub fn match_kind(page: &Origin, stored: &Origin) -> Option<MatchKind> {
+    if stored.explicit_scheme && stored.scheme == "https" && page.scheme == "http" {
+        // stored for https: never hand it to a page without TLS
+        return None;
+    }
     if page.host == stored.host {
         if is_ip_or_local(page) {
-            // ports matter on IPs / localhost (different services)
+            // ports matter on IPs / localhost (different services, maybe
+            // different users)
             let pp = page.port.or(default_port(&page.scheme));
-            let sp = stored.port.or(default_port(&stored.scheme));
-            if stored.port.is_some() && pp != sp {
+            let sp = match (stored.port, stored.explicit_scheme) {
+                (Some(p), _) => Some(p),
+                (None, true) => default_port(&stored.scheme),
+                (None, false) => default_port(&page.scheme),
+            };
+            if pp != sp {
                 return None;
             }
         }
@@ -142,10 +157,10 @@ pub fn entries_for_page(db: &Database, page_url: &str) -> Vec<UrlMatch> {
         let best = entry_urls(&entry)
             .iter()
             .filter_map(|u| parse_entry_url(u))
-            .filter_map(|o| match_kind(&page, &o))
+            .filter_map(|o| match_kind(&page, &o).map(|k| (k, o.host)))
             .min();
-        if let Some(kind) = best {
-            out.push(UrlMatch { id: entry.id(), kind });
+        if let Some((kind, host)) = best {
+            out.push(UrlMatch { id: entry.id(), kind, host });
         }
     }
     out.sort_by(|a, b| {
@@ -164,6 +179,20 @@ pub fn frame_allowed(top_url: &str, frame_url: &str) -> bool {
         (Some(top), Some(frame)) => match_kind(&top, &frame).is_some() && top.scheme == frame.scheme,
         _ => false,
     }
+}
+
+/// Whether a frame may be filled given the origins of all its ancestors
+/// (`location.ancestorOrigins`): each one must be on the top page's site too,
+/// so a foreign page in between cannot cover the frame.
+pub fn frame_chain_allowed(top_url: &str, frame_url: &str, ancestors: &[String]) -> bool {
+    frame_allowed(top_url, frame_url) && ancestors.iter().all(|a| frame_allowed(top_url, a))
+}
+
+/// The origin of a page as `scheme://host[:port]` (for new entries).
+pub fn origin_string(page_url: &str) -> Option<String> {
+    let url = Url::parse(page_url.trim()).ok()?;
+    parse_page(page_url)?;
+    Some(url.origin().ascii_serialization())
 }
 
 /// Whether the page is served without TLS (fill only after confirmation).
@@ -204,9 +233,45 @@ mod tests {
     #[test]
     fn ips_and_localhost_need_exact_host_and_port() {
         assert_eq!(kind("http://192.168.1.1/", "http://192.168.1.1"), Some(MatchKind::ExactHost));
+        assert_eq!(kind("http://192.168.1.1/", "192.168.1.1"), Some(MatchKind::ExactHost));
         assert_eq!(kind("http://192.168.1.2/", "http://192.168.1.1"), None);
         assert_eq!(kind("http://localhost:3000/", "http://localhost:8080"), None);
         assert_eq!(kind("http://localhost:3000/", "http://localhost:3000"), Some(MatchKind::ExactHost));
+        // a stored address without a port is not "any port"
+        assert_eq!(kind("http://localhost:3000/", "localhost"), None);
+        assert_eq!(kind("http://localhost:3000/", "http://localhost"), None);
+        assert_eq!(kind("http://localhost:3000/", "http://localhost:80"), None);
+        assert_eq!(kind("http://127.0.0.1:9999/", "http://127.0.0.1"), None);
+        assert_eq!(kind("http://localhost/", "localhost"), Some(MatchKind::ExactHost));
+        assert!(!frame_allowed("http://localhost:3000/", "http://localhost/"));
+    }
+
+    #[test]
+    fn https_entries_are_not_downgraded() {
+        assert_eq!(kind("http://good.com/", "https://good.com"), None);
+        assert_eq!(kind("http://app.good.com/", "https://good.com"), None);
+        // no scheme stored: allowed (the page still needs the http confirmation)
+        assert_eq!(kind("http://good.com/", "good.com"), Some(MatchKind::ExactHost));
+        assert_eq!(kind("http://good.com/", "http://good.com"), Some(MatchKind::ExactHost));
+        assert_eq!(kind("https://good.com/", "http://good.com"), Some(MatchKind::ExactHost));
+    }
+
+    #[test]
+    fn frame_chains() {
+        let top = "https://good.com/";
+        let inner = "https://good.com/login";
+        assert!(frame_chain_allowed(top, inner, &[]));
+        assert!(frame_chain_allowed(top, inner, &["https://good.com".into()]));
+        assert!(!frame_chain_allowed(top, inner, &["https://evil.com".into(), "https://good.com".into()]));
+        assert!(!frame_chain_allowed(top, inner, &["null".into()]));
+    }
+
+    #[test]
+    fn origin_strings() {
+        assert_eq!(origin_string("http://localhost:3000/x?y").as_deref(), Some("http://localhost:3000"));
+        assert_eq!(origin_string("https://Example.com/a").as_deref(), Some("https://example.com"));
+        assert_eq!(origin_string("http://[::1]:8080/").as_deref(), Some("http://[::1]:8080"));
+        assert_eq!(origin_string("file:///etc/passwd"), None);
     }
 
     #[test]

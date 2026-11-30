@@ -47,7 +47,19 @@ const TEXT = {
     'Эта страница открыта без защищённого соединения (http://). Пароль могут перехватить. Всё равно подставить?',
   noOtpField: 'Не найдено поле для кода 2FA',
   error: 'Ошибка Sandiq',
+  otherHost: (entryHost: string, pageHost: string) =>
+    `Эта запись сохранена для ${entryHost}, а вы на ${pageHost}.\n\n` +
+    'Это другой адрес того же сайта. Подставляйте, только если доверяете этой странице.',
 };
+
+/**
+ * Origins of the frames above this one. Chromium fills it in; the page cannot
+ * change it. The app requires every one of them to be on the tab's site.
+ */
+function ancestors(): string[] {
+  const list = (location as Location & { ancestorOrigins?: DOMStringList }).ancestorOrigins;
+  return list ? Array.from(list) : [];
+}
 
 function main(): void {
   if (window.__sandiqExtensionLoaded) return;
@@ -168,10 +180,10 @@ function main(): void {
       if (!window.confirm(TEXT.insecureConfirm)) return { done: false, reason: 'cancelled' };
       confirmed = true;
     }
-    let r = await send<FillReply>({ type: 'fill', entry, confirmInsecure: confirmed });
+    let r = await send<FillReply>({ type: 'fill', entry, confirmInsecure: confirmed, ancestors: ancestors() });
     if (r.status === 'error' && r.code === 'insecure-needs-confirmation' && !confirmed) {
       if (!window.confirm(TEXT.insecureConfirm)) return { done: false, reason: 'cancelled' };
-      r = await send<FillReply>({ type: 'fill', entry, confirmInsecure: true });
+      r = await send<FillReply>({ type: 'fill', entry, confirmInsecure: true, ancestors: ancestors() });
     }
     if (r.status !== 'ok') {
       showMessage(anchor ?? password ?? username, failureText(r));
@@ -184,10 +196,10 @@ function main(): void {
   }
 
   async function insertTotp(entry: string, target: HTMLInputElement): Promise<ActionResult> {
-    let r = await send<TotpReply>({ type: 'totp', entry });
+    let r = await send<TotpReply>({ type: 'totp', entry, ancestors: ancestors() });
     if (r.status === 'error' && r.code === 'insecure-needs-confirmation') {
       if (!window.confirm(TEXT.insecureConfirm)) return { done: false, reason: 'cancelled' };
-      r = await send<TotpReply>({ type: 'totp', entry, confirmInsecure: true });
+      r = await send<TotpReply>({ type: 'totp', entry, confirmInsecure: true, ancestors: ancestors() });
     }
     if (r.status !== 'ok') {
       showMessage(target, failureText(r));
@@ -204,13 +216,31 @@ function main(): void {
 
   // ---------- the menu ----------
 
+  // entries the user already allowed on this page although they were saved
+  // for another host of the site
+  const allowedHere = new Set<string>();
+
+  /**
+   * An entry saved for another host of the same site (`app.example.com` vs
+   * `example.com`) is used only after a native confirmation that names both
+   * hosts: a page there may be someone else's (a user-content subdomain, a
+   * hijacked one), and the browser's own dialog cannot be hidden by the page.
+   */
+  function sameSiteAllowed(e: EntrySummary): boolean {
+    if (e.match === 'exact_host' || allowedHere.has(e.id)) return true;
+    if (!window.confirm(TEXT.otherHost(e.host || '?', location.host))) return false;
+    allowedHere.add(e.id);
+    return true;
+  }
+
   /**
    * Looks up entries for this frame and shows them under `anchor`. With
-   * `autoPick` (keyboard shortcut) a single match is used right away.
+   * `autoPick` (keyboard shortcut) a single match saved for this very host is
+   * used right away.
    */
   async function openMenu(anchor: HTMLInputElement | null, mode: 'fill' | 'totp', autoPick: boolean): Promise<ActionResult> {
     ui.showMenu(anchor, { loading: true });
-    const r = await send<LookupReply>({ type: 'lookup' });
+    const r = await send<LookupReply>({ type: 'lookup', ancestors: ancestors() });
     if (r.status !== 'ok') {
       renderFailure(anchor, mode, r, autoPick);
       return { done: false, reason: r.status };
@@ -221,6 +251,8 @@ function main(): void {
     }
     const entries: EntrySummary[] = mode === 'totp' ? r.entries.filter((e) => e.has_otp) : r.entries;
     const choose = async (id: string): Promise<ActionResult> => {
+      const e = entries.find((x) => x.id === id);
+      if (!e || !sameSiteAllowed(e)) return { done: false, reason: 'cancelled' };
       if (mode === 'fill') return fill(id, anchor, r.insecure);
       const target = anchor ?? findOtpTarget(document);
       if (!target) {
@@ -229,9 +261,15 @@ function main(): void {
       }
       return insertTotp(id, target);
     };
-    if (autoPick && entries.length === 1) return choose(entries[0]!.id);
+    if (autoPick && entries.length === 1 && entries[0]!.match === 'exact_host') return choose(entries[0]!.id);
     const content: MenuContent = {
-      items: entries.map((e) => ({ id: e.id, title: e.title, subtitle: e.username })),
+      // an entry for another host of the site says which one
+      items: entries.map((e) => ({
+        id: e.id,
+        title: e.title,
+        subtitle: e.username,
+        host: e.match === 'exact_host' ? undefined : e.host,
+      })),
       message: entries.length ? undefined : mode === 'totp' ? TEXT.noOtpEntries : TEXT.noEntries,
       note: r.insecure && mode === 'fill' ? TEXT.insecureNote : undefined,
       onChoose: (id) => void choose(id),
@@ -377,13 +415,16 @@ function main(): void {
       if (loose.length === 1) group = loose[0]!;
     }
     if (!group) return;
+    // a real user action must be behind it: page script alone cannot make
+    // Sandiq compare or offer to save credentials
+    if ((navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive !== true) return;
     const creds = credentialsOf(group);
     if (!creds) return;
     const key = `${creds.username}\u0000${creds.password}`;
     if (key === lastSubmitted && Date.now() - lastSubmittedAt < 3000) return;
     lastSubmitted = key;
     lastSubmittedAt = Date.now();
-    void send({ type: 'submitted', username: creds.username, password: creds.password });
+    void send({ type: 'submitted', username: creds.username, password: creds.password, ancestors: ancestors() });
     // keep the copy only as long as the de-duplication needs it
     setTimeout(() => {
       if (Date.now() - lastSubmittedAt >= 3000) lastSubmitted = '';
@@ -421,7 +462,8 @@ function main(): void {
         : `Сохранить пароль для ${offer.site}?`;
     ui.showBar({
       text,
-      detail: offer.username || undefined,
+      // always the host the form was on
+      detail: [offer.username, offer.site].filter(Boolean).join(' · '),
       onSave: () => void decide(offer, true),
       onDismiss: () => void decide(offer, false),
     });

@@ -12,7 +12,10 @@
 
   let info = $state<AppInfo | null>(null);
   let loadError = $state("");
-  let pairing = $state<{ request: number; name: string; code: string } | null>(null);
+  // Pairing requests are queued, never replaced: a new request must not swap
+  // the dialog under the user's cursor.
+  let pairings = $state<{ request: number; name: string; code: string }[]>([]);
+  const pairing = $derived(pairings[0] ?? null);
   let askNewPassword = $state(false);
   // why the unlock screen was brought up from outside (⌥Space, the browser)
   let unlockSource = $state<"quick" | "browser" | null>(null);
@@ -40,7 +43,9 @@
         refresh();
       }),
       on("vault://warning", (p: { message: string }) => toast(p.message, "error", 8000)),
-      on("vault://pairing", (p: { request: number; name: string; code: string }) => (pairing = p)),
+      on("vault://pairing", (p: { request: number; name: string; code: string }) => {
+        pairings = [...pairings, p];
+      }),
       on("vault://remote-key-changed", () => (askNewPassword = true)),
     ];
     return () => subs.forEach((s) => s.then((u) => u()));
@@ -62,14 +67,16 @@
 {/if}
 
 {#if pairing}
-  <PairingDialog
-    request={pairing}
-    onAnswer={async (accept) => {
-      const p = pairing;
-      pairing = null;
-      if (p) await api.pairingAnswer(p.request, accept).catch((e) => toast(errorText(e), "error"));
-    }}
-  />
+  {#key pairing.request}
+    <PairingDialog
+      request={pairing}
+      onAnswer={async (accept) => {
+        const p = pairing;
+        pairings = pairings.slice(1);
+        if (p) await api.pairingAnswer(p.request, accept).catch((e) => toast(errorText(e), "error"));
+      }}
+    />
+  {/key}
 {/if}
 
 {#if askNewPassword}

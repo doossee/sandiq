@@ -2,11 +2,20 @@
 // Everything lives in one closed shadow root on a zero-size fixed host, so the
 // page can neither read it nor have its layout changed by it. All handlers
 // ignore events the page synthesised (isTrusted).
+//
+// The page can still style the host element or cover it (clickjacking: an
+// invisible Sandiq menu under a decoy). So a click counts only when the
+// browser itself reports the button as visible — IntersectionObserver v2:
+// not covered by anything, no opacity, filter or transform on it or any
+// ancestor — and has done so for a moment, the host's style is untouched and
+// the click really landed on Sandiq.
 
 export interface MenuItem {
   id: string;
   title: string;
   subtitle: string;
+  /** Shown for entries saved for another host of the site. */
+  host?: string;
 }
 
 export interface MenuContent {
@@ -32,7 +41,7 @@ const CSS = `
 * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
 .icon { position: fixed; display: none; align-items: center; justify-content: center; width: 20px; height: 20px;
   padding: 0; margin: 0; border: 0; border-radius: 5px; background: transparent; cursor: pointer;
-  pointer-events: auto; opacity: .9; }
+  pointer-events: auto; }
 .icon:hover, .icon:focus-visible { opacity: 1; background: rgba(29, 78, 216, .12); outline: none; }
 .icon svg { width: 16px; height: 16px; display: block; }
 .panel { position: fixed; pointer-events: auto; background: #fff; color: #111827; border: 1px solid #d1d5db;
@@ -45,6 +54,7 @@ const CSS = `
 .item:hover, .item:focus { background: #eff6ff; outline: none; }
 .t { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .u { display: block; font-size: 12px; color: #6b7280; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.h { display: block; font-size: 11px; color: #b45309; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msg { padding: 6px 8px; color: #374151; }
 .note { padding: 2px 8px 6px; color: #b45309; font-size: 12px; }
 .btn { font: inherit; font-weight: 600; border-radius: 6px; padding: 6px 12px; cursor: pointer; border: 1px solid #d1d5db;
@@ -67,7 +77,7 @@ const CSS = `
   .item:hover, .item:focus { background: #374151; }
   .btn { background: #374151; color: #f3f4f6; border-color: #4b5563; }
   .btn.primary { background: #2563eb; border-color: #2563eb; }
-  .note { color: #fbbf24; }
+  .note, .h { color: #fbbf24; }
   .bar .status { color: #34d399; }
 }
 `;
@@ -104,13 +114,27 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return e;
 }
 
-function trusted(handler: (e: Event) => void): (e: Event) => void {
-  return (e) => {
-    if (!e.isTrusted) return;
-    e.preventDefault();
-    e.stopPropagation();
-    handler(e);
-  };
+/** How long a button must have been visible before a click on it counts. */
+export const MIN_VISIBLE_MS = 400;
+
+const HAS_IO_V2 =
+  typeof IntersectionObserver !== 'undefined' &&
+  typeof IntersectionObserverEntry !== 'undefined' &&
+  'isVisible' in IntersectionObserverEntry.prototype;
+
+/** Host styles the page could use to hide or distort the UI. */
+function hostLooksIntact(host: HTMLElement, win: Window): boolean {
+  if (host.getAttribute('style') !== HOST_STYLE) return false;
+  const cs = win.getComputedStyle(host);
+  return (
+    cs.opacity === '1' &&
+    cs.visibility === 'visible' &&
+    cs.display === 'block' &&
+    (cs.filter === 'none' || cs.filter === '') &&
+    (cs.transform === 'none' || cs.transform === '') &&
+    (cs.clipPath === 'none' || cs.clipPath === '') &&
+    (cs.mixBlendMode === 'normal' || cs.mixBlendMode === '')
+  );
 }
 
 export class PageUi {
@@ -126,9 +150,79 @@ export class PageUi {
   private rafPending = false;
   private resizeObserver: ResizeObserver | null = null;
   private interval: ReturnType<typeof setInterval> | undefined;
+  private visibility: IntersectionObserver | null = null;
+  /** When each button was last reported visible without interruption. */
+  private visibleSince = new WeakMap<Element, number>();
+  private hostWatch: MutationObserver | null = null;
 
   constructor(doc: Document) {
     this.doc = doc;
+  }
+
+  /** Starts tracking whether `el` is really visible (see the top comment). */
+  private track(el: Element): void {
+    if (!this.visibility && HAS_IO_V2) {
+      this.visibility = new IntersectionObserver(
+        (entries) => {
+          for (const e of entries) {
+            const visible = (e as IntersectionObserverEntry & { isVisible?: boolean }).isVisible === true && e.isIntersecting;
+            if (!visible) this.visibleSince.delete(e.target);
+            else if (!this.visibleSince.has(e.target)) this.visibleSince.set(e.target, e.time);
+          }
+        },
+        { threshold: [0, 1], trackVisibility: true, delay: 100 } as IntersectionObserverInit,
+      );
+    }
+    this.visibility?.observe(el);
+  }
+
+  private untrack(el: Element): void {
+    this.visibility?.unobserve(el);
+    this.visibleSince.delete(el);
+  }
+
+  /** Whether a click on `el` is one the user could see. */
+  private clickAllowed(el: Element, e: Event): boolean {
+    const host = this.host;
+    const win = this.doc.defaultView;
+    if (!host || !win || !host.isConnected || host.parentNode !== this.doc.documentElement) return false;
+    if (!hostLooksIntact(host, win)) {
+      this.restoreHost();
+      return false;
+    }
+    if (HAS_IO_V2) {
+      const since = this.visibleSince.get(el);
+      if (since === undefined || win.performance.now() - since < MIN_VISIBLE_MS) return false;
+    }
+    // a mouse click must have landed on Sandiq itself (keyboard clicks have
+    // no position: detail is 0)
+    const m = e as MouseEvent;
+    if (typeof m.detail === 'number' && m.detail > 0 && (m.clientX || m.clientY)) {
+      if (this.doc.elementFromPoint(m.clientX, m.clientY) !== host) return false;
+    }
+    return true;
+  }
+
+  /** A click handler that ignores synthetic and hidden-UI clicks. */
+  private guarded(el: Element, handler: () => void): (e: Event) => void {
+    this.track(el);
+    return (e) => {
+      if (!e.isTrusted) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!this.clickAllowed(el, e)) return;
+      handler();
+    };
+  }
+
+  private restoreHost(): void {
+    const host = this.host;
+    if (!host) return;
+    if (host.getAttribute('style') !== HOST_STYLE) host.setAttribute('style', HOST_STYLE);
+    for (const a of Array.from(host.attributes)) {
+      if (a.name !== 'style') host.removeAttribute(a.name);
+    }
+    if (host.parentNode !== this.doc.documentElement) this.doc.documentElement.appendChild(host);
   }
 
   private ensureRoot(): ShadowRoot {
@@ -139,6 +233,9 @@ export class PageUi {
     const host = this.doc.createElement('sandiq-extension-ui');
     host.setAttribute('style', HOST_STYLE);
     const root = host.attachShadow({ mode: 'closed' });
+    // the page may not restyle the host (opacity 0 and the like): put it back
+    this.hostWatch = new MutationObserver(() => this.restoreHost());
+    this.hostWatch.observe(host, { attributes: true });
     const style = this.doc.createElement('style');
     style.textContent = CSS;
     root.appendChild(style);
@@ -179,6 +276,7 @@ export class PageUi {
     this.onIcon = onIcon;
     for (const [field, icon] of this.icons) {
       if (!fields.has(field) || !field.isConnected) {
+        this.untrack(icon);
         icon.remove();
         this.icons.delete(field);
         this.resizeObserver?.unobserve(field);
@@ -195,7 +293,7 @@ export class PageUi {
       b.tabIndex = -1;
       b.innerHTML = LOGO; // static markup
       b.addEventListener('mousedown', (e) => e.isTrusted && e.preventDefault());
-      b.addEventListener('click', trusted(() => this.onIcon(field)));
+      b.addEventListener('click', this.guarded(b, () => this.onIcon(field)));
       root.appendChild(b);
       this.icons.set(field, b);
       this.resizeObserver?.observe(field);
@@ -246,7 +344,7 @@ export class PageUi {
 
   showMenu(anchor: HTMLInputElement | null, content: MenuContent, focusFirst = false): void {
     const root = this.ensureRoot();
-    this.menu?.remove();
+    this.hideMenu();
     const menu = el(this.doc, 'div', 'panel menu');
     menu.setAttribute('role', 'menu');
     const head = el(this.doc, 'div', 'head');
@@ -267,7 +365,8 @@ export class PageUi {
       b.setAttribute('role', 'menuitem');
       b.appendChild(el(this.doc, 'span', 't', item.title || '(без названия)'));
       b.appendChild(el(this.doc, 'span', 'u', item.subtitle || '—'));
-      b.addEventListener('click', trusted(() => content.onChoose?.(item.id)));
+      if (item.host) b.appendChild(el(this.doc, 'span', 'h', `сохранено для ${item.host}`));
+      b.addEventListener('click', this.guarded(b, () => content.onChoose?.(item.id)));
       buttons.push(b);
       menu.appendChild(b);
     }
@@ -276,7 +375,7 @@ export class PageUi {
       const a = el(this.doc, 'button', 'btn primary', content.action.label);
       a.type = 'button';
       const run = content.action.run;
-      a.addEventListener('click', trusted(() => run()));
+      a.addEventListener('click', this.guarded(a, () => run()));
       buttons.push(a);
       menu.appendChild(a);
     }
@@ -320,6 +419,7 @@ export class PageUi {
   }
 
   hideMenu(): void {
+    this.menu?.querySelectorAll('button').forEach((b) => this.untrack(b));
     this.menu?.remove();
     this.menu = null;
     this.menuAnchor = null;
@@ -343,10 +443,10 @@ export class PageUi {
     const actions = el(this.doc, 'div', 'actions');
     const save = el(this.doc, 'button', 'btn primary', 'Сохранить');
     save.type = 'button';
-    save.addEventListener('click', trusted(() => content.onSave()));
+    save.addEventListener('click', this.guarded(save, () => content.onSave()));
     const later = el(this.doc, 'button', 'btn', 'Не сейчас');
     later.type = 'button';
-    later.addEventListener('click', trusted(() => content.onDismiss()));
+    later.addEventListener('click', this.guarded(later, () => content.onDismiss()));
     actions.append(later, save);
     bar.appendChild(actions);
     root.appendChild(bar);
@@ -365,7 +465,7 @@ export class PageUi {
       if (action) {
         const b = el(this.doc, 'button', 'btn', action.label);
         b.type = 'button';
-        b.addEventListener('click', trusted(() => action.run()));
+        b.addEventListener('click', this.guarded(b, () => action.run()));
         actions.appendChild(b);
       }
     }
@@ -379,6 +479,7 @@ export class PageUi {
 
   hideBar(): void {
     clearTimeout(this.barTimer);
+    this.bar?.querySelectorAll('button').forEach((b) => this.untrack(b));
     this.bar?.remove();
     this.bar = null;
   }
@@ -386,6 +487,9 @@ export class PageUi {
   destroy(): void {
     clearInterval(this.interval);
     this.resizeObserver?.disconnect();
+    this.visibility?.disconnect();
+    this.visibility = null;
+    this.hostWatch?.disconnect();
     this.host?.remove();
     this.host = null;
     this.root = null;

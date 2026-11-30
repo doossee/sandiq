@@ -142,10 +142,18 @@ export async function visibleIcons(context: BrowserContext, target: Page | Frame
 }
 
 /**
+ * The extension ignores clicks on buttons that have not been visibly on
+ * screen for a moment (clickjacking protection, src/content/ui.ts). A person
+ * needs longer than this to see a button and move to it; the tests wait too.
+ */
+export const HUMAN_DELAY_MS = 600;
+
+/**
  * Clicks a button of the extension UI in the page's main frame with a real
  * (trusted) mouse event.
  */
 export async function clickUi(context: BrowserContext, page: Page, match: (n: UiNode) => boolean): Promise<void> {
+  await page.waitForTimeout(HUMAN_DELAY_MS);
   const point = await withUi(context, page, async (nodes, session) => {
     const n = nodes.find((x) => x.tag === 'button' && match(x));
     if (!n) throw new Error(`no such button in the Sandiq UI: ${nodes.map((x) => x.text).join(' / ')}`);
@@ -158,6 +166,7 @@ export async function clickUi(context: BrowserContext, page: Page, match: (n: Ui
 
 /** Clicks the Sandiq icon inside a field (works for fields in child frames too). */
 export async function clickFieldIcon(page: Page, field: any): Promise<void> {
+  await page.waitForTimeout(HUMAN_DELAY_MS);
   const box = await field.boundingBox();
   if (!box) throw new Error('field not visible');
   const size = Math.max(14, Math.min(20, box.height - 4));

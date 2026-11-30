@@ -4,12 +4,11 @@
 
 use std::io::{self, Write};
 
+use sandiq_bridge::frame::{read_frame, write_frame};
+
 // Freed memory is zeroed: decrypted data must not outlive its buffers.
 #[global_allocator]
 static ALLOC: sandiq_core::alloc::WipingAllocator = sandiq_core::alloc::WipingAllocator;
-
-
-use sandiq_bridge::frame::{read_frame, write_frame};
 
 fn not_running(reason: &str) -> ! {
     let msg = format!("{{\"type\":\"app-not-running\",\"message\":\"{reason}\"}}");
@@ -20,14 +19,42 @@ fn not_running(reason: &str) -> ! {
     std::process::exit(0);
 }
 
+/// Chromium passes the calling extension's origin as the first argument. The
+/// host manifest already allows only the Sandiq extension; this is a second
+/// check in case the manifest was edited.
+fn caller_allowed() -> bool {
+    match std::env::args().nth(1) {
+        Some(origin) if origin.starts_with("chrome-extension://") => {
+            origin.trim_end_matches('/') == format!("chrome-extension://{}", sandiq_bridge::install::EXTENSION_ID)
+        }
+        // other browsers pass other arguments; the manifest decides there
+        _ => true,
+    }
+}
+
 #[cfg(unix)]
 fn main() {
-    use std::os::unix::net::UnixStream;
+    use std::os::unix::{fs::MetadataExt, net::UnixStream};
+    extern "C" {
+        fn geteuid() -> u32;
+    }
+    if !caller_allowed() {
+        let _ = read_frame(&mut io::stdin().lock());
+        not_running("чужое расширение");
+    }
     let home = match sandiq_core::config::Paths::from_env() {
         Ok(p) => p.home,
         Err(_) => not_running("no data dir"),
     };
     let socket = sandiq_bridge::socket_path(&home);
+    // talk only to a socket of this user (not one planted by someone else)
+    let owner_ok = std::fs::symlink_metadata(&socket)
+        .map(|m| m.uid() == unsafe { geteuid() } && !m.file_type().is_symlink())
+        .unwrap_or(true);
+    if !owner_ok {
+        let _ = read_frame(&mut io::stdin().lock());
+        not_running("сокет принадлежит другому пользователю");
+    }
     let stream = match UnixStream::connect(&socket) {
         Ok(s) => s,
         Err(_) => {
@@ -62,6 +89,7 @@ fn main() {
 
 #[cfg(not(unix))]
 fn main() {
+    let _ = caller_allowed();
     // Windows: named pipe transport is planned for v0.4.
     let _ = read_frame(&mut io::stdin().lock());
     not_running("Windows пока не поддерживается");

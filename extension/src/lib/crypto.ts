@@ -6,9 +6,10 @@ import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { randomBytes } from '@noble/hashes/utils.js';
 
-export const KEY_INFO = 'sandiq-browser-v1 key';
-export const SAS_INFO = 'sandiq-browser-v1 sas';
-export const AAD_PREFIX = 'sandiq-browser-v1';
+export const KEY_INFO = 'sandiq-browser-v2 key';
+export const SAS_INFO = 'sandiq-browser-v2 sas';
+export const COMMIT_INFO = 'sandiq-browser-v2 commit';
+export const AAD_PREFIX = 'sandiq-browser-v2';
 
 export type Direction = 'e2a' | 'a2e';
 
@@ -58,40 +59,88 @@ export function publicKeyOf(secret: Uint8Array): Uint8Array {
   return x25519.getPublicKey(secret);
 }
 
-/** Session key and 6-digit pairing code from an already computed X25519 secret. */
-export function deriveFromShared(
-  shared: Uint8Array,
-  clientPub: Uint8Array,
-  appPub: Uint8Array,
-): { key: Uint8Array; code: string } {
+function saltOf(clientPub: Uint8Array, appPub: Uint8Array): Uint8Array {
   const salt = new Uint8Array(64);
   salt.set(clientPub, 0);
   salt.set(appPub, 32);
-  const key = hkdf(sha256, shared, salt, utf8(KEY_INFO), 32);
-  const sas = hkdf(sha256, shared, salt, utf8(SAS_INFO), 4);
-  const n = new DataView(sas.buffer, sas.byteOffset, 4).getUint32(0, false);
-  const code = String(n % 1_000_000).padStart(6, '0');
-  return { key, code };
+  return salt;
+}
+
+/** Session key from an already computed X25519 secret. */
+export function sessionKeyFromShared(shared: Uint8Array, clientPub: Uint8Array, appPub: Uint8Array): Uint8Array {
+  return hkdf(sha256, shared, saltOf(clientPub, appPub), utf8(KEY_INFO), 32);
 }
 
 /**
- * Session key and pairing code for the extension side. Throws on a low-order
- * (non-contributory) app key, like the app does on its side.
+ * The 6-digit pairing code. It depends on both keys and both pairing nonces;
+ * the extension commits to its nonce before it sees the app's one.
  */
-export function deriveSession(
-  clientSecret: Uint8Array,
+export function pairingCodeFromShared(
+  shared: Uint8Array,
+  clientPub: Uint8Array,
   appPub: Uint8Array,
-): { key: Uint8Array; code: string } {
-  const clientPub = x25519.getPublicKey(clientSecret);
-  const shared = x25519.getSharedSecret(clientSecret, appPub);
-  if (shared.every((b) => b === 0)) throw new Error('weak public key');
-  const out = deriveFromShared(shared, clientPub, appPub);
-  shared.fill(0);
-  return out;
+  clientNonce: Uint8Array,
+  appNonce: Uint8Array,
+): string {
+  if (clientNonce.length !== 32 || appNonce.length !== 32) throw new Error('nonce length');
+  const label = utf8(SAS_INFO);
+  const info = new Uint8Array(label.length + 64);
+  info.set(label, 0);
+  info.set(clientNonce, label.length);
+  info.set(appNonce, label.length + 32);
+  const sas = hkdf(sha256, shared, saltOf(clientPub, appPub), info, 4);
+  const n = new DataView(sas.buffer, sas.byteOffset, 4).getUint32(0, false);
+  return String(n % 1_000_000).padStart(6, '0');
 }
 
-export function aad(clientId: string, direction: Direction): Uint8Array {
-  return utf8(`${AAD_PREFIX}|${clientId}|${direction}`);
+/** X25519 with the extension's secret; throws on a low-order (non-contributory) app key. */
+function sharedWith(clientSecret: Uint8Array, appPub: Uint8Array): Uint8Array {
+  const shared = x25519.getSharedSecret(clientSecret, appPub);
+  if (shared.every((b) => b === 0)) throw new Error('weak public key');
+  return shared;
+}
+
+/** Session key for the extension side. */
+export function sessionKey(clientSecret: Uint8Array, appPub: Uint8Array): Uint8Array {
+  const shared = sharedWith(clientSecret, appPub);
+  const key = sessionKeyFromShared(shared, x25519.getPublicKey(clientSecret), appPub);
+  shared.fill(0);
+  return key;
+}
+
+/** Pairing code for the extension side. */
+export function pairingCode(
+  clientSecret: Uint8Array,
+  appPub: Uint8Array,
+  clientNonce: Uint8Array,
+  appNonce: Uint8Array,
+): string {
+  const shared = sharedWith(clientSecret, appPub);
+  const code = pairingCodeFromShared(shared, x25519.getPublicKey(clientSecret), appPub, clientNonce, appNonce);
+  shared.fill(0);
+  return code;
+}
+
+/** Commitment to the pairing nonce: SHA-256(label ‖ client_pub ‖ nonce). */
+export function commitment(clientPub: Uint8Array, clientNonce: Uint8Array): Uint8Array {
+  const label = utf8(COMMIT_INFO);
+  const buf = new Uint8Array(label.length + 64);
+  buf.set(label, 0);
+  buf.set(clientPub, label.length);
+  buf.set(clientNonce, label.length + 32);
+  return sha256(buf);
+}
+
+export function randomNonce32(): Uint8Array {
+  return randomBytes(32);
+}
+
+/**
+ * Associated data. `bind` ties a reply to its request: the request's nonce
+ * for app→extension messages, empty for requests.
+ */
+export function aad(clientId: string, direction: Direction, bind = ''): Uint8Array {
+  return utf8(`${AAD_PREFIX}|${clientId}|${direction}|${bind}`);
 }
 
 /** Encrypts `plaintext`; returns nonce and ciphertext in base64. */
@@ -100,10 +149,11 @@ export function seal(
   clientId: string,
   direction: Direction,
   plaintext: Uint8Array,
+  bind = '',
   nonce: Uint8Array = randomBytes(24),
 ): { nonce: string; data: string } {
   if (nonce.length !== 24) throw new Error('nonce length');
-  const ct = xchacha20poly1305(key, nonce, aad(clientId, direction)).encrypt(plaintext);
+  const ct = xchacha20poly1305(key, nonce, aad(clientId, direction, bind)).encrypt(plaintext);
   return { nonce: toB64(nonce), data: toB64(ct) };
 }
 
@@ -114,8 +164,9 @@ export function open(
   direction: Direction,
   nonceB64: string,
   dataB64: string,
+  bind = '',
 ): Uint8Array {
   const nonce = fromB64(nonceB64);
   if (nonce.length !== 24) throw new Error('nonce length');
-  return xchacha20poly1305(key, nonce, aad(clientId, direction)).decrypt(fromB64(dataB64));
+  return xchacha20poly1305(key, nonce, aad(clientId, direction, bind)).decrypt(fromB64(dataB64));
 }
