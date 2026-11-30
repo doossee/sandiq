@@ -95,10 +95,40 @@
     }
   }
 
+  // Touch ID is switched on only with the master password
+  let touchAsk = $state(false);
+  let touchPassword = $state("");
+  let touchError = $state("");
+  let touchOn = $state(false);
+  $effect(() => {
+    touchOn = info.quick_unlock;
+  });
   async function changeQuickUnlock(e: Event) {
-    const on = (e.currentTarget as HTMLInputElement).checked;
-    await run(() => api.setQuickUnlock(on), on ? "Touch ID включён" : "Touch ID выключен");
+    const box = e.currentTarget as HTMLInputElement;
+    if (box.checked) {
+      box.checked = false;
+      touchPassword = "";
+      touchError = "";
+      touchAsk = true;
+      return;
+    }
+    await run(() => api.setQuickUnlock(false), "Touch ID выключен");
+    touchOn = false;
   }
+  async function confirmTouchId(e?: Event) {
+    e?.preventDefault();
+    try {
+      await api.setQuickUnlock(true, touchPassword);
+      touchPassword = "";
+      touchAsk = false;
+      touchOn = true;
+      toast("Touch ID включён");
+      onChanged();
+    } catch (err) {
+      touchError = errorText(err);
+    }
+  }
+  const isMac = /Mac/.test(navigator.userAgent);
 
   async function backup() {
     if (backupBusy) return;
@@ -141,6 +171,21 @@
   // pairing times are unix seconds
   const since = (s: string) => (/^\d+$/.test(s) ? new Date(Number(s) * 1000) : parseUtc(s));
 </script>
+
+{#if touchAsk}
+  <Dialog title="Включить Touch ID?" onClose={() => (touchAsk = false)}>
+    <p>Введите мастер-пароль: Touch ID будет открывать базу вместо него.</p>
+    <form id="tid-form" onsubmit={confirmTouchId}>
+      <label class="sr-only" for="tid-pw">Мастер-пароль</label>
+      <input id="tid-pw" type="password" bind:value={touchPassword} autocomplete="current-password" placeholder="Мастер-пароль" data-autofocus aria-describedby="tid-err" />
+      <p class="error caption" id="tid-err" role="alert">{touchError}</p>
+    </form>
+    {#snippet actions()}
+      <button class="btn" onclick={() => (touchAsk = false)}>Отмена</button>
+      <button class="btn btn-primary" type="submit" form="tid-form">Включить</button>
+    {/snippet}
+  </Dialog>
+{/if}
 
 {#if confirmLogout}
   <Dialog title="Выйти из GitHub?" onClose={() => (confirmLogout = false)}>
@@ -223,12 +268,12 @@
         {#if info.touch_id_available}
           <div class="g-row">
             <label class="g-label wide" for="tid">Открывать по Touch ID</label>
-            <input id="tid" type="checkbox" class="switch" checked={info.quick_unlock} onchange={changeQuickUnlock} aria-describedby="tid-hint" />
+            <input id="tid" type="checkbox" class="switch" checked={touchOn} onchange={changeQuickUnlock} aria-describedby="tid-hint" />
           </div>
         {/if}
       </div>
       <p class="g-foot" id="tid-hint">
-        Сон Mac и блокировка экрана закрывают базу всегда.
+        {isMac ? "Сон Mac и блокировка экрана закрывают базу всегда." : "После сна компьютера база закрывается."}
         {#if info.touch_id_available}После перезапуска Mac и раз в 7 дней Sandiq спросит мастер-пароль, даже с Touch ID, — чтобы вы его не забыли.{:else}Touch ID на этом Mac недоступен.{/if}
       </p>
 

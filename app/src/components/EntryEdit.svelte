@@ -25,6 +25,7 @@
   let tagsText = $state("");
   let group = $state("");
   let showPassword = $state(false);
+  let showOtp = $state(false);
   let showGenerator = $state(false);
   let error = $state("");
   let busy = $state(false);
@@ -39,7 +40,7 @@
 
   onMount(async () => {
     if (id) {
-      const r = await api.entry(id);
+      const r = await api.entryForEdit(id);
       data = r.data;
       urls = r.data.urls.length ? [...r.data.urls] : [""];
       tagsText = r.data.tags.join(", ");
@@ -207,7 +208,31 @@
     </div>
     <div class="g-row g-edit">
       <label class="g-label" for="otp">Код 2FA</label>
-      <input id="otp" class="mono" bind:value={data.otp} autocomplete="off" spellcheck="false" placeholder="otpauth://… или секрет" aria-describedby="otp-hint" />
+      <input
+        id="otp"
+        class="mono"
+        type={showOtp || !data.otp ? "text" : "password"}
+        bind:value={data.otp}
+        autocomplete="off"
+        spellcheck="false"
+        placeholder="otpauth://… или секрет"
+        aria-describedby="otp-hint"
+      />
+      {#if data.otp}
+        <span class="g-acts">
+          <button
+            type="button"
+            class="btn btn-icon"
+            onclick={() => (showOtp = !showOtp)}
+            aria-label={showOtp ? "Скрыть секрет 2FA" : "Показать секрет 2FA"}
+            aria-pressed={showOtp}
+            data-tip={showOtp ? "Скрыть" : "Показать"}
+            data-tip-pos="side"
+          >
+            <Icon name={showOtp ? "eyeOff" : "eye"} />
+          </button>
+        </span>
+      {/if}
     </div>
   </div>
   {#if !id && generated && data.password === generated}

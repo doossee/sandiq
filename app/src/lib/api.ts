@@ -52,7 +52,7 @@ export interface Status {
   pending: number;
   offline: boolean;
   error: string | null;
-  /** "auth" | "offline" | "key" | "other" */
+  /** "auth" | "repo" | "tls" | "rollback" | "offline" | "key" | "other" */
   error_kind?: string | null;
   remote?: boolean;
   last_sync?: string | null;
@@ -99,10 +99,18 @@ export const api = {
   unlock: (password: string) => invoke<void>("unlock", { password }),
   unlockTouchId: () => invoke<void>("unlock_touch_id"),
   lock: () => invoke<void>("lock"),
-  setQuickUnlock: (enabled: boolean) => invoke<void>("set_quick_unlock", { enabled }),
+  /** Turning Touch ID on needs the master password. */
+  setQuickUnlock: (enabled: boolean, password: string | null = null) => invoke<void>("set_quick_unlock", { enabled, password }),
   entries: (query: string | null, trash = false) => invoke<EntrySummary[]>("entries", { query, trash }),
   recent: () => invoke<EntrySummary[]>("recent"),
+  /** For display: password, hidden fields and the 2FA secret come back empty. */
   entry: (id: string) => invoke<{ summary: EntrySummary; data: EntryData }>("entry", { id }),
+  /** Everything, secrets included: only for the editor. */
+  entryForEdit: (id: string) => invoke<{ summary: EntrySummary; data: EntryData }>("entry_for_edit", { id }),
+  /** One secret, when the person presses «Показать»: "password" or "field:<name>". */
+  revealField: (id: string, field: string) => invoke<string>("reveal_field", { id, field }),
+  revealHistoryPassword: (id: string, index: number) => invoke<string>("reveal_history_password", { id, index }),
+  syncKeepLocal: () => invoke<unknown>("sync_keep_local"),
   saveEntry: (id: string | null, data: EntryData, group: string | null) =>
     invoke<string>("save_entry", { id, data, group }),
   deleteEntry: (id: string) => invoke<void>("delete_entry", { id }),

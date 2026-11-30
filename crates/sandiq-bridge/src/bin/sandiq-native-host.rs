@@ -4,6 +4,11 @@
 
 use std::io::{self, Write};
 
+// Freed memory is zeroed: decrypted data must not outlive its buffers.
+#[global_allocator]
+static ALLOC: sandiq_core::alloc::WipingAllocator = sandiq_core::alloc::WipingAllocator;
+
+
 use sandiq_bridge::frame::{read_frame, write_frame};
 
 fn not_running(reason: &str) -> ! {

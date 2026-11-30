@@ -171,16 +171,23 @@ impl Vault {
     #[inline(never)]
     fn import_file_impl(paths: Paths, settings: Settings, file: &Path, password: &str, kdf: KdfParams) -> Result<Vault> {
         let key = MasterKey::from_password(password);
-        let mut db = store::read_file(file, &key)?;
+        // the person chose this file: older KeePass formats are accepted here
+        let bytes = std::fs::read(file)?;
+        let mut db = store::decrypt_import(&bytes, &key)?;
         if KdfParams::from_config(&db.config).is_none() {
             let mut upgraded = store::new_database_config(kdf);
             upgraded.outer_cipher_config = db.config.outer_cipher_config.clone();
             db.config = upgraded;
         }
-        if !matches!(db.config.version, keepass::config::DatabaseVersion::KDB4(_)) {
-            db.config.version = store::new_database_config(kdf).version;
+        // always written as KDBX 4.1 (4.0 cannot be saved by the writer)
+        db.config.version = store::new_database_config(kdf).version;
+        let mut vault = Self::create_with(paths, settings, key, db)?;
+        if let Err(why) = crate::generator::check_master_password(password) {
+            vault.warnings.push(format!(
+                "мастер-пароль этого файла слабый ({why}) — смените его: файл лежит на GitHub, и пароль — его единственная защита"
+            ));
         }
-        Self::create_with(paths, settings, key, db)
+        Ok(vault)
     }
 
     fn create_with(paths: Paths, settings: Settings, key: MasterKey, mut db: Database) -> Result<Vault> {

@@ -227,7 +227,7 @@
     }
     try {
       const seconds = text !== undefined ? await api.copyText(text) : await api.copyField(entry.id, field);
-      const [subject, verb] = SUBJECT[field.startsWith("url:") ? "url" : field] ?? [`Поле «${field}»`, "скопировано"];
+      const [subject, verb] = SUBJECT[field.startsWith("url:") ? "url" : field] ?? [`Поле «${field.replace(/^field:/, "")}»`, "скопировано"];
       toast = null;
       clip = { text: `${subject} «${entry.title}» ${verb}`, left: seconds };
       copied = field;
@@ -285,6 +285,22 @@
       syncing = false;
       status = await api.status();
       retryFailedAt = hadError && status?.error ? new Date() : null;
+    }
+  }
+
+  // a rollback was refused: put this Mac's version back on the server
+  let keeping = $state(false);
+  async function keepLocal() {
+    if (keeping) return;
+    keeping = true;
+    try {
+      await api.syncKeepLocal();
+      showToast("Ваша версия снова на сервере", "checkCircle");
+    } catch (e) {
+      showToast(errorText(e), "alert", undefined, true);
+    } finally {
+      keeping = false;
+      status = await api.status();
     }
   }
 
@@ -842,7 +858,11 @@
           {#if retryFailedAt}<span class="retry-note">Повтор в {retryFailedAt.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })} тоже не удался.</span>{/if}
         </p>
         <span class="banner-acts">
-          {#if status.error_kind === "auth"}
+          {#if status.error_kind === "rollback"}
+            <button class="btn" onclick={keepLocal} aria-busy={keeping} disabled={keeping}>
+              {#if keeping}<Icon name="spinner" cls="spin" />Отправляю…{:else}Оставить мою версию{/if}
+            </button>
+          {:else if status.error_kind === "auth"}
             <button class="btn" onclick={() => openSettings("github")}>Войти в GitHub заново</button>
           {:else if status.error_kind === "repo"}
             <button class="btn" onclick={() => openSettings("repo")}>Проверить репозиторий</button>

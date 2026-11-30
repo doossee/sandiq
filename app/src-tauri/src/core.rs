@@ -7,7 +7,7 @@ use std::{
         mpsc::{self, Receiver, Sender},
         Arc, Mutex, MutexGuard,
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use serde::{Deserialize, Serialize};
@@ -24,7 +24,7 @@ use sandiq_core::{
     vault::{record_sync_result, PushResult},
     Error, MasterKey, SyncOutcome, Vault,
 };
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Sends events to the UI ("vault://locked", ...).
 pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
@@ -52,6 +52,10 @@ pub struct Core {
     pub paths: Paths,
     vault: Mutex<Option<Vault>>,
     last_activity: Mutex<Instant>,
+    /// Wall clock of the last activity and of the last tick: `Instant` stops while
+    /// the computer sleeps on Linux, the wall clock does not.
+    last_activity_wall: Mutex<SystemTime>,
+    last_tick_wall: Mutex<SystemTime>,
     clipboard: Mutex<Option<ClipboardGuard>>,
     recent: Mutex<VecDeque<String>>,
     sync_tx: Mutex<Option<Sender<SyncSignal>>>,
@@ -85,6 +89,8 @@ impl Core {
             paths,
             vault: Mutex::new(None),
             last_activity: Mutex::new(Instant::now()),
+            last_activity_wall: Mutex::new(SystemTime::now()),
+            last_tick_wall: Mutex::new(SystemTime::now()),
             clipboard: Mutex::new(None),
             recent: Mutex::new(VecDeque::new()),
             sync_tx: Mutex::new(None),
@@ -129,6 +135,7 @@ impl Core {
 
     pub fn touch(&self) {
         *self.last_activity.lock().unwrap() = Instant::now();
+        *self.last_activity_wall.lock().unwrap() = SystemTime::now();
     }
 
     pub fn settings(&self) -> Settings {
@@ -247,6 +254,19 @@ impl Core {
         result.map_err(err)
     }
 
+    /// After a refused rollback: puts this computer's version back on the server.
+    pub fn sync_keep_local(&self) -> Result<SyncOutcome, String> {
+        let _running = self.sync_running.lock().unwrap();
+        let auth = github::git_auth();
+        let result = {
+            let mut guard = self.vault();
+            let v = guard.as_mut().ok_or("заблокировано")?;
+            v.sync_keep_local(&auth)
+        };
+        self.emit("vault://status", self.status_json());
+        result.map_err(err)
+    }
+
     pub fn status_json(&self) -> Value {
         match self.vault().as_ref() {
             Some(v) => {
@@ -324,14 +344,34 @@ impl Core {
 
     /// Called periodically: locks after `autolock_minutes` without activity.
     pub fn autolock_tick(&self) -> bool {
+        // The tick runs every second. A gap of more than a minute in wall-clock
+        // time means the computer slept: lock, as macOS does on its sleep event
+        // (Linux and Windows have no such observer here).
+        let now = SystemTime::now();
+        let gap = {
+            let mut last = self.last_tick_wall.lock().unwrap();
+            let gap = now.duration_since(*last).unwrap_or_default();
+            *last = now;
+            gap
+        };
         if !self.is_unlocked() {
             return false;
+        }
+        if gap > Duration::from_secs(60) {
+            self.lock("sleep");
+            return true;
         }
         let minutes = self.settings().autolock_minutes;
         if minutes == 0 {
             return false;
         }
-        if self.last_activity.lock().unwrap().elapsed() >= Duration::from_secs(minutes * 60) {
+        let idle = self
+            .last_activity
+            .lock()
+            .unwrap()
+            .elapsed()
+            .max(now.duration_since(*self.last_activity_wall.lock().unwrap()).unwrap_or_default());
+        if idle >= Duration::from_secs(minutes * 60) {
             self.lock("inactivity");
             return true;
         }
@@ -371,7 +411,10 @@ impl Core {
         sandiq_core::store::write_atomic(&self.quick_unlock_file(), &bytes).map_err(err)
     }
 
-    pub fn set_quick_unlock(&self, enabled: bool) -> Result<(), String> {
+    /// Turning Touch ID on needs the master password: otherwise anyone at an
+    /// unlocked Mac could switch it on, and toggling it would restart the 7-day
+    /// "ask for the master password" window forever.
+    pub fn set_quick_unlock(&self, enabled: bool, password: Option<&str>) -> Result<(), String> {
         if !enabled {
             sandiq_macos::clear();
             let _ = std::fs::remove_file(self.quick_unlock_file());
@@ -380,6 +423,17 @@ impl Core {
         if !sandiq_macos::biometry_available() {
             return Err("Touch ID недоступен на этом компьютере".into());
         }
+        let password = password.ok_or("Введите мастер-пароль, чтобы включить Touch ID")?;
+        let key = self.with(|v| Ok(v.key().clone()))?;
+        if !key.same_as(&MasterKey::from_password(password)) {
+            return Err("Мастер-пароль неверный".into());
+        }
+        self.enable_quick_unlock_with(&key)
+    }
+
+    /// Re-stores the Touch ID key after the master password changed (the
+    /// person has just typed the new password).
+    pub fn refresh_quick_unlock(&self) -> Result<(), String> {
         let key = self.with(|v| Ok(v.key().clone()))?;
         self.enable_quick_unlock_with(&key)
     }
@@ -387,7 +441,7 @@ impl Core {
     pub fn unlock_quick(&self) -> Result<(), String> {
         let state = self.quick_unlock_state().ok_or("Touch ID не настроен")?;
         if !self.quick_unlock_usable() {
-            let _ = self.set_quick_unlock(false);
+            let _ = self.set_quick_unlock(false, None);
             return Err("Нужен мастер-пароль (после перезагрузки и раз в неделю)".into());
         }
         let mode = if state.mode == "keychain-biometry" {
@@ -443,12 +497,14 @@ impl Core {
                 "username" => data.username.clone(),
                 "url" => data.urls.first().cloned().unwrap_or_default(),
                 "totp" => totp::totp_of(&e)?.code_now().code,
-                other => data
-                    .fields
-                    .iter()
-                    .find(|f| f.name == other)
-                    .map(|f| f.value.clone())
-                    .ok_or_else(|| Error::NotFound(other.to_string()))?,
+                other => {
+                    let name = other.strip_prefix("field:").unwrap_or(other);
+                    data.fields
+                        .iter()
+                        .find(|f| f.name == name)
+                        .map(|f| f.value.clone())
+                        .ok_or_else(|| Error::NotFound(name.to_string()))?
+                }
             }))
         })?;
         self.remember(id);
@@ -491,13 +547,56 @@ impl Core {
         })
     }
 
+    /// An entry for display: the password, hidden fields and the 2FA secret are
+    /// left out (they reach the webview only through [Core::reveal], when the
+    /// person presses "Показать", or [Core::entry_for_edit] in the editor).
     pub fn entry(&self, id: &str) -> Result<Value, String> {
+        let entry_id = parse(id)?;
+        self.with(|v| {
+            let e = v.db().entry(entry_id).ok_or_else(|| Error::NotFound(id.to_string()))?;
+            let mut data = model::read_entry(&e);
+            data.password.zeroize();
+            data.password.clear();
+            data.otp.zeroize();
+            data.otp.clear();
+            for f in data.fields.iter_mut().filter(|f| f.protected) {
+                f.value.zeroize();
+                f.value.clear();
+            }
+            let summary = model::summarize(v.db(), entry_id).expect("exists");
+            Ok(json!({ "summary": summary, "data": data }))
+        })
+    }
+
+    /// The whole entry, secrets included: only the editor asks for it.
+    pub fn entry_for_edit(&self, id: &str) -> Result<Value, String> {
         let entry_id = parse(id)?;
         self.with(|v| {
             let e = v.db().entry(entry_id).ok_or_else(|| Error::NotFound(id.to_string()))?;
             let data = model::read_entry(&e);
             let summary = model::summarize(v.db(), entry_id).expect("exists");
             Ok(json!({ "summary": summary, "data": data }))
+        })
+    }
+
+    /// One secret, shown because the person pressed "Показать":
+    /// "password" or "field:<name>".
+    pub fn reveal(&self, id: &str, field: &str) -> Result<Zeroizing<String>, String> {
+        let entry_id = parse(id)?;
+        self.with(|v| {
+            let e = v.db().entry(entry_id).ok_or_else(|| Error::NotFound(id.to_string()))?;
+            let data = model::read_entry(&e);
+            Ok(Zeroizing::new(match field {
+                "password" => data.password.clone(),
+                other => {
+                    let name = other.strip_prefix("field:").unwrap_or(other);
+                    data.fields
+                        .iter()
+                        .find(|f| f.name == name)
+                        .map(|f| f.value.clone())
+                        .ok_or_else(|| Error::NotFound(name.to_string()))?
+                }
+            }))
         })
     }
 
@@ -517,7 +616,7 @@ impl Core {
 
     pub fn create(&self, password: &str, repo: Option<&str>, kdf: KdfParams) -> Result<(), String> {
         let mut settings = Settings::load(&self.paths).unwrap_or_default();
-        settings.remote = repo.filter(|r| !r.trim().is_empty()).map(remote_from);
+        settings.remote = repo.filter(|r| !r.trim().is_empty()).map(|r| remote_from(&r)).transpose()?;
         let vault = Vault::create(self.paths.clone(), settings, password, kdf).map_err(err)?;
         *self.vault() = Some(vault);
         self.touch();
@@ -528,7 +627,7 @@ impl Core {
 
     pub fn clone_remote_vault(&self, repo: &str, password: &str) -> Result<(), String> {
         let mut settings = Settings::load(&self.paths).unwrap_or_default();
-        let remote = remote_from(repo);
+        let remote = remote_from(repo)?;
         if let Some(slug) = remote.github_slug() {
             let token = TokenStore::load().ok_or("Сначала подключите GitHub")?;
             github::check_repo(&token, &slug).map_err(err)?;
@@ -573,16 +672,8 @@ pub fn parse(id: &str) -> Result<EntryId, String> {
     model::parse_entry_id(id).ok_or_else(|| "неверный id записи".to_string())
 }
 
-pub fn remote_from(repo: &str) -> RemoteConfig {
-    let repo = repo.trim();
-    if repo.contains("://") || repo.starts_with('/') || repo.starts_with("git@") {
-        RemoteConfig {
-            url: repo.to_string(),
-            branch: "main".into(),
-        }
-    } else {
-        RemoteConfig::github(repo)
-    }
+pub fn remote_from(repo: &str) -> Result<RemoteConfig, String> {
+    RemoteConfig::parse(repo).map_err(err)
 }
 
 // ------------------------------------------------------------ clipboard backend
@@ -604,6 +695,11 @@ fn set_clipboard(text: &str) -> Result<(), String> {
     {
         use arboard::SetExtWindows;
         return cb.set().exclude_from_history().exclude_from_cloud().text(text).map_err(err);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use arboard::SetExtLinux;
+        return cb.set().exclude_from_history().text(text).map_err(err);
     }
     #[allow(unreachable_code)]
     cb.set_text(text).map_err(err)

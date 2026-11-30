@@ -192,8 +192,39 @@ pub fn check_master_password(password: &str) -> Result<()> {
     let mut distinct = chars.clone();
     distinct.sort();
     distinct.dedup();
-    if distinct.len() < 6 {
+    if distinct.len() < 8 {
         return Err(Error::WeakPassword("слишком мало разных символов".into()));
+    }
+    // well-known passwords and keyboard walks, in Latin and Russian layouts
+    let lower = password.to_lowercase();
+    const COMMON: [&str; 16] = [
+        "password", "passw0rd", "qwerty", "asdf", "zxcv", "1q2w", "qazwsx", "12345", "abc123", "letmein",
+        "iloveyou", "admin", "welcome", "пароль", "йцукен", "фыва",
+    ];
+    if chars.len() < 28 {
+        if let Some(found) = COMMON.iter().find(|c| lower.contains(*c)) {
+            return Err(Error::WeakPassword(format!("в пароле известное сочетание «{found}»")));
+        }
+    }
+    // a passphrase: enough real words, not "one two three four five"
+    let tokens: Vec<&str> = password.split(|c: char| c.is_whitespace() || "-_.,;:+/".contains(c)).filter(|t| !t.is_empty()).collect();
+    if tokens.len() >= 3 && chars.len() < 24 {
+        let mut long: Vec<String> = tokens
+            .iter()
+            .filter(|t| t.chars().count() >= 4)
+            .filter(|t| {
+                let mut c: Vec<char> = t.chars().collect();
+                c.sort();
+                c.dedup();
+                c.len() >= 2
+            })
+            .map(|t| t.to_lowercase())
+            .collect();
+        long.sort();
+        long.dedup();
+        if long.len() < 5 {
+            return Err(Error::WeakPassword("нужно не меньше 5 разных слов длиной от 4 букв".into()));
+        }
     }
     // a short chunk repeated: "abcdabcdabcdabcd"
     for period in 1..=chars.len() / 3 {
@@ -217,6 +248,35 @@ pub fn check_master_password(password: &str) -> Result<()> {
         return Err(Error::WeakPassword("пароль — последовательность символов".into()));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod master_password_rule {
+    use super::check_master_password;
+
+    #[test]
+    fn weak_examples_from_the_audit_are_refused() {
+        for weak in [
+            "Password12345678",
+            "qwertyuiopasdfgh",
+            "aaaaaaaaaaabcdef",
+            "1q2w3e4r5t6y7u8i",
+            "password password1",
+            "one two three four five",
+            "aaa bbb ccc ddd eee",
+            "йцукенгшщзхъфыва",
+        ] {
+            assert!(check_master_password(weak).is_err(), "{weak}");
+        }
+        for strong in [
+            "plank oxidize sushi rumble tavern",
+            "correct horse battery staple tavern",
+            "k7#Rq!vZ2m@Tn9$xWp4L",
+            "velvet-anchor-cobalt-meadow-thimble",
+        ] {
+            assert!(check_master_password(strong).is_ok(), "{strong}");
+        }
+    }
 }
 
 #[cfg(test)]

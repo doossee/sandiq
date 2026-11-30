@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { api, errorText, type EntryData, type EntrySummary, type HistoryItem } from "../lib/api";
   import { breakable, dateLong, dateTime, parseUtc, plural, purgeText, sizeText, splitUrl, esc } from "../lib/format";
@@ -30,6 +30,9 @@
   let data = $state<EntryData | null>(null);
   let error = $state("");
   let reveal = $state<Record<string, boolean>>({});
+  // shown secrets, fetched only when «Показать» is pressed and dropped on hide
+  let secrets = $state<Record<string, string>>({});
+  let hideTimer: ReturnType<typeof setTimeout> | undefined;
   let otp = $state<{ code: string; remaining: number; period: number } | null>(null);
   let history = $state<HistoryItem[]>([]);
   let showHistory = $state(false);
@@ -55,7 +58,7 @@
     const sameEntry = loadedFor.startsWith(entry.id + "|");
     loadedFor = key;
     if (!sameEntry) {
-      reveal = {};
+      hideAll();
       showHistory = false;
       version = null;
       confirmPurge = false;
@@ -81,6 +84,52 @@
   onDestroy(() => clearInterval(timer));
 
   const DOTS = "••••••••••••";
+
+  function hideAll() {
+    clearTimeout(hideTimer);
+    reveal = {};
+    secrets = {};
+  }
+
+  /** key: "password", "f:<name>" or "h<index>"; asks the app for the secret only now. */
+  async function toggleReveal(key: string) {
+    if (reveal[key]) {
+      reveal[key] = false;
+      delete secrets[key];
+      return;
+    }
+    try {
+      if (key === "password") secrets[key] = await api.revealField(entry.id, "password");
+      else if (key.startsWith("f:")) secrets[key] = await api.revealField(entry.id, "field:" + key.slice(2));
+      else secrets[key] = await api.revealHistoryPassword(entry.id, Number(key.slice(1)));
+      reveal[key] = true;
+      // shown secrets do not stay on screen: hide after a minute
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(hideAll, 60_000);
+    } catch (e) {
+      onToast(errorText(e), "alert", undefined, true);
+    }
+  }
+
+  onMount(() => {
+    // leaving the window hides what was shown
+    const onHide = () => hideAll();
+    const onVisibility = () => document.hidden && hideAll();
+    window.addEventListener("blur", onHide);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("blur", onHide);
+      document.removeEventListener("visibilitychange", onVisibility);
+      clearTimeout(hideTimer);
+    };
+  });
+
+  /** A file name from the vault, reduced to a plain name for the Save dialog. */
+  function plainName(name: string): string {
+    const base = name.split(/[\\/]/).pop() ?? "";
+    const clean = base.replace(/[\u0000-\u001f\u007f]/g, "").replace(/^\.+/, "").trim();
+    return clean || "attachment";
+  }
 
   async function restore() {
     try {
@@ -112,7 +161,7 @@
       await api.restoreVersion(entry.id, index);
       version = null;
       showHistory = false;
-      reveal = {};
+      hideAll();
       onToast(`Версия${when ? " от " + dateLong(when) : ""} снова текущая`, "restore", async () => {
         await api.restoreVersion(entry.id, 0);
         await onChanged();
@@ -135,7 +184,8 @@
   }
 
   async function exportAttachment(name: string) {
-    const path = await save({ defaultPath: name });
+    // never let a name from the vault pick the folder (e.g. a login-items folder)
+    const path = await save({ defaultPath: plainName(name) });
     if (!path) return;
     try {
       await api.saveAttachment(entry.id, name, path);
@@ -202,7 +252,7 @@
           {#if entry.group.length}<span class="nowrap"><Icon name="folder" cls="inline" />{entry.group.join(" / ")}</span>&nbsp;·&nbsp;{/if}Изменена {modified ? dateTime(modified) : "—"}
         </p>
         {#if data.tags.length}
-          <p class="tags">{#each data.tags as t (t)}<span class="chip">{t}</span>{/each}</p>
+          <p class="tags">{#each data.tags as t, i (i)}<span class="chip">{t}</span>{/each}</p>
         {/if}
       </div>
     </header>
@@ -216,15 +266,15 @@
       <div class="g-row tall">
         <span class="g-label">Пароль</span>
         <span class="g-value">
-          {#if !data.password}
+          {#if !entry.has_password}
             <span class="secondary">нет</span>
           {:else if reveal.password}
-            <span class="secret mono selectable">{@html breakable(data.password)}</span>
+            <span class="secret mono selectable">{@html breakable(secrets.password ?? "")}</span>
           {:else}
             <span class="secret masked" role="img" aria-label="скрыт">{DOTS}</span>
           {/if}
         </span>
-        {#if data.password}
+        {#if entry.has_password}
           <span class="g-acts">
             <button
               class="btn btn-icon"
@@ -232,7 +282,7 @@
               aria-label={reveal.password ? "Скрыть пароль" : "Показать пароль"}
               data-tip={reveal.password ? "Скрыть" : "Показать"}
               data-tip-pos="side"
-              onclick={() => (reveal.password = !reveal.password)}
+              onclick={() => toggleReveal("password")}
             >
               <Icon name={reveal.password ? "eyeOff" : "eye"} />
             </button>
@@ -280,7 +330,7 @@
         </div>
       {/if}
     </div>
-    {#if !entry.in_trash && data.password}
+    {#if !entry.in_trash && entry.has_password}
       <p class="keys caption secondary" aria-hidden="true">
         <span><span class="kbd">↵</span> пароль</span>
         {#if data.username}<span><span class="kbd">⌘↵</span> логин</span>{/if}
@@ -312,7 +362,7 @@
               {#if f.protected && !reveal["f:" + f.name]}
                 <span class="secret masked" role="img" aria-label="скрыто">{DOTS}</span>
               {:else}
-                <span class="selectable" class:mono={f.protected}>{@html breakable(f.value)}</span>
+                <span class="selectable" class:mono={f.protected}>{@html breakable(f.protected ? (secrets["f:" + f.name] ?? "") : f.value)}</span>
               {/if}
             </span>
             <span class="g-acts">
@@ -323,12 +373,12 @@
                   aria-label={(reveal["f:" + f.name] ? "Скрыть " : "Показать ") + f.name}
                   data-tip={reveal["f:" + f.name] ? "Скрыть" : "Показать"}
                   data-tip-pos="side"
-                  onclick={() => (reveal["f:" + f.name] = !reveal["f:" + f.name])}
+                  onclick={() => toggleReveal("f:" + f.name)}
                 >
                   <Icon name={reveal["f:" + f.name] ? "eyeOff" : "eye"} />
                 </button>
               {/if}
-              {@render copyBtn(f.name, "Копировать «" + f.name + "»")}
+              {@render copyBtn("field:" + f.name, "Копировать «" + f.name + "»")}
             </span>
           </div>
         {/each}
@@ -405,7 +455,7 @@
                 <dt class="secondary">Пароль</dt>
                 <dd class="hv-pass">
                   {#if reveal["h" + h.index]}
-                    <span class="secret mono selectable">{@html breakable(version.data.password)}</span>
+                    <span class="secret mono selectable">{@html breakable(secrets["h" + h.index] ?? "")}</span>
                   {:else}
                     <span class="secret masked" role="img" aria-label="скрыт">{DOTS}</span>
                   {/if}
@@ -413,7 +463,7 @@
                     class="btn btn-icon"
                     aria-pressed={!!reveal["h" + h.index]}
                     aria-label={reveal["h" + h.index] ? "Скрыть пароль этой версии" : "Показать пароль этой версии"}
-                    onclick={() => (reveal["h" + h.index] = !reveal["h" + h.index])}
+                    onclick={() => toggleReveal("h" + h.index)}
                   >
                     <Icon name={reveal["h" + h.index] ? "eyeOff" : "eye"} />
                   </button>

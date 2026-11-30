@@ -105,6 +105,7 @@
 
   onMount(() => {
     api.info().then((i) => (clipboardSeconds = i.settings.clipboard_seconds)).catch(() => {});
+    const locked = on("vault://locked", () => location.reload());
     const sub = on("vault://quick-open", () => {
       query = "";
       index = 0;
@@ -114,7 +115,10 @@
       input?.focus();
     });
     input?.focus();
-    return () => sub.then((u) => u());
+    return () => {
+      sub.then((u) => u());
+      locked.then((u) => u());
+    };
   });
 
   const keysFor = (e: EntrySummary) => {

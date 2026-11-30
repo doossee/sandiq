@@ -1,21 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
-  "identifier": "default",
-  "description": "Main and quick-search windows",
-  "windows": [
-    "main",
-    "quick"
-  ],
+  "identifier": "main",
+  "description": "Main window",
+  "windows": ["main"],
   "permissions": [
     "core:default",
     "core:window:allow-hide",
     "core:window:allow-show",
     "core:window:allow-set-focus",
     "core:window:allow-start-dragging",
+    "core:webview:allow-set-webview-zoom",
     "dialog:allow-open",
-    "dialog:allow-save",
-    "dialog:allow-message",
-    "dialog:allow-ask",
-    "core:webview:allow-set-webview-zoom"
+    "dialog:allow-save"
   ]
 }

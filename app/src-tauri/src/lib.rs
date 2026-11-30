@@ -285,6 +285,10 @@ pub fn run() {
             commands::entries,
             commands::recent,
             commands::entry,
+            commands::entry_for_edit,
+            commands::reveal_field,
+            commands::reveal_history_password,
+            commands::sync_keep_local,
             commands::save_entry,
             commands::delete_entry,
             commands::restore_entry,
@@ -325,7 +329,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Sandiq")
         .run(|app, event| {
-            if let RunEvent::ExitRequested { .. } = event {
+            // ⌘Q, the menu-bar "Quit" and a system shutdown all end up here:
+            // lock, which also clears a password still on the clipboard
+            if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
                 app.state::<Arc<Core>>().lock("quit");
             }
         });

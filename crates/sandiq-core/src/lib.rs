@@ -1,6 +1,7 @@
 //! Sandiq core: the encrypted KDBX 4 file, entries, search, generator, TOTP,
 //! record-level merge and git synchronisation. Shared by the CLI and the app.
 
+pub mod alloc;
 pub mod config;
 pub mod error;
 pub mod generator;

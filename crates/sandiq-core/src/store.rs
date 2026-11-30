@@ -56,7 +56,10 @@ fn default_parallelism() -> u32 {
 impl KdfParams {
     /// Small parameters for tests only. Never used for real databases.
     #[doc(hidden)]
+    /// Fast parameters for tests. Calling it also lets weak parameters through
+    /// [encrypt] for the rest of the process (tests save thousands of times).
     pub fn insecure_for_tests() -> Self {
+        WEAK_KDF_ALLOWED.store(true, std::sync::atomic::Ordering::Relaxed);
         KdfParams {
             iterations: 1,
             memory_bytes: 1024 * 1024,
@@ -122,27 +125,53 @@ pub fn new_database_config(kdf: KdfParams) -> DatabaseConfig {
 }
 
 /// Decrypts a database from bytes.
+/// Opens a Sandiq database: KDBX 4 only. Files from elsewhere (KDBX 3.1,
+/// KeePass 1) go through [decrypt_import], which the person starts on purpose.
 pub fn decrypt(bytes: &[u8], key: &MasterKey) -> Result<Database> {
-    let result = decrypt_inner(bytes, key);
+    let result = decrypt_inner(bytes, key, false);
+    crate::wipe::scrub_stack();
+    result
+}
+
+/// Opens a file the person chose to import: older KeePass formats too.
+pub fn decrypt_import(bytes: &[u8], key: &MasterKey) -> Result<Database> {
+    let result = decrypt_inner(bytes, key, true);
     crate::wipe::scrub_stack();
     result
 }
 
 #[inline(never)]
-fn decrypt_inner(bytes: &[u8], key: &MasterKey) -> Result<Database> {
+fn decrypt_inner(bytes: &[u8], key: &MasterKey, legacy: bool) -> Result<Database> {
     check_kdf_cost(bytes)?;
-    Database::parse(bytes, key.database_key()).map_err(map_open_error)
+    if !legacy && !is_kdbx4(bytes) {
+        // KeePass 1 files authenticate with a 16-bit check: never take one from a remote
+        return Err(Error::Corrupt("это не файл KDBX 4".into()));
+    }
+    // a malformed header must not take the app down (the parser can panic on it)
+    let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Database::parse(bytes, key.database_key())));
+    match parsed {
+        Ok(r) => r.map_err(map_open_error),
+        Err(_) => Err(Error::Corrupt("файл повреждён".into())),
+    }
+}
+
+fn is_kdbx4(bytes: &[u8]) -> bool {
+    bytes.len() >= 12
+        && bytes[0..4] == 0x9AA2_D903u32.to_le_bytes()
+        && bytes[4..8] == 0xB54B_FB67u32.to_le_bytes()
+        && u16::from_le_bytes([bytes[10], bytes[11]]) == 4
 }
 
 /// Upper bounds for the key derivation a file asks for. The KDF parameters sit in
 /// the header and are only authenticated after the KDF has run, so a tampered
 /// file (from a remote repository or an import) could otherwise ask for days of
 /// work or terabytes of memory. Generous: KeePassXC's own maximums are far below.
-const MAX_ARGON2_MEMORY: u64 = 2 * 1024 * 1024 * 1024;
-/// memory in MiB × iterations: 64 MiB × 3200, or 1 GiB × 200
-const MAX_ARGON2_WORK: u64 = 204_800;
+const MAX_ARGON2_MEMORY: u64 = 1024 * 1024 * 1024;
+/// memory in MiB × iterations: 64 MiB × 1024, or 1 GiB × 64 — a few seconds at
+/// most on a slow machine (Sandiq itself calibrates to about one second)
+const MAX_ARGON2_WORK: u64 = 65_536;
 const MAX_ARGON2_PARALLELISM: u64 = 64;
-const MAX_AES_ROUNDS: u64 = 500_000_000;
+const MAX_AES_ROUNDS: u64 = 100_000_000;
 
 const AES_KDF: [u8; 16] = [0xc9, 0xd9, 0xf3, 0x9a, 0x62, 0x8a, 0x44, 0x60, 0xbf, 0x74, 0x0d, 0x08, 0xc1, 0x8a, 0x4f, 0xea];
 
@@ -243,6 +272,35 @@ fn variant_dictionary(d: &[u8]) -> KdfFields {
     out
 }
 
+/// A file that arrived with a weak or old key derivation (an import, another
+/// client) is written back with at least Sandiq's minimum: the encrypted file on
+/// GitHub is what an attacker would try to brute-force.
+static WEAK_KDF_ALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn raise_kdf(db: &mut Database) {
+    if WEAK_KDF_ALLOWED.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let weak = match &db.config.kdf_config {
+        KdfConfig::Argon2id { iterations, memory, .. } => *iterations < MIN_ITERATIONS || *memory < MIN_MEMORY,
+        _ => true,
+    };
+    if weak {
+        let p = KdfParams::from_config(&db.config).unwrap_or_default();
+        let p = KdfParams {
+            iterations: p.iterations.max(MIN_ITERATIONS),
+            memory_bytes: p.memory_bytes.max(MIN_MEMORY),
+            parallelism: p.parallelism.max(1),
+        };
+        db.config.kdf_config = KdfConfig::Argon2id {
+            iterations: p.iterations,
+            memory: p.memory_bytes,
+            parallelism: p.parallelism,
+            version: argon2::Version::Version13,
+        };
+    }
+}
+
 /// Reads and decrypts a database file.
 pub fn read_file(path: &Path, key: &MasterKey) -> Result<Database> {
     let bytes = fs::read(path)?;
@@ -260,6 +318,7 @@ fn map_open_error(e: DatabaseOpenError) -> Error {
 /// Encrypts the database and checks that the result opens again with the same
 /// key and holds the same number of entries and groups.
 pub fn encrypt(db: &mut Database, key: &MasterKey) -> Result<Vec<u8>> {
+    raise_kdf(db);
     db.rebuild_references();
     db.meta.generator = Some("Sandiq".to_string());
     let bytes = encrypt_inner(db, key);

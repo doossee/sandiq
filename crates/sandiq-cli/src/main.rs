@@ -9,6 +9,10 @@
 //! sandiq sync                         синхронизировать с GitHub
 //! ```
 
+// Freed memory is zeroed: decrypted data must not outlive its buffers.
+#[global_allocator]
+static ALLOC: sandiq_core::alloc::WipingAllocator = sandiq_core::alloc::WipingAllocator;
+
 mod clipboard;
 mod prompt;
 
@@ -616,7 +620,8 @@ fn cmd_init(ctx: &mut Ctx, paths: &Paths, repo: Option<String>, import: Option<P
         settings.device_name = d;
     }
     settings.remote = repo.as_deref().map(remote_from).transpose()?;
-    let kdf = if std::env::var_os("SANDIQ_TEST_FAST_KDF").is_some() {
+    // tests only: a release build never creates a database with a weak KDF
+    let kdf = if cfg!(debug_assertions) && std::env::var_os("SANDIQ_TEST_FAST_KDF").is_some() {
         KdfParams::insecure_for_tests()
     } else {
         eprintln!("Подбираю параметры Argon2id (около секунды)...");

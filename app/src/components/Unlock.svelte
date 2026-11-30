@@ -98,6 +98,23 @@
     busy = false;
   }
 
+  // a typed password does not wait in the field forever
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  function armIdleClear() {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      if (busy) return;
+      password = "";
+      show = false;
+      if (error && error !== "empty") error = null;
+    }, 60_000);
+  }
+  $effect(() => {
+    void password;
+    if (password) armIdleClear();
+    return () => clearTimeout(idleTimer);
+  });
+
   function onKey(e: KeyboardEvent) {
     if (e.getModifierState) caps = e.getModifierState("CapsLock");
     if (e.key && e.key.length === 1 && /[a-zA-Zа-яА-ЯёЁ]/.test(e.key)) layout = /[а-яА-ЯёЁ]/.test(e.key) ? "ru" : "en";

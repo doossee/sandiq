@@ -31,8 +31,8 @@
     refresh();
     const subs = [
       on("vault://locked", () => {
-        unlockSource = null;
-        refresh();
+        // a fresh page: nothing the unlocked session loaded stays in this webview
+        location.reload();
       }),
       on("vault://unlocked", () => refresh()),
       on("vault://unlock-request", (p: { source?: "quick" | "browser" }) => {

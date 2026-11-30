@@ -13,7 +13,7 @@ use sandiq_core::{
     store::KdfParams,
     totp, Error, MasterKey,
 };
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::core::{err, parse, remote_from, Core, SyncSignal};
 
@@ -72,7 +72,7 @@ pub async fn clone_vault(core: Ctx<'_>, repo: String, password: Zeroizing<String
 #[tauri::command]
 pub async fn import_vault(core: Ctx<'_>, path: String, password: Zeroizing<String>, repo: Option<String>) -> R<()> {
     let mut settings = sandiq_core::config::Settings::load(&core.paths).unwrap_or_default();
-    settings.remote = repo.filter(|r| !r.trim().is_empty()).map(|r| remote_from(&r));
+    settings.remote = repo.filter(|r| !r.trim().is_empty()).map(|r| remote_from(&r)).transpose()?;
     let kdf = KdfParams::calibrate(std::time::Duration::from_secs(1));
     let vault = sandiq_core::Vault::import_file(core.paths.clone(), settings, std::path::Path::new(&path), &password, kdf)
         .map_err(err)?;
@@ -98,9 +98,9 @@ pub fn lock(core: Ctx) {
 }
 
 #[tauri::command]
-pub fn set_quick_unlock(core: Ctx, enabled: bool) -> R<()> {
+pub fn set_quick_unlock(core: Ctx, enabled: bool, password: Option<Zeroizing<String>>) -> R<()> {
     core.touch();
-    core.set_quick_unlock(enabled)
+    core.set_quick_unlock(enabled, password.as_deref().map(|p| p.as_str()))
 }
 
 #[tauri::command]
@@ -119,6 +119,18 @@ pub fn recent(core: Ctx) -> Value {
 pub fn entry(core: Ctx, id: String) -> R<Value> {
     core.touch();
     core.entry(&id)
+}
+
+#[tauri::command]
+pub fn entry_for_edit(core: Ctx, id: String) -> R<Value> {
+    core.touch();
+    core.entry_for_edit(&id)
+}
+
+#[tauri::command]
+pub fn reveal_field(core: Ctx, id: String, field: String) -> R<Zeroizing<String>> {
+    core.touch();
+    core.reveal(&id, &field)
 }
 
 #[tauri::command]
@@ -152,7 +164,22 @@ pub fn history(core: Ctx, id: String) -> R<Value> {
 pub fn history_version(core: Ctx, id: String, index: usize) -> R<EntryData> {
     core.touch();
     let id = parse(&id)?;
-    core.with(|v| model::history_version(v.db(), id, index))
+    // the old password only through reveal_history_password
+    core.with(|v| {
+        let mut data = model::history_version(v.db(), id, index)?;
+        data.password.zeroize();
+        data.password.clear();
+        data.otp.zeroize();
+        data.otp.clear();
+        Ok(data)
+    })
+}
+
+#[tauri::command]
+pub fn reveal_history_password(core: Ctx, id: String, index: usize) -> R<Zeroizing<String>> {
+    core.touch();
+    let id = parse(&id)?;
+    core.with(|v| Ok(Zeroizing::new(model::history_version(v.db(), id, index)?.password.clone())))
 }
 
 #[tauri::command]
@@ -211,6 +238,11 @@ pub fn add_attachment(core: Ctx, id: String, path: String) -> R<()> {
     core.touch();
     let id = parse(&id)?;
     let path = std::path::PathBuf::from(path);
+    // every version of the entry keeps a copy, and GitHub refuses files over 100 MB
+    const MAX_ATTACHMENT: u64 = 10 * 1024 * 1024;
+    if std::fs::metadata(&path).map_err(err)?.len() > MAX_ATTACHMENT {
+        return Err("Файл больше 10 МБ — такие лучше хранить вне базы".into());
+    }
     let bytes = std::fs::read(&path).map_err(err)?;
     let name = path
         .file_name()
@@ -249,6 +281,12 @@ pub async fn sync_with_new_password(core: Ctx<'_>, password: Zeroizing<String>) 
 }
 
 #[tauri::command]
+pub async fn sync_keep_local(core: Ctx<'_>) -> R<Value> {
+    core.touch();
+    Ok(json!(core.sync_keep_local()?))
+}
+
+#[tauri::command]
 pub fn status(core: Ctx) -> Value {
     core.status_json()
 }
@@ -256,7 +294,14 @@ pub fn status(core: Ctx) -> Value {
 #[tauri::command]
 pub fn set_remote(core: Ctx, repo: String) -> R<()> {
     core.touch();
-    let remote = remote_from(&repo);
+    let remote = remote_from(&repo)?;
+    // refuse a public repository before the first push (offline: checked later)
+    if let (Some(slug), Some(token)) = (remote.github_slug(), sandiq_core::github::TokenStore::load()) {
+        match sandiq_core::github::check_repo(token.as_str(), &slug) {
+            Ok(_) | Err(sandiq_core::Error::Offline(_)) => {}
+            Err(e) => return Err(err(e)),
+        }
+    }
     if core.is_unlocked() {
         core.with(|v| v.update_settings(|s| s.remote = Some(remote.clone())))?;
         core.signal(SyncSignal::Now);
@@ -366,7 +411,7 @@ pub async fn change_master_password(core: Ctx<'_>, current: Zeroizing<String>, n
     }
     core.with(|v| v.change_master_password(&new))?;
     if core.quick_unlock_state().is_some() {
-        let _ = core.set_quick_unlock(true);
+        let _ = core.refresh_quick_unlock();
     }
     core.signal(SyncSignal::Now);
     Ok(())
