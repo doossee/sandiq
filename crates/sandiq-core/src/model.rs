@@ -590,3 +590,28 @@ pub fn ensure_group_path(db: &mut Database, path: &str) -> GroupId {
     }
     current
 }
+
+// ------------------------------------------------------------ generation
+
+/// Key of the save counter in the database's custom data. It lives inside the
+/// encrypted file, so the remote cannot change it without the master password.
+pub const GENERATION_KEY: &str = "Sandiq.Generation";
+
+/// The save counter of a database, if a Sandiq that knows about it wrote it.
+pub fn generation(db: &Database) -> Option<u64> {
+    match db.meta.custom_data.get(GENERATION_KEY)?.value.as_ref()? {
+        keepass::db::CustomDataValue::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// Sets the save counter (called with the next value before every save).
+pub fn set_generation(db: &mut Database, n: u64) {
+    db.meta.custom_data.insert(
+        GENERATION_KEY.to_string(),
+        keepass::db::CustomDataItem {
+            value: Some(keepass::db::CustomDataValue::String(n.to_string())),
+            last_modification_time: Some(keepass::db::Times::now()),
+        },
+    );
+}

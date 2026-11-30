@@ -310,15 +310,8 @@ impl ZeroizeNow for String {
     }
 }
 
-fn remote_from(repo: &str) -> RemoteConfig {
-    if repo.contains("://") || repo.starts_with('/') || repo.starts_with("git@") {
-        RemoteConfig {
-            url: repo.to_string(),
-            branch: "main".into(),
-        }
-    } else {
-        RemoteConfig::github(repo)
-    }
+fn remote_from(repo: &str) -> Result<RemoteConfig> {
+    Ok(RemoteConfig::parse(repo)?)
 }
 
 fn run(cli: Cli) -> Result<()> {
@@ -343,7 +336,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Remote { repo } => {
             let mut settings = Settings::load(&paths)?;
-            settings.remote = Some(remote_from(&repo));
+            settings.remote = Some(remote_from(&repo)?);
             settings.save(&paths)?;
             println!("Репозиторий: {}", settings.remote.unwrap().url);
             println!("Синхронизируйте: sandiq sync");
@@ -622,7 +615,7 @@ fn cmd_init(ctx: &mut Ctx, paths: &Paths, repo: Option<String>, import: Option<P
     if let Some(d) = device {
         settings.device_name = d;
     }
-    settings.remote = repo.as_deref().map(remote_from);
+    settings.remote = repo.as_deref().map(remote_from).transpose()?;
     let kdf = if std::env::var_os("SANDIQ_TEST_FAST_KDF").is_some() {
         KdfParams::insecure_for_tests()
     } else {
@@ -652,7 +645,7 @@ fn cmd_clone(ctx: &mut Ctx, paths: &Paths, repo: &str, device: Option<String>) -
     if let Some(d) = device {
         settings.device_name = d;
     }
-    let remote = remote_from(repo);
+    let remote = remote_from(repo)?;
     if let Some(slug) = remote.github_slug() {
         let token = TokenStore::load().ok_or_else(|| anyhow!("сначала войдите: sandiq login"))?;
         github::check_repo(&token, &slug)?;

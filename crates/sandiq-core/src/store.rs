@@ -130,7 +130,117 @@ pub fn decrypt(bytes: &[u8], key: &MasterKey) -> Result<Database> {
 
 #[inline(never)]
 fn decrypt_inner(bytes: &[u8], key: &MasterKey) -> Result<Database> {
+    check_kdf_cost(bytes)?;
     Database::parse(bytes, key.database_key()).map_err(map_open_error)
+}
+
+/// Upper bounds for the key derivation a file asks for. The KDF parameters sit in
+/// the header and are only authenticated after the KDF has run, so a tampered
+/// file (from a remote repository or an import) could otherwise ask for days of
+/// work or terabytes of memory. Generous: KeePassXC's own maximums are far below.
+const MAX_ARGON2_MEMORY: u64 = 2 * 1024 * 1024 * 1024;
+/// memory in MiB × iterations: 64 MiB × 3200, or 1 GiB × 200
+const MAX_ARGON2_WORK: u64 = 204_800;
+const MAX_ARGON2_PARALLELISM: u64 = 64;
+const MAX_AES_ROUNDS: u64 = 500_000_000;
+
+const AES_KDF: [u8; 16] = [0xc9, 0xd9, 0xf3, 0x9a, 0x62, 0x8a, 0x44, 0x60, 0xbf, 0x74, 0x0d, 0x08, 0xc1, 0x8a, 0x4f, 0xea];
+
+/// Reads the KDF parameters from a KDBX 3.1/4 header without deriving anything
+/// and refuses absurd ones. Files that are not KDBX are left to the parser.
+pub fn check_kdf_cost(bytes: &[u8]) -> Result<()> {
+    let too_costly = || Error::Corrupt("файл просит слишком дорогую защиту ключа — он повреждён или подделан".into());
+    let u16_at = |i: usize| bytes.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32_at = |i: usize| bytes.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    if u32_at(0) != Some(0x9AA2_D903) || u32_at(4) != Some(0xB54B_FB67) {
+        return Ok(());
+    }
+    let Some(major) = u16_at(10) else { return Ok(()) };
+    let mut i = 12usize;
+    loop {
+        let Some(&id) = bytes.get(i) else { return Ok(()) };
+        let (len, start) = if major >= 4 {
+            (u32_at(i + 1).unwrap_or(0) as usize, i + 5)
+        } else {
+            (u16_at(i + 1).unwrap_or(0) as usize, i + 3)
+        };
+        let Some(data) = start.checked_add(len).and_then(|end| bytes.get(start..end)) else {
+            return Ok(());
+        };
+        match (major, id) {
+            (_, 0) => return Ok(()),
+            // KDBX 3.1: TransformRounds (AES-KDF)
+            (3, 6) if data.len() == 8 => {
+                let rounds = u64::from_le_bytes(data.try_into().expect("8 bytes"));
+                if rounds > MAX_AES_ROUNDS {
+                    return Err(too_costly());
+                }
+            }
+            // KDBX 4: KdfParameters (a variant dictionary)
+            (4.., 11) => {
+                let p = variant_dictionary(data);
+                let is_aes = p.uuid.as_deref() == Some(&AES_KDF[..]);
+                if is_aes {
+                    if p.rounds.unwrap_or(0) > MAX_AES_ROUNDS {
+                        return Err(too_costly());
+                    }
+                } else {
+                    let memory = p.memory.unwrap_or(0);
+                    let iterations = p.iterations.unwrap_or(0);
+                    let lanes = p.parallelism.unwrap_or(1);
+                    if memory > MAX_ARGON2_MEMORY
+                        || (memory / (1024 * 1024)).saturating_mul(iterations) > MAX_ARGON2_WORK
+                        || iterations > MAX_ARGON2_WORK
+                        || lanes > MAX_ARGON2_PARALLELISM
+                    {
+                        return Err(too_costly());
+                    }
+                }
+            }
+            _ => {}
+        }
+        i = start + len;
+    }
+}
+
+#[derive(Default)]
+struct KdfFields {
+    uuid: Option<Vec<u8>>,
+    rounds: Option<u64>,
+    iterations: Option<u64>,
+    memory: Option<u64>,
+    parallelism: Option<u64>,
+}
+
+fn variant_dictionary(d: &[u8]) -> KdfFields {
+    let mut out = KdfFields::default();
+    let mut i = 2; // version
+    while let Some(&kind) = d.get(i) {
+        if kind == 0 {
+            break;
+        }
+        let read_len = |at: usize| d.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+        let Some(klen) = read_len(i + 1) else { break };
+        let Some(key) = d.get(i + 5..i + 5 + klen) else { break };
+        let vstart = i + 5 + klen;
+        let Some(vlen) = read_len(vstart) else { break };
+        let Some(value) = d.get(vstart + 4..vstart + 4 + vlen) else { break };
+        let number = match value.len() {
+            4 => Some(u32::from_le_bytes(value.try_into().expect("4 bytes")) as u64),
+            8 => Some(u64::from_le_bytes(value.try_into().expect("8 bytes"))),
+            _ => None,
+        };
+        match key {
+            b"$UUID" => out.uuid = Some(value.to_vec()),
+            b"R" => out.rounds = number,
+            b"I" => out.iterations = number,
+            b"M" => out.memory = number,
+            b"P" => out.parallelism = number,
+            _ => {}
+        }
+        i = vstart + 4 + vlen;
+    }
+    out
 }
 
 /// Reads and decrypts a database file.

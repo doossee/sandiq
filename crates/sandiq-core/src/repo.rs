@@ -2,15 +2,20 @@
 //!
 //! Only two files are ever written by Sandiq: `vault.kdbx` and `.gitattributes`
 //! (`*.kdbx binary`). Commit messages are `<device> <time>` and nothing else.
+//!
+//! The remote is not trusted: the GitHub token goes only to `https://github.com`,
+//! redirects are not followed, nothing but `vault.kdbx` is ever taken from the
+//! remote's tree, and commits store the exact encrypted bytes (no git filters).
 
 use std::{
     cell::Cell,
     path::{Path, PathBuf},
+    sync::Once,
 };
 
 use git2::{
-    build::RepoBuilder, Commit, Cred, ErrorClass, ErrorCode, FetchOptions, IndexAddOption, Oid, ProxyOptions,
-    PushOptions, RemoteCallbacks, Repository, RepositoryInitOptions, Signature,
+    Commit, ConfigLevel, Cred, ErrorClass, ErrorCode, FetchOptions, FileMode, ObjectType, Oid, ProxyOptions,
+    PushOptions, RemoteCallbacks, RemoteRedirect, Repository, RepositoryInitOptions, Signature,
 };
 use zeroize::Zeroizing;
 
@@ -23,6 +28,19 @@ use crate::{
 pub const GITATTRIBUTES: &str = ".gitattributes";
 const GITATTRIBUTES_CONTENT: &str = "*.kdbx binary\n";
 const REMOTE: &str = "origin";
+/// Local attributes that switch every git filter off, whatever a remote ships.
+const INFO_ATTRIBUTES: &str = "* -text -filter -ident -diff -merge\n";
+/// A vault larger than this is not a vault: refuse it instead of loading it.
+pub const MAX_VAULT_BYTES: usize = 256 * 1024 * 1024;
+
+/// The GitHub token is sent only to GitHub over https. Local test remotes
+/// (paths, `file://`) never get it, and neither does any other host.
+pub fn token_allowed_for(url: &str) -> bool {
+    match url.strip_prefix("https://github.com/") {
+        Some(rest) => !rest.is_empty() && !rest.contains(['@', '\\']),
+        None => false,
+    }
+}
 
 /// Credentials for an `https://` remote: a GitHub token, sent as the password.
 #[derive(Clone, Default)]
@@ -56,7 +74,10 @@ pub enum PushResult {
 
 fn callbacks<'a>(auth: &'a Auth, tried: &'a Cell<bool>) -> RemoteCallbacks<'a> {
     let mut cb = RemoteCallbacks::new();
-    cb.credentials(move |_url, _user, _allowed| {
+    cb.credentials(move |url, _user, _allowed| {
+        if !token_allowed_for(url) {
+            return Err(git2::Error::from_str("credentials are sent only to https://github.com"));
+        }
         if tried.replace(true) {
             return Err(git2::Error::from_str("authentication failed"));
         }
@@ -79,17 +100,61 @@ fn map_net_error(e: git2::Error, tried_auth: bool) -> Error {
     if msg.contains("not found") && msg.contains("repository") || msg.contains("404") {
         return Error::RepoNotFound;
     }
+    // a certificate that does not check out is not "no network": it may be interception
+    if e.class() == ErrorClass::Ssl || e.code() == ErrorCode::Certificate {
+        return Error::Tls(e.message().to_string());
+    }
     match e.class() {
-        ErrorClass::Net | ErrorClass::Ssl | ErrorClass::Os | ErrorClass::Http => Error::Offline(e.message().to_string()),
+        ErrorClass::Net | ErrorClass::Os | ErrorClass::Http => Error::Offline(e.message().to_string()),
         _ => Error::Git(e.message().to_string()),
     }
 }
 
 fn set_timeouts() {
-    // Fail fast when there is no network instead of hanging the UI.
-    unsafe {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| unsafe {
+        // Fail fast when there is no network instead of hanging the UI.
         let _ = git2::opts::set_server_connect_timeout_in_milliseconds(10_000);
         let _ = git2::opts::set_server_timeout_in_milliseconds(30_000);
+        // Ignore ~/.gitconfig and /etc/gitconfig: url.*.insteadOf or a proxy there
+        // must not redirect the vault (or the token) somewhere else.
+        for level in [ConfigLevel::Global, ConfigLevel::XDG, ConfigLevel::System, ConfigLevel::ProgramData] {
+            let _ = git2::opts::set_search_path(level, "");
+        }
+    });
+}
+
+fn fetch_options<'a>(auth: &'a Auth, tried: &'a Cell<bool>) -> FetchOptions<'a> {
+    let mut fo = FetchOptions::new();
+    fo.remote_callbacks(callbacks(auth, tried));
+    let mut proxy = ProxyOptions::new();
+    proxy.auto();
+    fo.proxy_options(proxy);
+    fo.follow_redirects(RemoteRedirect::None);
+    fo
+}
+
+fn write_info_attributes(repo: &Repository) -> Result<()> {
+    let info = repo.path().join("info");
+    std::fs::create_dir_all(&info)?;
+    store::write_atomic(&info.join("attributes"), INFO_ATTRIBUTES.as_bytes())?;
+    Ok(())
+}
+
+fn index_entry(path: &str, id: Oid, size: usize) -> git2::IndexEntry {
+    git2::IndexEntry {
+        ctime: git2::IndexTime::new(0, 0),
+        mtime: git2::IndexTime::new(0, 0),
+        dev: 0,
+        ino: 0,
+        mode: u32::from(FileMode::Blob) as u32,
+        uid: 0,
+        gid: 0,
+        file_size: size as u32,
+        id,
+        flags: 0,
+        flags_extended: 0,
+        path: path.as_bytes().to_vec(),
     }
 }
 
@@ -108,6 +173,7 @@ impl Repo {
         let mut opts = RepositoryInitOptions::new();
         opts.initial_head(branch);
         let repo = Repository::init_opts(dir, &opts)?;
+        write_info_attributes(&repo)?;
         store::write_atomic(&dir.join(GITATTRIBUTES), GITATTRIBUTES_CONTENT.as_bytes())?;
         Ok(Repo {
             repo,
@@ -118,6 +184,7 @@ impl Repo {
 
     pub fn open(dir: &Path, branch: &str) -> Result<Repo> {
         let repo = Repository::open(dir)?;
+        write_info_attributes(&repo)?;
         Ok(Repo {
             repo,
             dir: dir.to_path_buf(),
@@ -126,34 +193,15 @@ impl Repo {
     }
 
     /// Clones `url` into `dir`. An empty remote gives an empty repository.
+    /// Only our branch is fetched and only `vault.kdbx` is taken from it: the
+    /// remote's other files (symlinks, `.gitattributes`, anything) are never
+    /// checked out.
     pub fn clone(url: &str, dir: &Path, branch: &str, auth: &Auth) -> Result<Repo> {
-        set_timeouts();
-        let tried = Cell::new(false);
-        let mut fo = FetchOptions::new();
-        fo.remote_callbacks(callbacks(auth, &tried));
-        let mut proxy = ProxyOptions::new();
-        proxy.auto();
-        fo.proxy_options(proxy);
-        let mut builder = RepoBuilder::new();
-        builder.fetch_options(fo);
-        let repo = builder.clone(url, dir).map_err(|e| map_net_error(e, tried.get()))?;
-        let mut r = Repo {
-            repo,
-            dir: dir.to_path_buf(),
-            branch: branch.to_string(),
-        };
-        if r.head().is_none() {
-            match r.remote_head() {
-                // the remote's default branch is not ours: check ours out
-                Some(remote) => r.fast_forward(remote)?,
-                // empty remote: make HEAD point at our branch
-                None => r.repo.set_head(&format!("refs/heads/{branch}"))?,
-            }
+        let r = Repo::init(dir, branch)?;
+        r.set_remote(url)?;
+        if let Some(remote) = r.fetch(auth)? {
+            r.fast_forward(remote)?;
         }
-        if !dir.join(GITATTRIBUTES).exists() {
-            store::write_atomic(&dir.join(GITATTRIBUTES), GITATTRIBUTES_CONTENT.as_bytes())?;
-        }
-        r.branch = branch.to_string();
         Ok(r)
     }
 
@@ -196,7 +244,13 @@ impl Repo {
         let Some(entry) = tree.get_name(DB_FILE) else {
             return Ok(None);
         };
+        if entry.kind() != Some(ObjectType::Blob) || entry.filemode() != i32::from(FileMode::Blob) {
+            return Err(Error::Corrupt("vault.kdbx в репозитории — не обычный файл".into()));
+        }
         let blob = self.repo.find_blob(entry.id())?;
+        if blob.size() > MAX_VAULT_BYTES {
+            return Err(Error::Corrupt("vault.kdbx в репозитории слишком большой".into()));
+        }
         Ok(Some(blob.content().to_vec()))
     }
 
@@ -222,48 +276,47 @@ impl Repo {
         Ok(Signature::now(name, "sandiq@localhost")?)
     }
 
-    /// Commits the working `vault.kdbx` (and `.gitattributes`). With
-    /// `merge_parent`, creates a merge commit whose tree also keeps files that
-    /// only the other branch has (e.g. a README created on github.com).
-    pub fn commit(&self, device: &str, message: &str, merge_parent: Option<Oid>) -> Result<Oid> {
+    /// Commits `bytes` as `vault.kdbx` (and our `.gitattributes`). The blob is
+    /// made from these exact bytes, so no git filter or attribute can change
+    /// what is committed. With `merge_parent`, creates a merge commit that also
+    /// keeps plain files only the other side has (never written to disk).
+    pub fn commit(&self, device: &str, message: &str, merge_parent: Option<Oid>, bytes: &[u8]) -> Result<Oid> {
         let mut index = self.repo.index()?;
+        index.clear()?;
+        // start from what HEAD has (e.g. a README made on github.com stays)
+        if let Some(h) = self.head() {
+            index.read_tree(&self.repo.find_commit(h)?.tree()?)?;
+        }
+        // a merge also keeps regular files only the other side has; they are
+        // carried in the tree, never written to disk
         if let Some(other) = merge_parent {
             let theirs = self.repo.find_commit(other)?.tree()?;
-            let ours = self.head().map(|h| self.repo.find_commit(h).and_then(|c| c.tree())).transpose()?;
-            index.clear()?;
-            if let Some(ours) = &ours {
-                index.read_tree(ours)?;
-            }
             for entry in theirs.iter() {
-                let name = entry.name().unwrap_or_default().to_string();
-                let in_ours = ours.as_ref().map(|t| t.get_name(&name).is_some()).unwrap_or(false);
-                if !in_ours && name != DB_FILE {
-                    let obj = entry.to_object(&self.repo)?;
-                    if let Some(blob) = obj.as_blob() {
-                        index.add_frombuffer(
-                            &git2::IndexEntry {
-                                ctime: git2::IndexTime::new(0, 0),
-                                mtime: git2::IndexTime::new(0, 0),
-                                dev: 0,
-                                ino: 0,
-                                mode: entry.filemode() as u32,
-                                uid: 0,
-                                gid: 0,
-                                file_size: blob.size() as u32,
-                                id: blob.id(),
-                                flags: 0,
-                                flags_extended: 0,
-                                path: name.clone().into_bytes(),
-                            },
-                            blob.content(),
-                        )?;
-                    }
+                let name = entry.name().unwrap_or_default();
+                if name == DB_FILE || name == GITATTRIBUTES || index.get_path(Path::new(name), 0).is_some() {
+                    continue;
                 }
+                if entry.kind() != Some(ObjectType::Blob) || entry.filemode() != i32::from(FileMode::Blob) {
+                    continue;
+                }
+                let blob = self.repo.find_blob(entry.id())?;
+                index.add_frombuffer(&index_entry(name, blob.id(), blob.size()), blob.content())?;
             }
         }
-        index.add_all([DB_FILE, GITATTRIBUTES].iter(), IndexAddOption::DEFAULT, None)?;
+        let vault = self.repo.blob(bytes)?;
+        if vault != Oid::hash_object(ObjectType::Blob, bytes)? {
+            return Err(Error::Git("blob mismatch".into()));
+        }
+        index.add_frombuffer(&index_entry(DB_FILE, vault, bytes.len()), bytes)?;
+        let attrs = GITATTRIBUTES_CONTENT.as_bytes();
+        let attrs_id = self.repo.blob(attrs)?;
+        index.add_frombuffer(&index_entry(GITATTRIBUTES, attrs_id, attrs.len()), attrs)?;
         index.write()?;
         let tree = self.repo.find_tree(index.write_tree()?)?;
+        // the committed vault is exactly what was verified
+        if tree.get_name(DB_FILE).map(|e| e.id()) != Some(vault) {
+            return Err(Error::Git("committed vault differs from the verified file".into()));
+        }
         let sig = Self::signature(device)?;
         let mut parents: Vec<Commit> = Vec::new();
         if let Some(h) = self.head() {
@@ -291,11 +344,7 @@ impl Repo {
             .find_remote(REMOTE)
             .map_err(|_| Error::Config("репозиторий для синхронизации не настроен".into()))?;
         let tried = Cell::new(false);
-        let mut fo = FetchOptions::new();
-        fo.remote_callbacks(callbacks(auth, &tried));
-        let mut proxy = ProxyOptions::new();
-        proxy.auto();
-        fo.proxy_options(proxy);
+        let mut fo = fetch_options(auth, &tried);
         let refspec = format!("+{}:{}", self.branch_ref(), self.tracking_ref());
         remote
             .fetch(&[refspec.as_str()], Some(&mut fo), None)
@@ -324,6 +373,7 @@ impl Repo {
             let mut proxy = ProxyOptions::new();
             proxy.auto();
             po.proxy_options(proxy);
+            po.follow_redirects(RemoteRedirect::None);
             let refspec = format!("{}:{}", self.branch_ref(), self.branch_ref());
             remote.push(&[refspec.as_str()], Some(&mut po))
         };
@@ -372,12 +422,11 @@ impl Repo {
     pub fn fast_forward(&self, target: Oid) -> Result<()> {
         let commit = self.repo.find_commit(target)?;
         let tree = commit.tree()?;
-        for name in [DB_FILE, GITATTRIBUTES] {
-            if let Some(entry) = tree.get_name(name) {
-                let blob = self.repo.find_blob(entry.id())?;
-                store::write_atomic(&self.dir.join(name), blob.content())?;
-            }
+        // only the vault comes from the remote; our .gitattributes stays ours
+        if let Some(bytes) = self.file_at(target)? {
+            store::write_atomic(&self.db_path(), &bytes)?;
         }
+        store::write_atomic(&self.dir.join(GITATTRIBUTES), GITATTRIBUTES_CONTENT.as_bytes())?;
         self.repo.reference(&self.branch_ref(), target, true, "fast-forward")?;
         if self.repo.head().ok().and_then(|h| h.name().ok().map(String::from)) != Some(self.branch_ref()) {
             self.repo.set_head(&self.branch_ref())?;

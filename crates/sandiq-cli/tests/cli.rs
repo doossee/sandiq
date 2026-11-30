@@ -260,8 +260,21 @@ fn keepassxc_database_imports_without_loss() {
     // upgrading the KDF to Argon2id) export times and binaries differently;
     // compare values, not representation.
     let normalize = |s: &str| -> Vec<String> {
-        s.lines()
-            .map(|l| normalize_time(l.trim()))
+        // Sandiq adds its save counter to Meta/CustomData ("Sandiq.Generation"),
+        // and KeePassXC then exports the block with its own timestamp item. The
+        // export showing it also proves KeePassXC keeps the counter.
+        let mut lines: Vec<&str> = s.lines().map(str::trim).collect();
+        if lines.contains(&"<Key>Sandiq.Generation</Key>") {
+            let meta_end = lines.iter().position(|l| *l == "</Meta>").unwrap_or(lines.len());
+            if let Some(open) = lines[..meta_end].iter().position(|l| *l == "<CustomData>") {
+                if let Some(close) = lines[open..meta_end].iter().position(|l| *l == "</CustomData>") {
+                    lines.drain(open..=open + close);
+                }
+            }
+        }
+        lines
+            .into_iter()
+            .map(|l| normalize_time(l))
             .filter(|l| {
                 !l.starts_with("<Generator>")
                     && !l.starts_with("<SettingsChanged>")

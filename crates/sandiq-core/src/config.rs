@@ -95,6 +95,44 @@ fn default_branch() -> String {
 }
 
 impl RemoteConfig {
+    /// What a person may type as the repository: `owner/repo`, or the same as a
+    /// `https://github.com/…` address. A local path or `file://` URL is allowed for
+    /// tests and offline mirrors (no credentials are ever sent there). Anything
+    /// else — other hosts, `http://`, SSH — is refused: the GitHub token must
+    /// never be offered to a server that is not github.com.
+    pub fn parse(input: &str) -> Result<Self> {
+        let s = input.trim();
+        if s.starts_with('/') || s.starts_with("file://") {
+            return Ok(RemoteConfig {
+                url: s.to_string(),
+                branch: default_branch(),
+            });
+        }
+        let slug = s
+            .strip_prefix("https://github.com/")
+            .or_else(|| s.strip_prefix("github.com/"))
+            .unwrap_or(s)
+            .trim_end_matches('/')
+            .trim_end_matches(".git");
+        let valid_part = |p: &str| {
+            !p.is_empty()
+                && p.len() <= 100
+                && p != "."
+                && p != ".."
+                && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        };
+        let refuse = || Error::Invalid("укажите репозиторий GitHub в виде «владелец/имя», например you/vault".into());
+        if s.contains("://") && !s.starts_with("https://github.com/") {
+            return Err(refuse());
+        }
+        let parts: Vec<&str> = slug.split('/').collect();
+        if parts.len() == 2 && parts.iter().all(|p| valid_part(p)) {
+            Ok(RemoteConfig::github(slug))
+        } else {
+            Err(refuse())
+        }
+    }
+
     pub fn github(owner_repo: &str) -> Self {
         RemoteConfig {
             url: format!("https://github.com/{}.git", owner_repo.trim().trim_end_matches(".git")),
@@ -194,6 +232,10 @@ pub struct State {
     /// "Later" on the backup reminder: do not remind before this time.
     pub backup_snoozed_until: Option<DateTime<Utc>>,
     pub last_purge: Option<DateTime<Utc>>,
+    /// Highest save counter (`Sandiq.Generation` inside the encrypted file) seen
+    /// or written on this computer. A remote file below it is a rollback.
+    #[serde(default)]
+    pub max_generation: u64,
 }
 
 impl State {
@@ -264,4 +306,33 @@ impl DirLock {
 
 pub fn path_display(p: &Path) -> String {
     p.display().to_string()
+}
+
+#[cfg(test)]
+mod remote_tests {
+    use super::RemoteConfig;
+
+    #[test]
+    fn only_github_repositories_are_accepted() {
+        for ok in ["you/vault", " you/vault ", "https://github.com/you/vault", "https://github.com/you/vault.git", "github.com/you/vault/", "a-b_c.d/x.y"] {
+            assert_eq!(RemoteConfig::parse(ok).unwrap().url, format!("https://github.com/{}.git", ok.trim().trim_start_matches("https://github.com/").trim_start_matches("github.com/").trim_end_matches('/').trim_end_matches(".git")), "{ok}");
+        }
+        for bad in [
+            "http://github.com/you/vault",
+            "https://github.com.evil.io/you/vault",
+            "https://gitlab.com/you/vault",
+            "https://user:pw@github.com/you/vault",
+            "git@github.com:you/vault.git",
+            "you/vault/extra",
+            "you",
+            "../x",
+            "you/..",
+            "you/va ult",
+            "",
+        ] {
+            assert!(RemoteConfig::parse(bad).is_err(), "{bad}");
+        }
+        assert!(RemoteConfig::parse("/tmp/remote.git").is_ok());
+        assert!(RemoteConfig::parse("file:///tmp/remote.git").is_ok());
+    }
 }

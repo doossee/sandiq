@@ -196,9 +196,11 @@ impl Vault {
         if let Some(remote) = &settings.remote {
             repo.set_remote(&remote.url)?;
         }
+        model::set_generation(&mut db, 1);
         let bytes = store::encrypt(&mut db, &key)?;
         store::write_atomic(&paths.db_file(), &bytes)?;
-        let head = repo.commit(&settings.device_name, &commit_message(&settings), None)?;
+        let head = repo.commit(&settings.device_name, &commit_message(&settings), None, &bytes)?;
+        note_generation(&paths, 1);
         settings.save(&paths)?;
         log_event(&paths, "database created");
         Ok(Vault {
@@ -404,7 +406,8 @@ impl Vault {
             return Ok(None);
         }
         let base_db = self.base.and_then(|b| self.decrypt_commit(repo, b));
-        let (merged, report) = merge(base_db.as_ref(), &self.db, &theirs);
+        let (mut merged, report) = merge(base_db.as_ref(), &self.db, &theirs);
+        keep_higher_generation(&mut merged, &self.db, &theirs);
         self.db = merged;
         self.base = Some(head);
         self.push_report_warnings(&report);
@@ -465,9 +468,14 @@ impl Vault {
     }
 
     fn write_and_commit(&mut self, repo: &Repo, merge_parent: Option<Oid>) -> Result<Oid> {
+        // every save gets a higher counter than anything this computer has seen
+        let seen = State::load(&self.paths).max_generation;
+        let next = model::generation(&self.db).unwrap_or(0).max(seen) + 1;
+        model::set_generation(&mut self.db, next);
         let bytes = store::encrypt(&mut self.db, &self.key)?;
         store::write_atomic(&repo.db_path(), &bytes)?;
-        let oid = repo.commit(&self.settings.device_name, &commit_message(&self.settings), merge_parent)?;
+        let oid = repo.commit(&self.settings.device_name, &commit_message(&self.settings), merge_parent, &bytes)?;
+        note_generation(&self.paths, next);
         self.base = Some(oid);
         self.dirty = false;
         Ok(oid)
@@ -481,6 +489,45 @@ impl Vault {
         let r = self.sync_impl(auth, new_key);
         crate::wipe::scrub_stack();
         r
+    }
+
+    /// After a refused rollback: puts this computer's version back on the server
+    /// as a new commit on top of the remote one. Nothing is taken from the remote.
+    pub fn sync_keep_local(&mut self, auth: &Auth) -> Result<SyncOutcome> {
+        let r = self.sync_keep_local_impl(auth);
+        crate::wipe::scrub_stack();
+        record_sync_result(&self.paths, &r);
+        r
+    }
+
+    #[inline(never)]
+    fn sync_keep_local_impl(&mut self, auth: &Auth) -> Result<SyncOutcome> {
+        if self.settings.remote.is_none() {
+            return Ok(SyncOutcome::NoRemote);
+        }
+        let paths = self.paths.clone();
+        let settings = self.settings.clone();
+        for _attempt in 0..5 {
+            let remote = match Self::fetch(&paths, &settings, auth) {
+                Ok(r) => r,
+                Err(Error::Offline(_)) => return Ok(SyncOutcome::Offline { pending: self.pending() }),
+                Err(e) => return Err(e),
+            };
+            {
+                let _lock = lock(&self.paths)?;
+                let repo = self.open_repo()?;
+                let parent = remote.filter(|r| repo.head().map(|h| !repo.contains(h, *r)).unwrap_or(true));
+                self.write_and_commit(&repo, parent)?;
+            }
+            let pending = self.pending();
+            match Self::push(&paths, &settings, auth) {
+                Ok(PushResult::Pushed) => return Ok(SyncOutcome::Pushed { commits: pending }),
+                Ok(PushResult::Rejected) => continue,
+                Err(Error::Offline(_)) => return Ok(SyncOutcome::Offline { pending: self.pending() }),
+                Err(e) => return Err(e),
+            }
+        }
+        Err(Error::Git("сервер всё время меняется, повторите позже".into()))
     }
 
     #[inline(never)]
@@ -581,7 +628,9 @@ impl Vault {
                 // behind: take theirs
                 Some(bytes) => {
                     let (theirs, key) = self.decrypt_remote(&bytes, new_key)?;
+                    check_not_rollback(&self.paths, &theirs)?;
                     repo.fast_forward(r)?;
+                    note_generation(&self.paths, model::generation(&theirs).unwrap_or(0));
                     self.db = theirs;
                     self.key = key;
                     self.base = Some(r);
@@ -601,7 +650,9 @@ impl Vault {
                 match repo.file_at(r)? {
                     Some(bytes) => {
                         let (theirs, key) = self.decrypt_remote(&bytes, new_key)?;
+                        check_not_rollback(&self.paths, &theirs)?;
                         let (mut merged, report) = merge(base_db.as_ref(), &self.db, &theirs);
+                        keep_higher_generation(&mut merged, &self.db, &theirs);
                         if !key.same_as(&self.key) {
                             merged.config = theirs.config.clone();
                         }
@@ -630,7 +681,14 @@ impl Vault {
             Ok(db) => Ok((db, self.key.clone())),
             Err(Error::WrongKeyOrCorrupt) => match new_key {
                 Some(k) => match store::decrypt(bytes, k) {
-                    Ok(db) => Ok((db, k.clone())),
+                    // only a newer password change is taken: a file under an older
+                    // password replayed by the server must not downgrade the key
+                    Ok(db) if db.meta.master_key_changed >= self.db.meta.master_key_changed => Ok((db, k.clone())),
+                    Ok(_) => Err(Error::Invalid(
+                        "копия на сервере зашифрована другим паролем, но смена пароля в ней не новее вашей — \
+                         возможно, это старая копия. Синхронизация остановлена"
+                            .into(),
+                    )),
                     Err(_) => Err(Error::RemoteKeyMismatch),
                 },
                 None => Err(Error::RemoteKeyMismatch),
@@ -779,6 +837,8 @@ pub fn record_sync_result(paths: &Paths, result: &Result<SyncOutcome>) {
                 match e {
                     Error::GitHub(_) => "auth",
                     Error::RepoNotFound => "repo",
+                    Error::Tls(_) => "tls",
+                    Error::Rollback { .. } => "rollback",
                     Error::Offline(_) => "offline",
                     Error::RemoteKeyMismatch => "key",
                     _ => "other",
@@ -804,11 +864,42 @@ fn error_kind(e: &Error) -> &'static str {
         Error::Offline(_) => "offline",
         Error::GitHub(_) => "github access",
         Error::RepoNotFound => "repo not found",
+        Error::Tls(_) => "tls",
+        Error::Rollback { .. } => "rollback",
         Error::Git(_) => "git",
         Error::RemoteKeyMismatch => "remote key mismatch",
         Error::VerifyFailed => "verify failed",
         Error::Locked => "locked",
         _ => "other",
+    }
+}
+
+/// Remembers the highest save counter seen on this computer.
+fn note_generation(paths: &Paths, n: u64) {
+    let mut state = State::load(paths);
+    if n > state.max_generation {
+        state.max_generation = n;
+        let _ = state.save(paths);
+    }
+}
+
+/// A remote file with a lower save counter than this computer has already seen
+/// is an old copy put back on the server: refuse it instead of taking it.
+fn check_not_rollback(paths: &Paths, theirs: &Database) -> Result<()> {
+    let seen = State::load(paths).max_generation;
+    match model::generation(theirs) {
+        Some(remote) if remote < seen => Err(Error::Rollback { remote, seen }),
+        // a file without a counter after we have seen one: written before the
+        // counter existed, i.e. an old copy
+        None if seen > 0 => Err(Error::Rollback { remote: 0, seen }),
+        _ => Ok(()),
+    }
+}
+
+fn keep_higher_generation(merged: &mut Database, a: &Database, b: &Database) {
+    let n = model::generation(a).unwrap_or(0).max(model::generation(b).unwrap_or(0));
+    if n > 0 {
+        model::set_generation(merged, n);
     }
 }
 
@@ -823,7 +914,7 @@ fn absorb_external_change(paths: &Paths, settings: &Settings, repo: &Repo, key: 
     let bytes = std::fs::read(&path)?;
     match store::decrypt(&bytes, key) {
         Ok(_) => {
-            repo.commit(&settings.device_name, &commit_message(settings), None)?;
+            repo.commit(&settings.device_name, &commit_message(settings), None, &bytes)?;
             log_event(paths, "external file change committed");
             Ok(Some("файл базы был изменён другой программой — изменения учтены".into()))
         }
