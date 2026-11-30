@@ -10,6 +10,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "tauri": "tauri",
     "screens": "node tests/screens.mjs",
+    "screens:readme": "vite build && node tests/readme-shots.mjs && python3 -I tests/shrink-shots.py ../docs/screenshots",
     "tauri:build": "./scripts/build-host.sh && tauri build --config src-tauri/tauri.bundle.conf.json",
     "preview:design": "vite build && node tests/preview.mjs"
   },
