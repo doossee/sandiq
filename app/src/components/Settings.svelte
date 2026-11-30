@@ -13,14 +13,22 @@
     status = null,
     focusOn = null,
     onChanged,
-    onClose,
   }: {
     info: AppInfo;
     status?: Status | null;
     focusOn?: "github" | "repo" | null;
     onChanged: () => void;
-    onClose: () => void;
   } = $props();
+
+  type Tab = "general" | "sync" | "master" | "browsers" | "backup";
+  const TABS: { id: Tab; label: string; icon: string; tile: string }[] = [
+    { id: "general", label: "Основные", icon: "sliders", tile: "t-gray" },
+    { id: "sync", label: "Синхронизация", icon: "sync", tile: "t-blue" },
+    { id: "master", label: "Мастер-пароль", icon: "key", tile: "t-orange" },
+    { id: "browsers", label: "Браузеры", icon: "globe", tile: "t-indigo" },
+    { id: "backup", label: "Копии", icon: "drive", tile: "t-green" },
+  ];
+  let tab = $state<Tab>("general");
 
   const st = $derived(status ?? info.status);
   // a stored token that GitHub no longer accepts still counts as "connected" on disk
@@ -53,9 +61,8 @@
     device = info.device_name;
     pairings = await api.pairings().catch(() => []);
     if (focusOn) {
+      tab = "sync";
       await tick();
-      const section = document.getElementById(focusOn === "repo" ? "s-sync" : "s-gh");
-      section?.scrollIntoView({ block: "start" });
       if (focusOn === "repo") {
         repoInput?.focus();
         repoInput?.select();
@@ -86,6 +93,11 @@
     } catch (e) {
       toast(errorText(e), "error", 8000);
     }
+  }
+
+  async function changeQuickUnlock(e: Event) {
+    const on = (e.currentTarget as HTMLInputElement).checked;
+    await run(() => api.setQuickUnlock(on), on ? "Touch ID включён" : "Touch ID выключен");
   }
 
   async function backup() {
@@ -166,250 +178,257 @@
 {/if}
 
 <div class="settings">
-  <div class="p-head"><h2>Настройки</h2><button class="btn" onclick={onClose}>Готово</button></div>
+  <div class="tabs" role="tablist" aria-label="Разделы настроек">
+    {#each TABS as t (t.id)}
+      <button
+        role="tab"
+        id={"tab-" + t.id}
+        aria-selected={tab === t.id}
+        aria-controls="tabpanel"
+        tabindex={tab === t.id ? 0 : -1}
+        onclick={() => (tab = t.id)}
+        onkeydown={(e) => {
+          const i = TABS.findIndex((x) => x.id === tab);
+          if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+            e.preventDefault();
+            const j = (i + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length;
+            tab = TABS[j].id;
+            document.getElementById("tab-" + tab)?.focus();
+          }
+        }}
+      >
+        <span class="tile {t.tile}"><Icon name={t.icon} /></span>
+        <span>{t.label}</span>
+      </button>
+    {/each}
+  </div>
 
-  <section class="p-section" aria-labelledby="s-sync">
-    <h3 id="s-sync">Синхронизация</h3>
-    <p class="secondary">{st.error ? "Ошибка: " + st.error : st.text}</p>
-    <label for="repo">Приватный репозиторий на GitHub</label>
-    <div class="p-row">
-      <input
-        id="repo"
-        placeholder="owner/vault"
-        bind:value={repo}
-        bind:this={repoInput}
-        autocomplete="off"
-        spellcheck="false"
-        aria-invalid={repoBroken ? "true" : "false"}
-        aria-describedby="repo-hint"
-      />
-      <button class="btn" onclick={() => run(() => api.setRemote(repo.trim()), "Репозиторий сохранён")} disabled={!repo.trim() || repo.trim() === info.remote}>Сохранить</button>
-    </div>
-    {#if repoBroken}
-      <p class="error" id="repo-hint" role="alert">
-        <Icon name="alert" /><span>Репозиторий не найден, или у входа в GitHub нет к нему доступа. Проверьте имя или разрешите приложению Sandiq доступ к нему на github.com.</span>
-      </p>
-    {:else}
-      <p class="hint" id="repo-hint">В нём лежат только vault.kdbx и .gitattributes. Репозиторий должен быть приватным.</p>
-    {/if}
-  </section>
-
-  <section class="p-section" aria-labelledby="s-gh">
-    <h3 id="s-gh">Вход в GitHub</h3>
-    <div id="s-gh-body">
-      {#if info.github_connected && !authBroken}
-        <p class="s-line"><Icon name="checkCircle" /><span>Вход выполнен</span>
-          <button class="link" onclick={() => (confirmLogout = true)}>Выйти из GitHub…</button></p>
-      {:else}
-        {#if authBroken}
-          <p class="error" role="alert"><Icon name="alert" /><span>Вход в GitHub больше не действует: GitHub не принимает сохранённый токен. Войдите заново — правки на этом Mac никуда не денутся и уйдут при следующей синхронизации.</span></p>
-        {/if}
-        <GitHubConnect
-          clientId={info.github_client_id}
-          onConnected={() => {
-            toast("Вход в GitHub выполнен");
-            onChanged();
-            api.syncNow().catch(() => {});
-          }}
-        />
-      {/if}
-    </div>
-  </section>
-
-  <section class="p-section" aria-labelledby="s-sec">
-    <h3 id="s-sec">Блокировка и буфер обмена</h3>
-    <div class="s-grid">
-      <div>
-        <label for="al">Блокировать после бездействия</label>
-        <div class="p-row">
-          <input
-            id="al"
-            class="s-num"
-            type="number"
-            min="0"
-            max="1440"
-            bind:value={autolock}
-            aria-describedby="al-hint"
-            onchange={() => autolock !== info.settings.autolock_minutes && apply({ autolock_minutes: autolock }, "al")}
-          /><span>мин</span>
+  <div class="panel" id="tabpanel" role="tabpanel" aria-labelledby={"tab-" + tab}>
+    {#if tab === "general"}
+      <div class="group">
+        <div class="g-row">
+          <label class="g-label wide" for="al">Блокировать после бездействия</label>
+          <select id="al" bind:value={autolock} onchange={() => apply({ autolock_minutes: Number(autolock) }, "al")}>
+            {#each [1, 2, 5, 10, 15, 30, 60, 0] as m (m)}<option value={m}>{m ? m + " мин" : "Никогда"}</option>{/each}
+          </select>
           {#if saved === "al"}<span class="s-saved caption" role="status"><Icon name="check" />Сохранено</span>{/if}
         </div>
-        <p class="hint" id="al-hint">0 — не блокировать по времени. Сон Mac и блокировка экрана закрывают базу всегда.</p>
-      </div>
-      <div>
-        <label for="cb">Очищать буфер обмена через</label>
-        <div class="p-row">
-          <input
-            id="cb"
-            class="s-num"
-            type="number"
-            min="5"
-            max="600"
-            bind:value={clipboard}
-            onchange={() => clipboard !== info.settings.clipboard_seconds && apply({ clipboard_seconds: clipboard }, "cb")}
-          /><span>с</span>
+        <div class="g-row">
+          <label class="g-label wide" for="cb">Очищать буфер обмена через</label>
+          <select id="cb" bind:value={clipboard} onchange={() => apply({ clipboard_seconds: Number(clipboard) }, "cb")}>
+            {#each [15, 30, 45, 60, 90, 120] as c (c)}<option value={c}>{c} с</option>{/each}
+          </select>
           {#if saved === "cb"}<span class="s-saved caption" role="status"><Icon name="check" />Сохранено</span>{/if}
         </div>
+        {#if info.touch_id_available}
+          <div class="g-row">
+            <label class="g-label wide" for="tid">Открывать по Touch ID</label>
+            <input id="tid" type="checkbox" class="switch" checked={info.quick_unlock} onchange={changeQuickUnlock} aria-describedby="tid-hint" />
+          </div>
+        {/if}
       </div>
-    </div>
+      <p class="g-foot" id="tid-hint">
+        Сон Mac и блокировка экрана закрывают базу всегда.
+        {#if info.touch_id_available}После перезапуска Mac и раз в 7 дней Sandiq спросит мастер-пароль, даже с Touch ID, — чтобы вы его не забыли.{:else}Touch ID на этом Mac недоступен.{/if}
+      </p>
 
-    {#if info.touch_id_available}
-      <label class="check s-check">
-        <input
-          type="checkbox"
-          checked={info.quick_unlock}
-          onchange={(e) => run(() => api.setQuickUnlock((e.currentTarget as HTMLInputElement).checked), "Сохранено")}
-          aria-describedby="tid-hint"
-        />
-        Открывать по Touch ID
-      </label>
-      <p class="hint" id="tid-hint">После перезапуска Mac и раз в 7 дней Sandiq всё равно спросит мастер-пароль, чтобы вы его не забыли.</p>
-    {:else}
-      <p class="hint">Touch ID на этом Mac недоступен.</p>
-    {/if}
-  </section>
-
-  <section class="p-section" aria-labelledby="s-mp">
-    <h3 id="s-mp">Мастер-пароль</h3>
-    <form onsubmit={changePassword} novalidate>
-      <label for="mp-cur">Текущий мастер-пароль</label>
-      <input
-        id="mp-cur"
-        type="password"
-        bind:value={current}
-        autocomplete="current-password"
-        aria-invalid={pwError?.field === "current" ? "true" : "false"}
-        aria-describedby="mp-cur-msg"
-      />
-      {#if pwError?.field === "current"}<p class="error" id="mp-cur-msg" role="alert"><Icon name="alert" /><span>{pwError.text}</span></p>{/if}
-      <label for="mp-new">Новый мастер-пароль</label>
-      <input
-        id="mp-new"
-        type="password"
-        bind:value={next}
-        autocomplete="new-password"
-        aria-invalid={pwError?.field === "next" ? "true" : "false"}
-        aria-describedby="mp-new-msg"
-      />
-      {#if pwError?.field === "next"}
-        <p class="error" id="mp-new-msg" role="alert"><Icon name="alert" /><span>{pwError.text}</span></p>
+      <h3 class="g-head">Этот Mac</h3>
+      <div class="group">
+        <div class="g-row g-edit">
+          <label class="g-label wide" for="dev">Имя в истории синхронизации</label>
+          <input
+            id="dev"
+            bind:value={device}
+            autocomplete="off"
+            onchange={() => device.trim() && device.trim() !== info.device_name && apply({ device_name: device.trim() }, "dev")}
+          />
+          {#if saved === "dev"}<span class="s-saved caption" role="status"><Icon name="check" />Сохранено</span>{/if}
+        </div>
+        <div class="g-row">
+          <span class="g-label wide">Файл базы</span>
+          <span class="g-value caption mono secondary selectable path">{info.db_file}</span>
+        </div>
+      </div>
+    {:else if tab === "sync"}
+      <div class="status-line">
+        {#if st.error}
+          <Icon name="alert" cls="is-danger" /><span>Ошибка: {st.error}</span>
+        {:else}
+          <Icon name="checkCircle" cls="is-success" /><span>{st.text}</span>
+        {/if}
+      </div>
+      <div class="group">
+        <div class="g-row g-edit" data-invalid={repoBroken}>
+          <label class="g-label" for="repo">Репозиторий</label>
+          <input
+            id="repo"
+            class="mono"
+            placeholder="owner/vault"
+            bind:value={repo}
+            bind:this={repoInput}
+            autocomplete="off"
+            spellcheck="false"
+            aria-invalid={repoBroken ? "true" : "false"}
+            aria-describedby="repo-hint"
+          />
+          <button class="btn" onclick={() => run(() => api.setRemote(repo.trim()), "Репозиторий сохранён")} disabled={!repo.trim() || repo.trim() === info.remote}>Сохранить</button>
+        </div>
+      </div>
+      {#if repoBroken}
+        <p class="error" id="repo-hint" role="alert">
+          <Icon name="alert" /><span>Репозиторий не найден, или у входа в GitHub нет к нему доступа. Проверьте имя или разрешите приложению Sandiq доступ к нему на github.com.</span>
+        </p>
       {:else}
-        <p class="hint" id="mp-new-msg">Не меньше 5 случайных слов или 16 символов.</p>
+        <p class="g-foot" id="repo-hint">Приватный репозиторий на GitHub. В нём лежат только vault.kdbx и .gitattributes.</p>
       {/if}
-      <label for="mp-new2">Новый мастер-пароль ещё раз</label>
-      <input
-        id="mp-new2"
-        type="password"
-        bind:value={next2}
-        autocomplete="new-password"
-        aria-invalid={pwError?.field === "next2" ? "true" : "false"}
-        aria-describedby="mp-new2-msg"
-      />
-      {#if pwError?.field === "next2"}<p class="error" id="mp-new2-msg" role="alert"><Icon name="alert" /><span>{pwError.text}</span></p>{/if}
-      <div class="p-actions">
-        <button class="btn" type="submit" aria-busy={pwBusy}>
-          {#if pwBusy}<Icon name="spinner" cls="spin" />Меняю…{:else}Сменить мастер-пароль{/if}
-        </button>
+
+      <h3 class="g-head" id="s-gh">Вход в GitHub</h3>
+      <div id="s-gh-body">
+        {#if info.github_connected && !authBroken}
+          <div class="group">
+            <div class="g-row">
+              <span class="tile t-green"><Icon name="check" /></span>
+              <span class="g-value">Вход выполнен</span>
+              <button class="btn btn-plain" onclick={() => (confirmLogout = true)}>Выйти…</button>
+            </div>
+          </div>
+        {:else}
+          {#if authBroken}
+            <p class="error" role="alert"><Icon name="alert" /><span>Вход в GitHub больше не действует: GitHub не принимает сохранённый токен. Войдите заново — правки на этом Mac никуда не денутся и уйдут при следующей синхронизации.</span></p>
+          {/if}
+          <GitHubConnect
+            clientId={info.github_client_id}
+            onConnected={() => {
+              toast("Вход в GitHub выполнен");
+              onChanged();
+              api.syncNow().catch(() => {});
+            }}
+          />
+        {/if}
       </div>
-      <p class="hint">Новый пароль запишите на бумагу сразу — старый перестанет открывать базу и копии, сделанные после смены.</p>
-    </form>
-  </section>
-
-  <section class="p-section" aria-labelledby="s-br">
-    <h3 id="s-br">Браузеры</h3>
-    <p class="secondary">Расширение Sandiq для Chrome и Edge подключается к приложению через Native Messaging.</p>
-    <div class="p-actions">
-      <button class="btn" onclick={() => run(() => api.installBrowserHost(), "Готово: браузеры найдут Sandiq")}>Зарегистрировать в браузерах</button>
-    </div>
-    {#if !pairings.length}
-      <p class="hint">Подключённых расширений нет.</p>
-    {:else}
-      <ul class="s-list" aria-label="Подключённые расширения">
+    {:else if tab === "master"}
+      <form onsubmit={changePassword} novalidate>
+        <div class="group">
+          <div class="g-row g-edit" data-invalid={pwError?.field === "current"}>
+            <label class="g-label wide" for="mp-cur">Текущий</label>
+            <input id="mp-cur" type="password" bind:value={current} autocomplete="current-password" aria-invalid={pwError?.field === "current" ? "true" : "false"} aria-describedby="mp-msg" />
+          </div>
+          <div class="g-row g-edit" data-invalid={pwError?.field === "next"}>
+            <label class="g-label wide" for="mp-new">Новый</label>
+            <input id="mp-new" type="password" bind:value={next} autocomplete="new-password" aria-invalid={pwError?.field === "next" ? "true" : "false"} aria-describedby="mp-msg mp-rule" />
+          </div>
+          <div class="g-row g-edit" data-invalid={pwError?.field === "next2"}>
+            <label class="g-label wide" for="mp-new2">Новый ещё раз</label>
+            <input id="mp-new2" type="password" bind:value={next2} autocomplete="new-password" aria-invalid={pwError?.field === "next2" ? "true" : "false"} aria-describedby="mp-msg" />
+          </div>
+        </div>
+        {#if pwError}
+          <p class="error" id="mp-msg" role="alert"><Icon name="alert" /><span>{pwError.text}</span></p>
+        {/if}
+        <p class="g-foot" id="mp-rule">Новый — не меньше 5 случайных слов или 16 символов. Запишите его на бумагу сразу: старый перестанет открывать базу и копии, сделанные после смены.</p>
+        <div class="p-actions end">
+          <button class="btn" type="submit" aria-busy={pwBusy}>
+            {#if pwBusy}<Icon name="spinner" cls="spin" />Меняю…{:else}Сменить мастер-пароль{/if}
+          </button>
+        </div>
+      </form>
+    {:else if tab === "browsers"}
+      <div class="group">
         {#each pairings as p (p.client_id)}
-          <li>
-            <span class="grow">{p.name}</span>
-            {#if since(p.created)}<span class="caption secondary">с {dateLong(since(p.created)!)}</span>{/if}
+          <div class="g-row">
+            <span class="tile t-indigo"><Icon name="globe" /></span>
+            <span class="g-value">{p.name}{#if since(p.created)}<span class="caption secondary"> · с {dateLong(since(p.created)!)}</span>{/if}</span>
             <button class="btn btn-plain btn-danger" onclick={() => (unpairing = p)}>Отключить…</button>
-          </li>
+          </div>
+        {:else}
+          <div class="g-row"><span class="g-value secondary">Подключённых расширений нет</span></div>
         {/each}
-      </ul>
+      </div>
+      <p class="g-foot">Расширение Sandiq для Chrome и Edge подключается к приложению через Native Messaging и подтверждается шестизначным кодом.</p>
+      <div class="p-actions end">
+        <button class="btn" onclick={() => run(() => api.installBrowserHost(), "Готово: браузеры найдут Sandiq")}>Зарегистрировать в браузерах</button>
+      </div>
+    {:else}
+      <div class="group">
+        <div class="g-row">
+          <span class="tile t-green"><Icon name="drive" /></span>
+          <span class="g-value">
+            {#if lastBackup}Последняя копия — {dateLong(lastBackup)}{:else}Копий ещё не было{/if}
+            {#if backupPath ?? info.last_backup_path}<span class="caption secondary mono path selectable"><br />{backupPath ?? info.last_backup_path}</span>{/if}
+          </span>
+          <button class="btn" onclick={backup} aria-busy={backupBusy} disabled={backupBusy}>
+            {#if backupBusy}<Icon name="spinner" cls="spin" />Сохраняю и проверяю…{:else}{backupError ? "Ещё раз…" : "Сохранить копию…"}{/if}
+          </button>
+        </div>
+      </div>
+      {#if backupError}
+        <p class="error" role="alert"><Icon name="alert" /><span>Копия не сохранена: {backupError}</span></p>
+      {:else if backupPath}
+        <p class="g-foot ok" role="status"><Icon name="checkCircle" cls="is-success" />Копия сохранена и проверена: она открывается.</p>
+      {/if}
+      <p class="g-foot">Копия файла на флешку с проверкой, что она открывается тем же мастер-паролем. Sandiq напоминает о копии раз в неделю.</p>
     {/if}
-  </section>
-
-  <section class="p-section" aria-labelledby="s-bk">
-    <h3 id="s-bk">Резервная копия</h3>
-    <p class="secondary">
-      Копия файла на флешку с проверкой, что она открывается.
-      {#if lastBackup}Последняя — {dateLong(lastBackup)}.{:else}Копий ещё не было.{/if}
-    </p>
-    {#if backupPath ?? info.last_backup_path}<p class="hint mono s-path">{backupPath ?? info.last_backup_path}</p>{/if}
-    {#if backupError}
-      <p class="error" role="alert"><Icon name="alert" /><span>Копия не сохранена: {backupError}</span></p>
-    {:else if backupPath}
-      <p class="s-line" role="status"><Icon name="checkCircle" /><span>Копия сохранена и проверена: она открывается.</span></p>
-    {/if}
-    <div class="p-actions">
-      <button class="btn" onclick={backup} aria-busy={backupBusy} disabled={backupBusy}>
-        {#if backupBusy}<Icon name="spinner" cls="spin" />Сохраняю и проверяю…{:else}<Icon name="drive" />{backupError ? "Попробовать ещё раз…" : "Сохранить копию…"}{/if}
-      </button>
-    </div>
-  </section>
-
-  <section class="p-section" aria-labelledby="s-dev">
-    <h3 id="s-dev">Этот Mac</h3>
-    <label for="dev">Имя в истории синхронизации</label>
-    <div class="p-row">
-      <input
-        id="dev"
-        bind:value={device}
-        autocomplete="off"
-        onchange={() => device.trim() && device.trim() !== info.device_name && apply({ device_name: device.trim() }, "dev")}
-      />
-      {#if saved === "dev"}<span class="s-saved caption" role="status"><Icon name="check" />Сохранено</span>{/if}
-    </div>
-    <p class="hint">Файл базы:</p>
-    <p class="hint mono s-path">{info.db_file}</p>
-  </section>
+  </div>
 </div>
 
 <style>
-  .settings {
-    max-width: 620px;
-  }
-  .s-line {
+  .tabs {
     display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    margin-top: var(--space-3);
+    justify-content: center;
+    gap: 2px;
+    margin: 0 calc(var(--s-5) * -1) var(--s-4);
+    padding: 0 var(--s-3) var(--s-3);
+    border-bottom: 1px solid var(--separator);
   }
-  .s-line :global(.ico) {
-    color: var(--success);
-  }
-  .s-line .link {
-    margin-left: var(--space-2);
-  }
-  .s-grid {
+  .tabs button {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 0 var(--space-6);
+    justify-items: center;
+    gap: 4px;
+    min-width: 92px;
+    padding: 6px var(--s-2);
+    border: 0;
+    border-radius: var(--r-m);
+    background: transparent;
+    color: var(--label-2);
+    font-size: var(--t-caption);
+    line-height: var(--lh-caption);
+    font-weight: var(--w-medium);
   }
-  .s-num {
-    width: 96px;
-    flex: none !important;
+  .tabs button:hover {
+    background: var(--fill-1);
   }
-  .s-check {
-    margin-top: var(--space-4);
+  .tabs button[aria-selected="true"] {
+    background: var(--fill-2);
+    color: var(--label);
   }
-  .s-list {
-    margin-top: var(--space-3);
-    border-top: 1px solid var(--line-divider);
+  .tabs .tile {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
   }
-  .s-list li {
+  .panel {
+    min-height: 300px;
+  }
+  .g-label.wide {
+    flex-basis: auto;
+    flex: 1;
+    color: var(--label);
+  }
+  .g-row > select {
+    flex: none;
+  }
+  .g-row > input:not(.switch) {
+    flex: 1;
+    min-width: 0;
+  }
+  .status-line {
     display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    min-height: 40px;
-    border-bottom: 1px solid var(--line-divider);
+    align-items: flex-start;
+    gap: var(--s-2);
+    margin: 0 var(--s-1) var(--s-3);
+  }
+  .status-line :global(.ico) {
+    margin-top: 1px;
   }
   .s-saved {
     display: inline-flex;
@@ -417,7 +436,15 @@
     gap: 4px;
     color: var(--success);
   }
-  .s-path {
+  .path {
     overflow-wrap: anywhere;
+  }
+  .end {
+    justify-content: flex-end;
+  }
+  .ok {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
   }
 </style>

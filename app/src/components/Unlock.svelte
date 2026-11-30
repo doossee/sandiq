@@ -127,21 +127,21 @@
   });
 </script>
 
-<div class="unlock">
-  <main class="u-main">
+<div class="unlock" data-tauri-drag-region>
+  <main class="u-main" data-tauri-drag-region>
     <form class="u-form" onsubmit={unlock} novalidate>
-      <div class="u-icon" aria-hidden="true">
+      <div class="appmark" style="--mark:88px" aria-hidden="true">
         <svg viewBox="0 0 16 16"><circle cx="8" cy="6.6" r="2.3" /><path d="M6.9 8.3 6.2 12.4h3.6L9.1 8.3z" /></svg>
       </div>
       <h1 class="u-title">Sandiq заблокирован</h1>
       <p class="u-reason secondary">{reason}</p>
 
-      <label class="u-label" for="mp">Мастер-пароль</label>
-      <div class="field u-field" class:invalid={!!error}>
-        <Icon name="key" />
+      <label class="sr-only" for="mp">Мастер-пароль</label>
+      <div class="u-field" class:invalid={!!error} class:busy>
         <input
           id="mp"
           type={show ? "text" : "password"}
+          placeholder="Мастер-пароль"
           bind:value={password}
           bind:this={input}
           autocomplete="current-password"
@@ -154,34 +154,32 @@
             if (error === "empty") error = null;
           }}
         />
-        <span class="u-hints">
-          {#if caps}<span class="u-hint is-warning"><Icon name="capslock" />Caps Lock</span>{/if}
-          {#if layout}<span class="u-hint" title="Раскладка клавиатуры">{layout === "ru" ? "RU" : "EN"}</span>{/if}
-        </span>
+        {#if caps}<span class="u-hint is-warning" title="Включён Caps Lock"><Icon name="capslock" /><span class="sr-only">Caps Lock</span></span>{/if}
+        {#if layout}<span class="u-hint" title="Раскладка клавиатуры">{layout === "ru" ? "RU" : "EN"}</span>{/if}
         <button
           type="button"
-          class="btn btn-icon"
+          class="u-eye"
           onclick={toggleShow}
           aria-label={show ? "Скрыть пароль" : "Показать пароль"}
           aria-pressed={show}
+          data-tip={show ? "Скрыть" : "Показать"}
         >
           <Icon name={show ? "eyeOff" : "eye"} />
         </button>
+        <button type="submit" class="u-go" aria-busy={busy} aria-label={busy ? "Открываю" : "Открыть"} data-tip={busy ? "Открываю…" : "Открыть — ↵"}>
+          {#if busy}<Icon name="spinner" cls="spin" />{:else}<Icon name="arrowRight" />{/if}
+        </button>
       </div>
-      <p class="u-error is-danger" id="u-error" role="alert">
+      <p class="u-error" id="u-error" role="alert">
         {#if errorMessage}<Icon name="alert" /><span>{errorMessage}</span>{/if}
       </p>
 
-      <div class="u-acts">
-        <span class="grow">
-          {#if touchUsable}
-            <button type="button" class="btn" onclick={touchId} disabled={busy}><Icon name="finger" />Touch ID</button>
-          {/if}
-        </span>
-        <button type="submit" class="btn btn-primary" aria-busy={busy}>
-          {#if busy}<Icon name="spinner" cls="spin" />Открываю…{:else}Открыть{/if}
+      {#if touchUsable}
+        <button type="button" class="u-touch" onclick={touchId} disabled={busy}>
+          <span class="u-touch-ring"><Icon name="finger" /></span>
+          <span class="caption">Touch ID</span>
         </button>
-      </div>
+      {/if}
       <p class="u-touch-note caption secondary" id="u-touch-note">
         {#if touchExpired}
           <Icon name="finger" /><span>После перезапуска Mac и раз в 7 дней нужен мастер-пароль. Потом снова можно по Touch ID.</span>
@@ -204,7 +202,6 @@
         <span class="is-ok sync-text"><Icon name="checkCircle" />{info.status.text}</span>
       {/if}
     </span>
-    <span class="grow"></span>
     <span class="secondary">{dbName}{remoteText ? " · " + remoteText : ""}</span>
   </footer>
 </div>
@@ -212,121 +209,178 @@
 <style>
   .unlock {
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
     min-height: 100vh;
-    background: var(--surface-content);
+    background: var(--window);
+  }
+  :global(html.vibrant) .unlock {
+    background: var(--glass);
   }
   .u-main {
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
     place-items: center;
-    padding: var(--space-8) var(--space-4);
+    padding: var(--s-12) var(--s-4) var(--s-6);
   }
   .u-form {
-    width: min(360px, 100%);
+    width: min(320px, 100%);
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2);
-    margin-top: -32px;
+    justify-items: center;
+    gap: var(--s-2);
+    text-align: center;
+    margin-top: -24px;
   }
-  .u-icon {
-    width: 56px;
-    height: 56px;
-    border-radius: 13px;
-    background: var(--accent-fill);
-    display: grid;
-    place-items: center;
-    margin-bottom: var(--space-3);
-  }
-  .u-icon svg {
-    width: 36px;
-    height: 36px;
-    fill: var(--on-accent);
+  .u-form :global(.appmark) {
+    margin-bottom: var(--s-3);
   }
   .u-title {
-    font-size: var(--text-title);
-    line-height: var(--lh-title);
-    font-weight: var(--weight-strong);
-    letter-spacing: -0.01em;
-    margin: 0;
+    font: var(--w-bold) var(--t-title2) / var(--lh-title2) var(--font-display);
   }
   .u-reason {
-    margin-bottom: var(--space-4);
-  }
-  .u-label {
-    margin: 0;
-    font-size: var(--text-body);
-    line-height: var(--lh-body);
-    font-weight: var(--weight-medium);
-    color: var(--text-primary);
+    margin-bottom: var(--s-4);
   }
   .u-field {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
     height: 40px;
-    padding-right: var(--space-1);
+    padding: 0 4px 0 var(--s-4);
+    border: 1px solid var(--control-border);
+    border-radius: var(--r-pill);
+    background: var(--control-bg);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
   }
-  .u-field input {
-    height: 100%;
-    letter-spacing: 0.02em;
-  }
-  .u-field input[type="password"] {
-    letter-spacing: 0.12em;
+  .u-field:focus-within {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
   }
   .u-field.invalid {
     border-color: var(--danger);
     box-shadow: inset 0 0 0 1px var(--danger);
+    animation: shake 320ms var(--ease);
   }
-  .u-hints {
-    display: flex;
-    gap: var(--space-1);
+  @keyframes shake {
+    25% { transform: translateX(-6px); }
+    50% { transform: translateX(5px); }
+    75% { transform: translateX(-3px); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .u-field.invalid {
+      animation: none;
+    }
+  }
+  .u-field input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    font-size: var(--t-callout);
+    letter-spacing: 0.02em;
+  }
+  .u-field input[type="password"]:not(:placeholder-shown) {
+    letter-spacing: 0.14em;
+  }
+  .u-field input:focus-visible {
+    outline: none;
+  }
+  .u-field input[aria-invalid="true"] {
+    box-shadow: none;
   }
   .u-hint {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
     height: 20px;
     padding: 0 6px;
-    border-radius: var(--radius-small);
-    background: var(--surface-hover);
-    font-size: var(--text-caption);
-    font-weight: var(--weight-medium);
-    color: var(--text-primary);
+    border-radius: var(--r-pill);
+    background: var(--fill-2);
+    font-size: var(--t-caption);
+    font-weight: var(--w-semibold);
+    color: var(--label);
   }
   .u-hint.is-warning {
-    color: var(--warning);
     background: var(--warning-soft);
+    color: var(--warning);
   }
   .u-hint :global(.ico) {
-    width: 12px;
-    height: 12px;
+    width: 13px;
+    height: 13px;
+  }
+  .u-eye,
+  .u-go {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--label-2);
+  }
+  .u-eye:hover {
+    background: var(--fill-1);
+    color: var(--label);
+  }
+  .u-go {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .u-go:hover {
+    background: var(--accent-hover);
+  }
+  .u-go :global(.ico) {
+    stroke-width: 2;
   }
   .u-error {
     display: flex;
-    gap: var(--space-2);
+    gap: var(--s-2);
     align-items: flex-start;
+    color: var(--danger);
+    text-align: left;
   }
   .u-error:empty {
     display: none;
   }
   .u-error :global(.ico) {
-    margin-top: 2px;
+    margin-top: 1px;
   }
-  .u-acts {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    margin-top: var(--space-2);
+  .u-touch {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    margin-top: var(--s-4);
+    padding: var(--s-1);
+    border: 0;
+    border-radius: var(--r-m);
+    background: transparent;
+    color: var(--label-2);
   }
-  .u-acts .btn {
-    height: 32px;
+  .u-touch-ring {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 1px solid var(--control-border);
+    color: var(--accent-text);
   }
-  .u-acts .btn-primary {
-    min-width: 112px;
+  .u-touch-ring :global(.ico) {
+    width: 24px;
+    height: 24px;
+    stroke-width: 1.4;
+  }
+  .u-touch:hover .u-touch-ring {
+    background: var(--fill-1);
   }
   .u-touch-note {
     display: flex;
-    gap: var(--space-2);
+    gap: var(--s-2);
     align-items: flex-start;
+    margin-top: var(--s-2);
+    text-align: left;
   }
   .u-touch-note:empty {
     display: none;
@@ -334,17 +388,19 @@
   .u-foot {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2) var(--space-4);
-    padding: var(--space-3) var(--space-4);
-    border-top: 1px solid var(--line-divider);
-    background: var(--surface-side);
-    font-size: var(--text-caption);
+    justify-content: center;
+    gap: var(--s-1) var(--s-4);
+    padding: var(--s-3) var(--s-4) var(--s-4);
+    font-size: var(--t-caption);
     line-height: var(--lh-caption);
   }
   .sync-text {
     display: inline-flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: 6px;
+  }
+  .sync-text :global(.ico) {
+    width: 14px;
+    height: 14px;
   }
 </style>

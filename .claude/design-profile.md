@@ -39,30 +39,32 @@ WCAG 2.2 AA. — **assumed** (default; nothing in CI). Screen reader: VoiceOver.
 
 ## Platforms and design system
 Tauri 2 webview (WebKit on macOS) + Svelte 5. — **found** `app/package.json`, `app/src-tauri/Cargo.toml`
-Own components, no library: Welcome, Unlock, Main (list + detail), EntryView, EntryEdit, Generator, Settings,
-GitHubConnect, Dialog (shared accessible modal), PairingDialog, NewPasswordDialog, Quick, Icon (one 16 px stroke set).
+Own components, no library: Welcome, Unlock, Main (sidebar + list + detail), EntryView, EntryEdit, Generator, Settings
+(tabbed sheet), GitHubConnect, Dialog (alert and sheet), Avatar (monogram), PairingDialog, NewPasswordDialog, Quick, Icon.
 — **found** `app/src/`
-Visual system: `design/system.md` (roles, type 12 / 14 / 18 / 24, 4 px spacing, controls 28 px, fields 32 px,
-radii 4 / 6 / 10). Fonts: system stack, mono `ui-monospace, SF Mono, Menlo`. Themes: light and dark, following the
-system (`prefers-color-scheme`); no in-app switch. — **found** `app/src/styles.css`
+Visual system v2: `design/system.md` — a macOS system app in the manner of Apple Passwords: translucent sidebar with
+coloured category tiles, monogram avatars, grouped inset cards with label/value rows, glass toolbar capsules, sheets and
+centred alerts, switches and pop-up menus in settings. Type 12 / 13 / 14 / 17 / 22 / 26, 4 px grid, controls 28 px,
+radii 6 / 8 / 12 / 16. — **found** `app/src/styles.css`
+Native materials on macOS: main window with an overlay title bar and the `sidebar` vibrancy, quick search as a
+transparent rounded `popover` panel. — **found** `app/src-tauri/tauri.conf.json`
 
 | Role | Light | Dark | Token |
 |---|---|---|---|
-| content surface | #ffffff | #1c1d21 | `--surface-content` |
-| sidebar / footer | #f4f5f7 | #232529 | `--surface-side` |
-| hover / pressed | #e9ebef / #dfe2e7 | #2e3136 / #383b41 | `--surface-hover`, `--surface-pressed` |
-| text | #1b1e23 | #e9ebee | `--text-primary` |
-| secondary text | #5d6470 | #a4abb6 | `--text-secondary` |
-| divider | #e2e4e8 | #34373d | `--line-divider` |
-| field / control border | #848b96 | #737b87 | `--line-control` |
-| accent fill (primary button, selected row) | #2a5db0 | #3b6fca | `--accent-fill` |
-| accent text (links) | #2a5db0 | #8db4f2 | `--accent-text` |
-| focus ring | #2a5db0 | #8db4f2 | `--focus` |
-| danger / warning / success | #b42318 / #8a5300 / #22703a | #f59b92 / #e8b85c / #7fcf98 | `--danger`, `--warning`, `--success` |
+| window (list, detail) | #ffffff | #1e1e20 | `--window` |
+| sidebar (opaque fallback; native material on macOS) | #ececee | #29292b | `--sidebar` |
+| card | #f5f5f7 | #2c2c2e | `--card` |
+| text | #1d1d1f | #f5f5f7 | `--label` |
+| secondary text | #5c5c61 | #a9a9b0 | `--label-2` |
+| separator | rgba(0,0,0,.1) | rgba(255,255,255,.1) | `--separator` |
+| field border | #8a8a8f | #7c7c82 | `--control-border` |
+| accent fill (primary, selection) | #0066cc | #0a64d6 | `--accent` |
+| accent text, focus | #0066cc | #4da3ff | `--accent-text`, `--focus` |
+| danger / warning / success | #c4001a / #a05a00 / #1f7a35 | #ff6961 / #ffb340 / #4cd964 | |
 
-Contrast: the three issues open before the redesign (secondary text on hover surface, field borders, focus ring) are
-closed; `measure.mjs` finds 0 text-contrast failures at 320–1280 px in both themes. — **found** (review after the redesign)
-Known measurement artefact: fields wrapped in `.field` (search, unlock, quick search) draw their border and focus ring
+Apple's own system blue and grey labels fall below 4.5 : 1; these tokens are darker (light) or lighter (dark) versions
+that pass AA. — **found** (contrast script, review after the redesign)
+Known measurement artefact: fields wrapped in `.field` / `.u-field` / `.g-edit` rows draw their border and focus ring
 on the wrapper, so `measure.mjs` reports "field boundary 0:1" and "no visible focus" for the bare input.
 
 ## Brand
@@ -70,16 +72,20 @@ Name Sandiq (Uzbek for "chest"). App icon: white keyhole on a blue rounded squar
 blue may change. — **told**; icon **found** `app/src-tauri/icons/app-icon.png`
 
 ## Taste
-"A quiet utility, like macOS system apps: neutral background, colour only for meaning, familiar controls, moderate
-density." — **told**. On the five axes (mapping **assumed**): calm 1 · dense 3 · strict 3 · brand-led 1 · conventional 2.
-References (principles, not looks) — **assumed**: macOS system utilities (sidebar + detail, keyboard everywhere, native
-feel); KeePassXC (what many users come from: list of entries, details on the right); terminal tools (speed, no decoration).
+"Like Apple Passwords: a more refined design that uses the new macOS design elements." — **told** (after the first
+redesign, which was "a quiet utility like macOS system apps" — **told**). On the five axes (mapping **assumed**):
+calm 1 · dense 2 · strict 2 · brand-led 1 · conventional 1 (platform-conventional: look and behave like a macOS app).
+References: Apple Passwords and System Settings on current macOS (layout, grouped cards, sidebar tiles, sheets) —
+**told**; KeePassXC (what many users come from) — **assumed**. Do not copy Apple's icons, app icon or wording.
 
 ## Team principles
 - Quick access is the main reason Sandiq exists. — **told** (spec 4.2)
 - Fill and copy only on a user action; nothing secret on screen or disk unless asked. — **told** (spec 4.5, 5)
 
 ## Decisions already taken
+- No favicons: entries get monogram avatars coloured from the site, because fetching icons would tell the network
+  which sites the vault holds. — **assumed** (spec 5: nothing leaves the Mac except the encrypted file)
+- Search searches every entry outside the bin, whatever sidebar category is selected (like Spotlight). — **assumed**
 - Hover tips stay pointer-transparent and are dismissed with Esc: a hoverable tip over the next row would take the
   click meant for that row's copy button (wrong secret copied). Trade-off against WCAG 1.4.13 "hoverable", taken on
   purpose by the implementer; the owner has not confirmed it yet. — **assumed**

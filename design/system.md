@@ -1,95 +1,52 @@
-# Sandiq — визуальная система
+# Sandiq — visual system v2
 
-Одна система для всех трёх экранов и всех вариантов. Записана как CSS custom properties: в каждом прототипе они в
-начале `<style>` (`:root` и `@media (prefers-color-scheme: dark)`), их можно перенести в `app/src/styles.css` как есть.
-Контраст посчитан по формуле WCAG; фон указан в скобках.
+A macOS system app in the manner of Apple Passwords and System Settings. v1 (a quiet utility) is in `system-v1.md`.
+The tokens live in `app/src/styles.css`; this file explains them.
 
-## Цвет
+## Principles
+- **Look like the platform.** Translucent sidebar, toolbar merged with the title bar, glass capsules for toolbar
+  buttons, grouped inset cards, sheets and centred alerts, switches and pop-up menus. On macOS the window itself
+  draws the sidebar and quick-search materials (`tauri.conf.json`), the page stays transparent there.
+- **Colour means something.** Neutral surfaces; accent for the one primary action and the focused selection; tiles
+  and monograms are the only decoration.
+- **Keyboard first, still visible.** Keys are printed once under the credentials card and in the quick-search footer.
+- **AA everywhere.** Apple's system blue (#007aff) and secondary grey fail 4.5 : 1 on white; Sandiq uses darker or
+  lighter versions (table below).
 
-| Токен | Светлая | Тёмная | Роль и контраст |
-|---|---|---|---|
-| `--surface-content` | `#ffffff` | `#1c1d21` | Поверхность записи, окна поиска, разблокировки |
-| `--surface-side` | `#f4f5f7` | `#232529` | Список, панель инструментов, блок копирования (C), подвал |
-| `--surface-hover` | `#e9ebef` | `#2e3136` | Наведение, дорожка переключателя, метки |
-| `--surface-pressed` | `#dfe2e7` | `#383b41` | Нажатие |
-| `--surface-overlay` | `#ffffff` | `#2b2d32` | Сообщение о буфере и «Вернуть» (единственная тень) |
-| `--text-primary` | `#1b1e23` | `#e9ebee` | Основной текст: 16.71 (content) · 15.32 (side) / 14.10 · 12.85 |
-| `--text-secondary` | `#5d6470` | `#a4abb6` | Подписи, вторая строка: 5.96 (content) · 5.47 (side) · 5.00 (hover) / 7.28 · 6.64 · 5.64 |
-| `--line-divider` | `#e2e4e8` | `#34373d` | Разделители строк; декоративные, без требования к контрасту |
-| `--line-control` | `#848b96` | `#737b87` | Граница полей и кнопок: 3.43 (content) · 3.15 (side) / 3.94 · 3.59 |
-| `--accent-fill` | `#2a5db0` | `#3b6fca` | Главная кнопка, выбранная строка. Белый текст на нём 6.38 / 4.87; сам цвет против фона списка 5.85 / 3.15 |
-| `--accent-fill-hover` | `#234f97` | `#4579d4` | Наведение на главную кнопку |
-| `--on-accent` | `#ffffff` | `#ffffff` | Текст на `--accent-fill` |
-| `--on-accent-secondary` | `#dfe7f6` | `#ffffff` | Вторая строка выбранной строки: 5.13 / 4.87 |
-| `--accent-text` | `#2a5db0` | `#8db4f2` | Ссылки, «Приложить файл…»: 6.38 / 7.97 |
-| `--accent-soft` | `#dbe5f6` | `#2b3a55` | Подсказка о раскладке. Текст на нём 13.2 / 9.6 |
-| `--focus` | `#2a5db0` | `#8db4f2` | Кольцо фокуса 2 px с отступом 2 px: 6.38 (content) · 5.85 (side) / 7.97 · 7.27 |
-| `--danger` / `--danger-soft` | `#b42318` / `#fdecea` | `#f59b92` / `#3d2221` | Ошибка синхронизации, «Удалить насовсем», «Убрать»: 6.57 · 5.75 на soft / 8.01 · 6.89 |
-| `--warning` / `--warning-soft` | `#8a5300` / `#fdf3dc` | `#e8b85c` / `#3a2e18` | «Нет сети», Caps Lock, код 2FA ≤ 5 с: 6.33 · 5.74 на soft · 5.80 на side / 9.17 · 7.22 · 8.36 |
-| `--success` / `--success-soft` | `#22703a` / `#e4f3e8` | `#7fcf98` / `#1f3426` | «Скопировано», «Копия сохранена»: 6.09 / 9.05 (7.40 на overlay) |
-| `--match` | `#fff0b3` | `#574a14` | Подсветка совпадения в поиске; текст поверх — `--text-primary`: 14.6 / 7.34 |
+## Type
+System font (SF Pro on macOS). caption 12/16 · body 13/18 · callout 14/20 (values in cards) · title3 17/22 (list
+title, sheet titles) · title2 22/28 (entry title) · title1 26/32 (welcome). Weights 400 / 500 / 600 / 700.
+Passwords and codes in `ui-monospace`.
 
-Правила: нейтральная холодная шкала серых; акцент только для главного действия и выбранного; у каждого цвета состояния
-одно значение. Тёмная тема подобрана отдельно, а не инвертирована: поверхности светлеют вверх по слоям, акцент для текста
-светлее акцента для заливки, тень почти не используется.
+## Space and shape
+4 px grid. Controls 28 px; toolbar 52 px (traffic lights sit in the sidebar's top). Radii: 6 controls, 8 rows,
+12 cards, 16 sheets and panels, pill for capsules, the unlock field and toasts. Monograms and app mark: 24 % squircle.
 
-## Типографика
-
-Шрифты — системные: `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif`;
-моно — `ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace` (пароли, скрытые поля, код 2FA).
-
-| Токен | Размер / строка | Где |
+## Colour (light / dark)
+| Role | Light | Dark |
 |---|---|---|
-| `--text-caption` | 12 / 16 | Подписи полей в узких окнах, вторая строка списка, мета, клавиши, подсказки |
-| `--text-body` | 14 / 20 | Строки списка, значения, кнопки |
-| `--text-lead` | 18 / 24 | Поле быстрого поиска; значения в блоке копирования (C); код 2FA в A и B; заголовок инспектора (B) |
-| `--text-title` | 24 / 30 | Название записи (A, C), заголовок разблокировки, код 2FA в C |
+| window | #ffffff | #1e1e20 |
+| sidebar (opaque fallback) | #ececee | #29292b |
+| card | #f5f5f7 | #2c2c2e |
+| label / secondary label | #1d1d1f / #5c5c61 | #f5f5f7 / #a9a9b0 |
+| separator | rgba(0,0,0,.1) | rgba(255,255,255,.1) |
+| field border | #8a8a8f | #7c7c82 |
+| accent fill / accent text / focus | #0066cc / #0066cc / #0066cc | #0a64d6 / #4da3ff / #4da3ff |
+| danger / warning / success | #c4001a / #a05a00 / #1f7a35 | #ff6961 / #ffb340 / #4cd964 |
+| glass (capsules, toasts, alerts) | rgba(250,250,252,.78) + blur 20–30 px | rgba(44,44,46,.78) + blur |
 
-Насыщенность: 400 — чтение, 500 — кнопки, 600 — названия и выбранное. Табличные цифры там, где числа меняются или
-сравниваются (секунды кода, размеры файлов, даты в таблице). Было в нынешних экранах: 10, 11, 12, 13, 14, 15, 17, 18, 20, 22, 30 px.
+Category tiles: blue (all), orange (2FA codes), indigo (attachments), grey (deleted), green (backups). Monograms take
+one of ten gradients from a hash of the site, so a site always has the same colour.
 
-## Отступы, размеры, формы
-
-- Шаг 4 px: `--space-1…12` = 4, 8, 12, 16, 20, 24, 32, 48. Внутри группы 4–8, между группами 24.
-- Элементы управления: `--control-h` 28 px (кнопки, переключатель, ссылки-кнопки — порог профиля `act.target-web`),
-  `--field-h` 32 px (поле поиска), панель инструментов 44 px, строка списка 44 px (две строки) / 32 px (таблица B) /
-  40 px (быстрый поиск A).
-- Радиусы: `--radius-small` 4 (метки, клавиши), `--radius-control` 6 (кнопки, поля, строки), `--radius-panel` 10
-  (блок копирования, сообщения).
-- Глубина: тональные поверхности и тонкие разделители. Тень только у всплывающего сообщения.
-- Иконки: один набор, нарисован для Sandiq — сетка 16, линия 1.5, скруглённые концы, `currentColor`. Без подписи
-  только «скопировать», «показать», «+», «синхронизировать» рядом со статусом; у всех есть имя для VoiceOver и
-  подсказка при наведении и при фокусе с клавиатуры.
-- Движение: «быстро и прямо» — 120–180 мс, ease-out, без перемещений на частых действиях; при «уменьшить движение»
-  анимаций нет (вращение индикатора и таймер кода тоже стоят).
-
-## Компоненты (для Svelte)
-
-| Компонент | Где | Заметки |
-|---|---|---|
-| `Toolbar` + `SyncStatus` | главное окно | Состояния: синхронизировано / идёт / нет сети (жёлтый, на ≥ 1100 px «· сохранены на этом Mac») / ошибка (красный, коротко) |
-| `SyncErrorBar` | под панелью | Полный текст ошибки, сколько изменений ждёт, «Войти в GitHub», «Повторить», время повтора |
-| `SearchField` | список, быстрый поиск | Граница и кольцо фокуса на обёртке; ⌘F; Esc очищает |
-| `Segmented` | «Все N · Корзина N» | `aria-pressed`; выбранный сегмент — белый, с рамкой и жирнее |
-| `EntryList` / `EntryRow` | A, C | `role=listbox`, `aria-activedescendant`; одна остановка Tab; ↑↓, ↵, ⌘↵, ⌘T, ⌘⌫ |
-| `EntryTable` | B | Те же клавиши; заголовки сортируют; столбцы по ширине окна |
-| `FieldRow`, `SecretValue`, `OtpCode` (таймер-сектор), `UrlValue` (хост ярче пути), `Attachments`, `History` | запись | Длинные значения переносятся по `. @ + / ? = - _`, не обрезаются |
-| `CopyBlock` | C | Три строки с крупными значениями; кнопки «Копировать» с клавишами; главная — пароль |
-| `BinBar` | запись в корзине | «удалится 1 декабря, через 2 дня»; «Восстановить»; «Удалить насовсем…» с подтверждением на месте |
-| `Note` | низ области записи | «Пароль «GitHub» скопирован · очистится через 28 с»; «… в корзине — Вернуть» (8 с) |
-| `BackupReminder` | подвал списка | Раз в неделю; «Сохранить на флешку…», «Позже»; потом путь проверенной копии |
-| `EmptyBase`, `NoResults`, `LayoutHint` | список, запись | Пустая база; «ничего не найдено» с выходом в корзину; подсказка о раскладке |
-| `QuickRow` + `KeyHints` | быстрый поиск | A: клавиши на выбранной строке; B: легенда внизу, недоступная клавиша зачёркнута |
-| `PasswordField` | разблокировка | Показать/скрыть, Caps Lock, раскладка RU/EN; ошибка под полем, введённое сохраняется и выделяется |
-
-## Что меняется в нынешних токенах `app/src/styles.css`
-
-| Было | Стало | Зачем |
-|---|---|---|
-| `--bg #f6f7f9`, `--panel #fff`, `--panel-2 #f0f2f5` | `--surface-side`, `--surface-content`, `--surface-hover` | Роли вместо «панель 1 / 2» |
-| `--muted #6a717c` / `#9aa1ab` | `--text-secondary #5d6470` / `#a4abb6` | 4.39 → 5.47 на боковой поверхности (WCAG 1.4.3) |
-| `--border #dde1e6` / `#333842` у полей | `--line-control #848b96` / `#737b87`; `--line-divider` для разделителей | Граница поля 1.31 / 1.39 → 3.43 / 3.94 (WCAG 1.4.11) |
-| `--focus #6a9be0` | `--focus #2a5db0` / `#8db4f2` | 2.85 → 6.38 (WCAG 1.4.11) |
-| `--accent #5b8fd8` + тёмный текст (тёмная тема) | `--accent-fill #3b6fca` + белый, `--accent-text #8db4f2` | Одна заливка для кнопки и выбранной строки; ссылки на жёлтом баннере были 3.8:1 |
-| `--warn-soft` на всю ширину окна | `--warning` только для «нет сети» и Caps Lock; напоминание о копии — тихий подвал списка | Цвет предупреждения — только для того, что требует внимания |
-| Радиусы 8 / 6, отступов нет | 4 / 6 / 10, шаг 4 px | Одна шкала |
+## Components
+- **Sidebar:** categories with tiles and counts, groups (KeePass folders) as indented folder rows, backup card and
+  sync line at the bottom. Floats as a glass panel over narrow windows (≤ 860 px).
+- **List:** title of the category, search field (filled, no frame), rows with a 30 px monogram, title and login.
+  Selection is grey; it turns accent while the list has focus, as in macOS.
+- **Detail:** 64 px monogram and title; cards "Логин / Пароль / Код 2FA", "Сайты", "Другие поля", "Заметка",
+  "Вложения", "История пароля" (opens a sheet). Copy and reveal are icon buttons at the row's end.
+- **Edit:** the same cards with borderless inputs; the row shows the focus ring. Cancel and Save in the toolbar.
+- **Sheets:** settings (tabs with tiles: Основные, Синхронизация, Мастер-пароль, Браузеры, Копии), generator,
+  password history. **Alerts:** app mark, bold title, short text, two equal buttons, the safe one focused.
+- **Quick search:** Spotlight-like panel: 22 px query, rows with monograms, actions of the selected entry in the footer.
+- **Unlock:** large app mark, reason, pill field with a round submit arrow inside, Touch ID as a round button.

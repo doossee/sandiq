@@ -51,26 +51,34 @@
   </div>
   {#if mode === "device"}
     {#if code}
-      <p>Откройте <span class="mono">{code.verification_uri}</span> и введите код:</p>
-      <div class="code-big">{code.user_code}</div>
+      <p class="gh-text">Откройте <span class="mono selectable">{code.verification_uri}</span> и введите код:</p>
+      <div class="code-big selectable">{code.user_code}</div>
       <p class="s-wait secondary" role="status"><Icon name="spinner" cls="spin" />Жду подтверждения на github.com…</p>
     {:else}
-      <label for="cid">Client ID приложения GitHub</label>
-      <input id="cid" bind:value={cid} placeholder="Iv23li…" autocomplete="off" spellcheck="false" aria-describedby="cid-hint" />
-      <p class="hint" id="cid-hint">Доступ получит только репозиторий, на который установлено ваше приложение GitHub (см. README).</p>
-      <div class="p-actions">
+      <div class="group">
+        <div class="g-row g-edit">
+          <label class="g-label" for="cid">Client ID</label>
+          <input id="cid" class="mono" bind:value={cid} placeholder="Iv23li…" autocomplete="off" spellcheck="false" aria-describedby="cid-hint" />
+        </div>
+      </div>
+      <p class="g-foot" id="cid-hint">Client ID вашего приложения GitHub. Доступ получит только репозиторий, на который оно установлено (см. README).</p>
+      <div class="p-actions end">
         <button type="button" class="btn btn-primary" disabled={!cid} aria-busy={busy} onclick={device}>Получить код</button>
       </div>
     {/if}
   {:else}
-    <label for="tok">Токен</label>
-    <input id="tok" type="password" bind:value={token} autocomplete="off" aria-describedby="tok-hint" />
-    <p class="hint" id="tok-hint">
-      github.com → Settings → Developer settings → Fine-grained tokens. Repository access: только ваш vault; Permissions →
-      Contents: Read and write.
+    <div class="group">
+      <div class="g-row g-edit">
+        <label class="g-label" for="tok">Токен</label>
+        <input id="tok" type="password" bind:value={token} autocomplete="off" aria-describedby="tok-hint" />
+      </div>
+    </div>
+    <p class="g-foot" id="tok-hint">
+      github.com → Settings → Developer settings → Fine-grained tokens. Repository access: только ваш vault; Permissions → Contents: Read and write.
+      Токен хранится в связке ключей macOS.
     </p>
-    <div class="p-actions">
-      <button type="button" class="btn btn-primary" disabled={!token} aria-busy={busy} onclick={saveToken}>Сохранить в связке ключей</button>
+    <div class="p-actions end">
+      <button type="button" class="btn btn-primary" disabled={!token} aria-busy={busy} onclick={saveToken}>Сохранить токен</button>
     </div>
   {/if}
   <p class="error" role="alert">{#if error}<Icon name="alert" /><span>{error}</span>{/if}</p>
@@ -78,11 +86,28 @@
 
 <style>
   .gh {
-    margin-top: var(--space-3);
+    display: grid;
+    gap: var(--s-3);
+  }
+  .gh .seg {
+    justify-self: start;
+  }
+  .gh .g-foot {
+    margin-top: calc(var(--s-1) * -1);
+  }
+  .gh .p-actions {
+    margin-top: 0;
+  }
+  .end {
+    justify-content: flex-end;
+  }
+  .g-row input {
+    flex: 1;
+    min-width: 0;
   }
   .s-wait {
     display: flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--s-2);
   }
 </style>

@@ -30,6 +30,13 @@ export const ICON_PATHS: Record<string, string> = {
   capslock: '<path d="M8 2.5 13 8h-2.8v3H5.8V8H3z"/><path d="M5.8 13.5h4.4"/>',
   finger: '<path d="M4.2 3.6A5.8 5.8 0 0 1 13.4 8"/><path d="M2.4 6.3A5.8 5.8 0 0 0 2.2 8v1.5"/><path d="M5 12.8A9 9 0 0 0 5.6 8a2.4 2.4 0 0 1 4.8 0"/><path d="M8 8v1.2a9.6 9.6 0 0 1-1.1 4.5"/><path d="M10.6 10.3a12 12 0 0 1-.8 3.4"/><path d="M13.6 10.2a14 14 0 0 1-.4 2"/>',
   key: '<circle cx="5.5" cy="10.5" r="3"/><path d="M7.6 8.4 13 3"/><path d="M11 5l1.5 1.5"/>',
+  sidebar: '<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6 3v10"/><path d="M3.6 5.5h1M3.6 7.5h1"/>',
+  shield: '<path d="M8 1.8 13 3.6v4.1c0 3-2.1 5.4-5 6.5-2.9-1.1-5-3.5-5-6.5V3.6z"/>',
+  chevronUpDown: '<path d="M5 6l3-3 3 3M5 10l3 3 3-3"/>',
+  arrowRight: '<path d="M3 8h10M9 4l4 4-4 4"/>',
+  globe: '<circle cx="8" cy="8" r="6.5"/><path d="M1.5 8h13M8 1.5c1.8 1.9 2.6 4.1 2.6 6.5S9.8 12.6 8 14.5C6.2 12.6 5.4 10.4 5.4 8S6.2 3.4 8 1.5z"/>',
+  note: '<path d="M4 2.5h6l2.5 2.5v8.5H4z"/><path d="M6 7h4.5M6 9.5h4.5M6 12h2.5"/>',
+  list: '<path d="M6 4h7.5M6 8h7.5M6 12h7.5"/><circle class="ico-fill" cx="3" cy="4" r=".9"/><circle class="ico-fill" cx="3" cy="8" r=".9"/><circle class="ico-fill" cx="3" cy="12" r=".9"/>',
   keyhole: '<circle cx="8" cy="6.5" r="2.5"/><path d="M7 8.5 6.3 13h3.4L9 8.5"/>'
 };
 

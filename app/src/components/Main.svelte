@@ -4,6 +4,7 @@
   import { api, on, errorText, type AppInfo, type EntrySummary, type Status } from "../lib/api";
   import { plural, highlight, layoutFix, dateDayMonth, parseUtc, breakable, purgeText } from "../lib/format";
   import Icon from "./Icon.svelte";
+  import Avatar from "./Avatar.svelte";
   import EntryView from "./EntryView.svelte";
   import EntryEdit from "./EntryEdit.svelte";
   import Settings from "./Settings.svelte";
@@ -12,25 +13,34 @@
 
   let { info, onChanged }: { info: AppInfo; onChanged: () => void } = $props();
 
-  type View = "entry" | "edit" | "new" | "settings" | "generator";
+  type View = "entry" | "edit" | "new";
+  // sidebar categories; groups are "g:Work/Servers"
+  type Category = "all" | "otp" | "files" | "bin" | `g:${string}`;
 
   let query = $state("");
-  let trash = $state(false);
-  let list = $state<EntrySummary[]>([]);
-  let other = $state<EntrySummary[]>([]);
-  let counts = $state({ all: 0, trash: 0 });
+  let category = $state<Category>("all");
+  let everything = $state<EntrySummary[]>([]); // all entries outside the bin
+  let found = $state<EntrySummary[]>([]); // search results in the current scope
+  let other = $state<EntrySummary[]>([]); // matches in the other scope (bin or not)
+  let binCount = $state(0);
   let selected = $state<string | null>(null);
   let view = $state<View>("entry");
   let status = $state<Status | null>(null);
   let syncing = $state(false);
   let backupDue = $state(false);
   let backupSaved = $state<string | null>(null);
-  let editDirty = $state(false);
   let backupBusy = $state(false);
   let backupError = $state<string | null>(null);
-  let settingsFocus = $state<"github" | "repo" | null>(null);
+  let editDirty = $state(false);
+  let editBusy = $state(false);
   let pendingNav = $state<(() => void) | null>(null);
   let loaded = $state(false);
+  let showSettings = $state(false);
+  let showGenerator = $state(false);
+  let settingsFocus = $state<"github" | "repo" | null>(null);
+  let narrow = $state(false);
+  let sidebarOpen = $state(true);
+  let listFocused = $state(false);
 
   let clip = $state<{ text: string; left: number } | null>(null);
   let toast = $state<{ text: string; icon: string; undo?: () => Promise<void>; alert?: boolean } | null>(null);
@@ -41,7 +51,45 @@
 
   let searchInput = $state<HTMLInputElement>();
   let listbox = $state<HTMLUListElement>();
+  let editor = $state<{ submit: () => void; cancel: () => void }>();
 
+  const inBin = $derived(category === "bin");
+  const searching = $derived(!!query.trim());
+
+  // ---------- categories
+  const groups = $derived.by(() => {
+    const m = new Map<string, number>();
+    for (const e of everything) {
+      for (let d = 1; d <= e.group.length; d++) {
+        const p = e.group.slice(0, d).join("/");
+        m.set(p, (m.get(p) ?? 0) + 1);
+      }
+    }
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], "ru")).map(([path, n]) => ({ path, n, depth: path.split("/").length - 1 }));
+  });
+
+  function inCategory(e: EntrySummary, c: Category): boolean {
+    if (c === "all" || c === "bin") return true;
+    if (c === "otp") return e.has_otp;
+    if (c === "files") return e.attachments.length > 0;
+    const path = c.slice(2);
+    const g = e.group.join("/");
+    return g === path || g.startsWith(path + "/");
+  }
+
+  const counts = $derived({
+    all: everything.length,
+    otp: everything.filter((e) => e.has_otp).length,
+    files: everything.filter((e) => e.attachments.length > 0).length,
+    bin: binCount,
+  });
+
+  const categoryName = $derived(
+    category === "all" ? "Все" : category === "otp" ? "Коды 2FA" : category === "files" ? "С вложениями" : category === "bin" ? "Удалённые" : category.slice(2).split("/").pop()!,
+  );
+
+  // search looks through every entry outside the bin (or through the bin), like Spotlight
+  const list = $derived(searching ? found : inBin ? found : everything.filter((e) => inCategory(e, category)));
   const fixedQuery = $derived(layoutFix(query, list));
   const markQuery = $derived(fixedQuery ?? query.trim());
   const current = $derived(list.find((e) => e.id === selected) ?? null);
@@ -55,10 +103,11 @@
   async function load() {
     try {
       const q = query.trim() || null;
-      const [items, c] = await Promise.all([api.entries(q, trash), api.counts()]);
-      list = items;
-      counts = c;
-      other = q && !items.length ? await api.entries(q, !trash) : [];
+      const [all, c] = await Promise.all([api.entries(null, false), api.counts()]);
+      everything = all;
+      binCount = c.trash;
+      found = q || inBin ? await api.entries(q, inBin) : [];
+      other = q && !found.length ? await api.entries(q, !inBin) : [];
       if (!list.some((e) => e.id === selected) && view === "entry") selected = list[0]?.id ?? null;
       loaded = true;
     } catch (e) {
@@ -68,7 +117,7 @@
 
   $effect(() => {
     void query;
-    void trash;
+    void category;
     load();
   });
 
@@ -96,11 +145,12 @@
     });
   }
 
-  function setTab(isTrash: boolean, thenFocusList = false) {
+  function setCategory(c: Category, thenFocusList = false) {
     navigate(async () => {
-      trash = isTrash;
+      category = c;
       view = "entry";
       selected = null;
+      if (narrow) sidebarOpen = false;
       if (thenFocusList) {
         await load();
         focusList();
@@ -163,7 +213,7 @@
     }
     try {
       const seconds = text !== undefined ? await api.copyText(text) : await api.copyField(entry.id, field);
-      const [subject, verb] = SUBJECT[field] ?? [`Поле «${field}»`, "скопировано"];
+      const [subject, verb] = SUBJECT[field.startsWith("url:") ? "url" : field] ?? [`Поле «${field}»`, "скопировано"];
       toast = null;
       clip = { text: `${subject} «${entry.title}» ${verb}`, left: seconds };
       copied = field;
@@ -192,7 +242,7 @@
       await api.deleteEntry(e.id);
       selected = next?.id ?? null;
       await load();
-      showToast(`«${e.title}» в корзине — ${purgeText(new Date().toISOString(), info.trash_days)}`, "trash", async () => {
+      showToast(`«${e.title}» в удалённых — ${purgeText(new Date().toISOString(), info.trash_days)}`, "trash", async () => {
         await api.restoreEntry(e.id);
         selected = e.id;
         await load();
@@ -247,11 +297,8 @@
   }
 
   function openSettings(focus: "github" | "repo" | null = null) {
-    navigate(() => {
-      settingsFocus = focus;
-      view = "settings";
-      editDirty = false;
-    });
+    settingsFocus = focus;
+    showSettings = true;
   }
 
   // ---------- keyboard: the same keys as the quick search
@@ -291,6 +338,16 @@
       api.lock();
       return;
     }
+    if (mod && e.code === "Comma") {
+      e.preventDefault();
+      openSettings();
+      return;
+    }
+    if (mod && e.code === "KeyS" && (view === "edit" || view === "new")) {
+      e.preventDefault();
+      editor?.submit();
+      return;
+    }
     if ((inSearch || inList) && e.key === "ArrowDown") {
       e.preventDefault();
       move(1);
@@ -303,7 +360,7 @@
     } else if (mod && e.code === "KeyT" && entryKeys) {
       e.preventDefault();
       copy("totp");
-    } else if (mod && e.key === "Backspace" && entryKeys && !inSearch && !trash) {
+    } else if (mod && e.key === "Backspace" && entryKeys && !inSearch && !inBin) {
       e.preventDefault();
       moveToBin();
     }
@@ -316,13 +373,20 @@
       on("vault://search", (p: { query: string }) => {
         navigate(() => {
           view = "entry";
-          trash = false;
+          if (inBin) category = "all";
           query = p.query;
           searchInput?.focus();
         });
       }),
     ];
     window.addEventListener("keydown", onKey);
+    const mq = window.matchMedia("(max-width: 860px)");
+    const applyWidth = () => {
+      narrow = mq.matches;
+      sidebarOpen = !mq.matches;
+    };
+    applyWidth();
+    mq.addEventListener("change", applyWidth);
     // the window opens ready to type a search
     tick().then(() => {
       searchInput?.focus();
@@ -331,6 +395,7 @@
     return () => {
       subs.forEach((s) => s.then((u) => u()));
       window.removeEventListener("keydown", onKey);
+      mq.removeEventListener("change", applyWidth);
       clearInterval(clipTimer);
     };
   });
@@ -339,310 +404,374 @@
   const lastBackup = $derived(parseUtc(info.last_backup));
 </script>
 
-<div class="app">
-  <header class="toolbar">
-    <div class="sync" role="status">
-      {#if syncing}
-        <span class="sync-text is-ok"><Icon name="spinner" cls="spin" /><span>Синхронизация…</span></span>
-      {:else if status?.error}
-        <span class="sync-text is-danger"><Icon name="alert" /><span>Ошибка синхронизации</span></span>
-      {:else if status?.offline}
-        <span class="sync-text is-warning"
-          ><Icon name="offline" /><span>Нет сети — {pendingWord(status.pending)}<span class="sync-more"> · сохранены на этом Mac</span></span></span
-        >
-      {:else if status && status.remote === false}
-        <span class="sync-text is-ok"><Icon name="sync" /><span>Синхронизация не настроена</span></span>
-      {:else}
-        <span class="sync-text is-ok"><Icon name="checkCircle" /><span>{status?.text ?? ""}</span></span>
+{#snippet catItem(c: Category, label: string, tile: string, icon: string, n: number)}
+  <li>
+    <button class="s-item" aria-current={category === c && !searching ? "page" : undefined} onclick={() => ((query = ""), setCategory(c))}>
+      <span class="tile {tile}"><Icon name={icon} /></span>
+      <span class="s-name">{label}</span>
+      <span class="s-count num">{n}</span>
+    </button>
+  </li>
+{/snippet}
+
+<div class="app" class:sb-hidden={!sidebarOpen} class:sb-overlay={narrow && sidebarOpen} class:has-banner={!!status?.error}>
+  <!-- ============ sidebar ============ -->
+  <nav class="sidebar" aria-label="Разделы">
+    <div class="sb-top" data-tauri-drag-region>
+      {#if narrow}
+        <button class="btn btn-icon" onclick={() => (sidebarOpen = false)} aria-label="Скрыть боковую панель" data-tip="Скрыть боковую панель"><Icon name="sidebar" /></button>
       {/if}
     </div>
-    {#if status?.remote !== false}
-      <button class="btn btn-icon" onclick={syncNow} aria-label="Синхронизировать сейчас" data-tip="Синхронизировать сейчас" aria-busy={syncing}>
-        <Icon name="sync" cls={syncing ? "spin" : ""} />
-      </button>
-    {/if}
-    <span class="grow"></span>
-    <button class="btn btn-plain tb" aria-pressed={view === "generator"} onclick={() => openView("generator")}><Icon name="dice" /><span class="tb-label">Генератор</span></button>
-    <button class="btn btn-plain tb" aria-pressed={view === "settings"} onclick={() => openSettings()}><Icon name="sliders" /><span class="tb-label">Настройки</span></button>
-    <button class="btn btn-plain tb" onclick={() => api.lock()} data-tip="Заблокировать — ⌘L" data-tip-pos="left"><Icon name="lock" /><span class="tb-label">Заблокировать</span></button>
-  </header>
-
-  {#if status?.error}
-    <div class="syncbar" role="alert">
-      <Icon name="alert" />
-      <p>
-        <strong>Не удалось синхронизировать:</strong>
-        {status.error}.
-        {#if status.pending}
-          {status.pending}
-          {plural(status.pending, "изменение сохранено", "изменения сохранены", "изменений сохранено")} на этом Mac и {plural(status.pending, "ждёт", "ждут", "ждут")} отправки.
-        {/if}
-      </p>
-      {#if status.error_kind === "auth"}
-        <button class="btn" onclick={() => openSettings("github")}>Войти в GitHub заново</button>
-      {:else if status.error_kind === "repo"}
-        <button class="btn" onclick={() => openSettings("repo")}>Проверить репозиторий</button>
-      {/if}
-      <button class="btn btn-plain" onclick={syncNow} aria-busy={syncing}>Повторить</button>
-    </div>
-  {/if}
-
-  <div class="main">
-    <aside class="side" aria-label="Список записей">
-      <div class="side-head">
-        <div class="side-tools">
-          <label class="field search">
-            <Icon name="search" />
-            <input
-              type="search"
-              placeholder="Поиск"
-              aria-label="Поиск: название, логин, сайт или метка"
-              autocomplete="off"
-              spellcheck="false"
-              aria-controls="entry-list"
-              aria-activedescendant={current ? "opt-" + current.id : undefined}
-              bind:value={query}
-              bind:this={searchInput}
-            />
-            {#if !query}<span class="kbd" aria-hidden="true">⌘F</span>{/if}
-          </label>
-          <button class="btn btn-icon new" onclick={() => openView("new")} aria-label="Новая запись" data-tip="Новая запись — ⌘N" data-tip-pos="left">
-            <Icon name="plus" />
-          </button>
-        </div>
-        <div class="seg tabs" role="group" aria-label="Показать">
-          <button aria-pressed={!trash} onclick={() => setTab(false)}>Все <span class="count">{counts.all}</span></button>
-          <button aria-pressed={trash} onclick={() => setTab(true)}>Корзина <span class="count">{counts.trash}</span></button>
-        </div>
-      </div>
-
-      <div class="results-host">
-        {#if fixedQuery}
-          <p class="layout-note caption" role="status">Похоже на другую раскладку — показываю «{fixedQuery}» вместо «{query.trim()}»</p>
-        {/if}
-        {#if !loaded}
-          <p class="list-empty secondary">Загрузка…</p>
-        {:else if !list.length && query.trim()}
-          <div class="noresults" role="status">
-            <p class="nr-title">Ничего не найдено по «{query.trim()}»</p>
-            <p class="caption secondary">Ищу в названиях, логинах, сайтах и метках{trash ? " — среди записей в корзине" : ""}.</p>
-            {#if other.length}
-              <p class="caption">
-                {trash ? "Есть среди обычных записей" : "Есть в корзине"}: <strong>{other[0].title}</strong>{other.length > 1 ? ` и ещё ${other.length - 1}` : ""}
-              </p>
-              <p><button class="btn" onclick={() => setTab(!trash, true)}>{trash ? "Показать во «Все»" : "Показать в корзине"}</button></p>
-            {/if}
-            <p><button class="link" onclick={() => { query = ""; searchInput?.focus(); }}>Очистить поиск</button></p>
-          </div>
-        {:else if !list.length}
-          <div class="list-empty">
-            {#if trash}
-              <p>Корзина пуста</p>
-              <p class="caption secondary">Удалённые записи лежат здесь {info.trash_days} дней, потом удаляются насовсем.</p>
-            {:else}
-              <p class="secondary">Записей пока нет</p>
-            {/if}
-          </div>
-        {:else}
-          {#if query.trim()}<p class="list-count caption secondary" role="status">Найдено: {list.length}</p>{/if}
-          <ul
-            class="results"
-            id="entry-list"
-            role="listbox"
-            tabindex="0"
-            aria-label={trash ? "Записи в корзине" : "Записи"}
-            aria-activedescendant={current && showsEntry ? "opt-" + current.id : undefined}
-            bind:this={listbox}
-          >
-            {#each list as e (e.id)}
-              <li
-                class="entry-row"
-                id={"opt-" + e.id}
-                role="option"
-                aria-selected={selected === e.id && showsEntry}
-                onclick={() => {
-                  select(e.id);
-                  listbox?.focus({ preventScroll: true });
-                }}
-                onkeydown={() => {}}
+    <div class="sb-scroll">
+      <ul class="s-list">
+        {@render catItem("all", "Все", "t-blue", "key", counts.all)}
+        {@render catItem("otp", "Коды 2FA", "t-orange", "clock", counts.otp)}
+        {@render catItem("files", "С вложениями", "t-indigo", "clip", counts.files)}
+        {@render catItem("bin", "Удалённые", "t-gray", "trash", counts.bin)}
+      </ul>
+      {#if groups.length}
+        <h3 class="s-head" id="sb-groups">Группы</h3>
+        <ul class="s-list" aria-labelledby="sb-groups">
+          {#each groups as g (g.path)}
+            <li>
+              <button
+                class="s-item"
+                style="padding-left:{8 + g.depth * 16}px"
+                aria-current={category === "g:" + g.path && !searching ? "page" : undefined}
+                onclick={() => ((query = ""), setCategory(`g:${g.path}`))}
               >
-                <span class="row-title">{@html highlight(e.title || "(без названия)", markQuery)}</span>
-                <span class="row-sub">
-                  {#if e.in_trash}{purgeText(e.trashed_at, info.trash_days)}{:else}{@html highlight(e.username, markQuery)}{/if}
-                </span>
-                <span class="row-marks" aria-hidden="true">
-                  {#if e.attachments.length}<Icon name="clip" />{/if}
-                  {#if e.has_otp}<span class="mark2fa">2FA</span>{/if}
-                </span>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </div>
+                <Icon name="folder" cls="s-folder" />
+                <span class="s-name">{g.path.split("/").pop()}</span>
+                <span class="s-count num">{g.n}</span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
 
+    <div class="sb-foot">
       {#if backupSaved}
-        <div class="side-foot backup" role="status">
-          <Icon name="checkCircle" cls="is-success" />
-          <p class="caption">Копия сохранена и проверена:<br /><span class="mono">{@html breakable(backupSaved)}</span></p>
+        <div class="b-card" role="status">
+          <p class="b-title"><Icon name="checkCircle" cls="is-success" />Копия сохранена и проверена</p>
+          <p class="caption secondary mono b-path">{@html breakable(backupSaved)}</p>
         </div>
       {:else if backupDue && counts.all > 0}
-        <div class="side-foot backup">
-          <Icon name="drive" />
-          <div>
-            <p class="backup-title">Пора сделать недельную копию</p>
-            <p class="caption secondary backup-text">
-              {lastBackup ? `Последняя копия — ${dateDayMonth(lastBackup)}.` : "Копий на флешке ещё не было."}
-              <span class="backup-more">Копия проверяется после записи.</span>
-            </p>
-            {#if backupError}
-              <p class="error caption" role="alert"><Icon name="alert" /><span>Копия не сохранена: {backupError}</span></p>
-            {/if}
-            <div class="backup-acts">
-              <button class="btn" onclick={backupNow} aria-busy={backupBusy} disabled={backupBusy}>
-                {#if backupBusy}<Icon name="spinner" cls="spin" />Сохраняю и проверяю…{:else if backupError}Попробовать ещё раз…{:else}Сохранить на флешку…{/if}
-              </button>
-              {#if !backupBusy}<button class="btn btn-plain" onclick={backupLater}>Позже</button>{/if}
-            </div>
+        <div class="b-card">
+          <p class="b-title"><Icon name="drive" />Пора сделать копию</p>
+          <p class="caption secondary">
+            {lastBackup ? `Последняя — ${dateDayMonth(lastBackup)}.` : "Копий на флешке ещё не было."}
+            <span class="b-more">Копия проверяется после записи.</span>
+          </p>
+          {#if backupError}
+            <p class="error caption" role="alert"><Icon name="alert" /><span>Копия не сохранена: {backupError}</span></p>
+          {/if}
+          <div class="b-acts">
+            <button class="btn" onclick={backupNow} aria-busy={backupBusy} disabled={backupBusy}>
+              {#if backupBusy}<Icon name="spinner" cls="spin" />Сохраняю и проверяю…{:else if backupError}Ещё раз…{:else}Сохранить на флешку…{/if}
+            </button>
+            {#if !backupBusy}<button class="btn btn-plain" onclick={backupLater}>Позже</button>{/if}
           </div>
         </div>
       {/if}
-    </aside>
-
-    <section class="detail-wrap" aria-label="Запись">
-      <div class="detail">
-        {#if view === "settings"}
-          <div class="panel">
-            <Settings
-              {info}
-              {status}
-              focusOn={settingsFocus}
-              onChanged={onChanged}
-              onClose={() => {
-                view = "entry";
-                focusList();
-              }}
-            />
-          </div>
-        {:else if view === "generator"}
-          <div class="panel">
-            <Generator
-              onClose={() => {
-                view = "entry";
-                focusList();
-              }}
-            />
-          </div>
-        {:else if view === "new"}
-          <div class="panel">
-            <EntryEdit
-              id={null}
-              onDirty={(d) => (editDirty = d)}
-              onSaved={async (id) => {
-                editDirty = false;
-                selected = id;
-                view = "entry";
-                trash = false;
-                await load();
-                focusList();
-              }}
-              onCancel={() => {
-                openView("entry");
-                if (!editDirty) focusList();
-              }}
-            />
-          </div>
-        {:else if view === "edit" && selected}
-          <div class="panel">
-            <EntryEdit
-              id={selected}
-              onDirty={(d) => (editDirty = d)}
-              onSaved={async () => {
-                editDirty = false;
-                view = "entry";
-                await load();
-                focusList();
-              }}
-              onCancel={() => {
-                openView("entry");
-                if (!editDirty) focusList();
-              }}
-            />
-          </div>
-        {:else if loaded && !counts.all && !counts.trash}
-          <div class="empty-base">
-            <h2 class="empty-title">В базе пока нет записей</h2>
-            <p class="secondary">Добавьте первую вручную или войдите на сайт в браузере: расширение Sandiq предложит сохранить пароль.</p>
-            <p><button class="btn btn-primary" onclick={() => openView("new")}><Icon name="plus" />Новая запись <span class="kbd">⌘N</span></button></p>
-            <p class="caption secondary">Потом любую запись можно найти из любого приложения: <span class="kbd">⌥Space</span></p>
-          </div>
-        {:else if current}
-          <EntryView
-            entry={current}
-            trashDays={info.trash_days}
-            {copied}
-            onEdit={() => openView("edit")}
-            onCopy={(field, text) => copy(field, current, text)}
-            onMoveToBin={moveToBin}
-            onToast={showToast}
-            onChanged={async (nextId) => {
-              if (nextId !== undefined) selected = nextId;
-              await load();
-              onChanged();
-              // the entry left this list (restored or deleted for good)
-              if (nextId !== undefined) focusList();
-            }}
-          />
+      <div class="sync" role="status">
+        {#if syncing}
+          <span class="sync-text is-ok"><Icon name="spinner" cls="spin" /><span>Синхронизация…</span></span>
+        {:else if status?.error}
+          <span class="sync-text is-danger"><Icon name="alert" /><span>Ошибка синхронизации</span></span>
+        {:else if status?.offline}
+          <span class="sync-text is-warning"><Icon name="offline" /><span>Нет сети — {pendingWord(status.pending)} · сохранены на этом Mac</span></span>
+        {:else if status && status.remote === false}
+          <span class="sync-text is-ok"><Icon name="sync" /><span>Синхронизация не настроена</span></span>
         {:else}
-          <div class="detail-blank">
-            <p class="secondary">{query.trim() ? "Здесь откроется запись, которую вы найдёте." : "Выберите запись в списке."}</p>
-            <p class="caption secondary">Быстрый поиск из любого приложения: <span class="kbd">⌥Space</span></p>
-          </div>
+          <span class="sync-text is-ok"><Icon name="checkCircle" /><span>{status?.text ?? ""}</span></span>
+        {/if}
+        {#if status?.remote !== false}
+          <button class="btn btn-icon" onclick={syncNow} aria-label="Синхронизировать сейчас" data-tip="Синхронизировать сейчас" data-tip-pos="up" aria-busy={syncing}>
+            <Icon name="sync" cls={syncing ? "spin" : ""} />
+          </button>
         {/if}
       </div>
-      <div class="live" aria-live="polite">
-        {#if toast}
-          <div
-            class="note"
-            class:is-alert={toast.alert}
-            role={toast.alert ? "alert" : "status"}
-            onmouseenter={() => holdToast(true)}
-            onmouseleave={() => holdToast(false)}
-            onfocusin={() => holdToast(true)}
-            onfocusout={() => holdToast(false)}
-          >
-            <Icon name={toast.icon} />
-            <span>{toast.text}</span>
-            {#if toast.undo}<button class="btn btn-plain" onclick={undo}>Вернуть <span class="kbd">⌘Z</span></button>{/if}
-            <button class="btn btn-icon" onclick={() => (toast = null)} aria-label="Закрыть сообщение"><Icon name="close" /></button>
-          </div>
-        {:else if clip}
-          <div class="note" role="status">
-            {#if clip.left > 0}
-              <Icon name="checkCircle" />
-              <span>{clip.text}</span>
-              <span class="secondary num" aria-hidden="true">очистится через {clip.left} с</span>
-            {:else}
-              <Icon name="check" />
-              <span>Буфер обмена очищен</span>
-            {/if}
+    </div>
+  </nav>
+  {#if narrow && sidebarOpen}
+    <button class="sb-scrim" aria-label="Скрыть боковую панель" onclick={() => (sidebarOpen = false)}></button>
+  {/if}
+
+  <!-- ============ list column ============ -->
+  <section class="col-list" aria-label="Список записей">
+    <header class="tb tb-list" data-tauri-drag-region>
+      {#if !sidebarOpen}
+        <button class="btn btn-icon" onclick={() => (sidebarOpen = true)} aria-label="Показать разделы" data-tip="Показать разделы"><Icon name="sidebar" /></button>
+      {/if}
+      <h1 class="l-title" data-tauri-drag-region>{searching ? "Поиск" : categoryName}</h1>
+      <button class="btn btn-icon" onclick={() => openView("new")} aria-label="Новая запись" data-tip="Новая запись — ⌘N" data-tip-pos="left">
+        <Icon name="plus" />
+      </button>
+    </header>
+    <div class="l-search">
+      <label class="field search">
+        <Icon name="search" />
+        <input
+          type="search"
+          placeholder={inBin ? "Поиск в удалённых" : "Поиск"}
+          aria-label="Поиск: название, логин, сайт или метка"
+          autocomplete="off"
+          spellcheck="false"
+          aria-controls="entry-list"
+          aria-activedescendant={current && showsEntry ? "opt-" + current.id : undefined}
+          bind:value={query}
+          bind:this={searchInput}
+        />
+        {#if query}
+          <button class="clear" onclick={() => ((query = ""), searchInput?.focus())} aria-label="Очистить поиск"><Icon name="close" /></button>
+        {:else}
+          <span class="kbd" aria-hidden="true">⌘F</span>
+        {/if}
+      </label>
+    </div>
+
+    <div class="l-body">
+      {#if fixedQuery}
+        <p class="layout-note caption" role="status">Похоже на другую раскладку — показываю «{fixedQuery}» вместо «{query.trim()}»</p>
+      {/if}
+      {#if !loaded}
+        <p class="l-empty secondary">Загрузка…</p>
+      {:else if !list.length && searching}
+        <div class="l-empty" role="status">
+          <Icon name="search" cls="l-empty-ico" />
+          <p class="l-empty-title">Ничего не найдено по «{query.trim()}»</p>
+          <p class="caption secondary">Ищу в названиях, логинах, сайтах и метках{inBin ? " — среди удалённых" : ""}.</p>
+          {#if other.length}
+            <p class="caption">
+              {inBin ? "Есть среди обычных записей" : "Есть среди удалённых"}: <strong>{other[0].title}</strong>{other.length > 1 ? ` и ещё ${other.length - 1}` : ""}
+            </p>
+            <button class="btn" onclick={() => setCategory(inBin ? "all" : "bin", true)}>{inBin ? "Показать во «Все»" : "Показать в удалённых"}</button>
+          {/if}
+        </div>
+      {:else if !list.length}
+        <div class="l-empty">
+          {#if inBin}
+            <Icon name="trash" cls="l-empty-ico" />
+            <p class="l-empty-title">Удалённых нет</p>
+            <p class="caption secondary">Удалённые записи хранятся здесь {info.trash_days} дней, потом исчезают насовсем.</p>
+          {:else if category !== "all"}
+            <p class="l-empty-title">Здесь пусто</p>
+            <p class="caption secondary">{category === "otp" ? "Ни у одной записи нет кода 2FA." : category === "files" ? "Ни к одной записи не приложены файлы." : "В этой группе нет записей."}</p>
+          {:else}
+            <p class="l-empty-title">Записей пока нет</p>
+          {/if}
+        </div>
+      {:else}
+        {#if searching}<p class="l-count caption secondary" role="status">Найдено: {list.length}</p>{/if}
+        <ul
+          class="results"
+          class:focused={listFocused}
+          id="entry-list"
+          role="listbox"
+          tabindex="0"
+          aria-label={inBin ? "Удалённые записи" : "Записи"}
+          aria-activedescendant={current && showsEntry ? "opt-" + current.id : undefined}
+          bind:this={listbox}
+          onfocus={() => (listFocused = true)}
+          onblur={() => (listFocused = false)}
+        >
+          {#each list as e (e.id)}
+            <li
+              class="l-row"
+              id={"opt-" + e.id}
+              role="option"
+              aria-selected={selected === e.id && showsEntry}
+              onclick={() => {
+                select(e.id);
+                listbox?.focus({ preventScroll: true });
+              }}
+              onkeydown={() => {}}
+            >
+              <Avatar title={e.title} urls={e.urls} size={30} />
+              <span class="l-text">
+                <span class="l-name">{@html highlight(e.title || "(без названия)", markQuery)}</span>
+                <span class="l-sub">
+                  {#if e.in_trash}{purgeText(e.trashed_at, info.trash_days)}{:else}{@html highlight(e.username || "без логина", markQuery)}{/if}
+                </span>
+              </span>
+              <span class="l-marks" aria-hidden="true">
+                {#if e.attachments.length}<Icon name="clip" />{/if}
+                {#if e.has_otp}<Icon name="clock" />{/if}
+              </span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+  </section>
+
+  <!-- ============ detail column ============ -->
+  <section class="col-detail" aria-label="Запись">
+    <header class="tb tb-detail" data-tauri-drag-region>
+      {#if view === "edit" || view === "new"}
+        <span class="tb-title" data-tauri-drag-region>{view === "new" ? "Новая запись" : "Изменение записи"}</span>
+        <span class="grow" data-tauri-drag-region></span>
+        <div class="capsule">
+          <button class="btn btn-plain" onclick={() => editor?.cancel()}>Отмена</button>
+          <button class="btn btn-primary" onclick={() => editor?.submit()} aria-busy={editBusy}>
+            {#if editBusy}<Icon name="spinner" cls="spin" />Сохраняю…{:else}Сохранить{/if}
+          </button>
+        </div>
+      {:else}
+        <span class="grow" data-tauri-drag-region></span>
+        {#if current && !current.in_trash}
+          <div class="capsule">
+            <button class="btn btn-plain" onclick={() => openView("edit")}><Icon name="edit" />Изменить</button>
           </div>
         {/if}
+        <div class="capsule">
+          <button class="btn btn-icon" onclick={() => (showGenerator = true)} aria-label="Генератор паролей" data-tip="Генератор паролей"><Icon name="dice" /></button>
+          <button class="btn btn-icon" onclick={() => openSettings()} aria-label="Настройки" data-tip="Настройки — ⌘," ><Icon name="sliders" /></button>
+          <button class="btn btn-icon" onclick={() => api.lock()} aria-label="Заблокировать" data-tip="Заблокировать — ⌘L" data-tip-pos="left"><Icon name="lock" /></button>
+        </div>
+      {/if}
+    </header>
+
+    {#if status?.error}
+      <div class="banner" role="alert">
+        <Icon name="alert" />
+        <p>
+          <strong>Не удалось синхронизировать:</strong>
+          {status.error}.
+          {#if status.pending}
+            {status.pending}
+            {plural(status.pending, "изменение сохранено", "изменения сохранены", "изменений сохранено")} на этом Mac и {plural(status.pending, "ждёт", "ждут", "ждут")} отправки.
+          {/if}
+        </p>
+        <span class="banner-acts">
+          {#if status.error_kind === "auth"}
+            <button class="btn" onclick={() => openSettings("github")}>Войти в GitHub заново</button>
+          {:else if status.error_kind === "repo"}
+            <button class="btn" onclick={() => openSettings("repo")}>Проверить репозиторий</button>
+          {/if}
+          <button class="btn btn-plain" onclick={syncNow} aria-busy={syncing}>Повторить</button>
+        </span>
       </div>
-    </section>
-  </div>
+    {/if}
+
+    <div class="detail">
+      {#if view === "new"}
+        <EntryEdit
+          bind:this={editor}
+          id={null}
+          onDirty={(d) => (editDirty = d)}
+          onBusy={(b) => (editBusy = b)}
+          onSaved={async (id) => {
+            editDirty = false;
+            selected = id;
+            view = "entry";
+            if (inBin) category = "all";
+            await load();
+            focusList();
+          }}
+          onCancel={() => {
+            openView("entry");
+            if (!editDirty) focusList();
+          }}
+        />
+      {:else if view === "edit" && selected}
+        <EntryEdit
+          bind:this={editor}
+          id={selected}
+          onDirty={(d) => (editDirty = d)}
+          onBusy={(b) => (editBusy = b)}
+          onSaved={async () => {
+            editDirty = false;
+            view = "entry";
+            await load();
+            focusList();
+          }}
+          onCancel={() => {
+            openView("entry");
+            if (!editDirty) focusList();
+          }}
+        />
+      {:else if loaded && !counts.all && !counts.bin}
+        <div class="d-empty">
+          <div class="appmark" style="--mark:72px" aria-hidden="true">
+            <svg viewBox="0 0 16 16"><circle cx="8" cy="6.6" r="2.3" /><path d="M6.9 8.3 6.2 12.4h3.6L9.1 8.3z" /></svg>
+          </div>
+          <h2>В базе пока нет записей</h2>
+          <p class="secondary">Добавьте первую вручную или войдите на сайт в браузере: расширение Sandiq предложит сохранить пароль.</p>
+          <button class="btn btn-primary btn-lg btn-pill" onclick={() => openView("new")}><Icon name="plus" />Новая запись</button>
+          <p class="caption secondary">Потом любую запись можно найти из любого приложения: <span class="kbd">⌥Space</span></p>
+        </div>
+      {:else if current}
+        <EntryView
+          entry={current}
+          trashDays={info.trash_days}
+          {copied}
+          onCopy={(field, text) => copy(field, current, text)}
+          onMoveToBin={moveToBin}
+          onToast={showToast}
+          onChanged={async (nextId) => {
+            if (nextId !== undefined) selected = nextId;
+            await load();
+            onChanged();
+            // the entry left this list (restored or deleted for good)
+            if (nextId !== undefined) focusList();
+          }}
+        />
+      {:else}
+        <div class="d-empty">
+          <Icon name="key" cls="d-empty-ico" />
+          <p class="secondary">{searching ? "Здесь откроется запись, которую вы найдёте." : "Выберите запись в списке."}</p>
+          <p class="caption secondary">Быстрый поиск из любого приложения: <span class="kbd">⌥Space</span></p>
+        </div>
+      {/if}
+    </div>
+
+    <div class="live" aria-live="polite">
+      {#if toast}
+        <div
+          class="note"
+          class:is-alert={toast.alert}
+          role={toast.alert ? "alert" : "status"}
+          onmouseenter={() => holdToast(true)}
+          onmouseleave={() => holdToast(false)}
+          onfocusin={() => holdToast(true)}
+          onfocusout={() => holdToast(false)}
+        >
+          <Icon name={toast.icon} />
+          <span>{toast.text}</span>
+          {#if toast.undo}<button class="btn btn-plain" onclick={undo}>Вернуть <span class="kbd">⌘Z</span></button>{/if}
+          <button class="btn btn-icon btn-pill" onclick={() => (toast = null)} aria-label="Закрыть сообщение"><Icon name="close" /></button>
+        </div>
+      {:else if clip}
+        <div class="note" role="status">
+          {#if clip.left > 0}
+            <Icon name="checkCircle" />
+            <span>{clip.text}</span>
+            <span class="secondary num nowrap">очистится через {clip.left} с</span>
+          {:else}
+            <Icon name="check" />
+            <span>Буфер обмена очищен</span>
+          {/if}
+          <span class="note-pad"></span>
+        </div>
+      {/if}
+    </div>
+  </section>
 </div>
 
 {#if pendingNav}
   <Dialog title="Изменения не сохранены" onClose={() => (pendingNav = null)}>
-    <p>Если уйти сейчас, правки этой записи пропадут.</p>
+    <p>Если уйти сейчас, правки в этой записи пропадут.</p>
     {#snippet actions()}
       <button
-        class="btn btn-plain btn-danger"
+        class="btn"
         onclick={() => {
-          const go = pendingNav;
+          const fn = pendingNav;
           pendingNav = null;
           editDirty = false;
-          go?.();
+          view = "entry";
+          fn?.();
         }}>Не сохранять</button
       >
       <button class="btn btn-primary" data-autofocus onclick={() => (pendingNav = null)}>Продолжить правку</button>
@@ -650,270 +779,404 @@
   </Dialog>
 {/if}
 
+{#if showSettings}
+  <Dialog title="Настройки" kind="sheet" width={640} onClose={() => ((showSettings = false), focusList())}>
+    <Settings {info} {status} focusOn={settingsFocus} {onChanged} />
+    {#snippet actions()}
+      <button class="btn btn-primary" onclick={() => ((showSettings = false), focusList())}>Готово</button>
+    {/snippet}
+  </Dialog>
+{/if}
+
+{#if showGenerator}
+  <Dialog title="Генератор паролей" kind="sheet" width={500} onClose={() => (showGenerator = false)}>
+    <Generator />
+    {#snippet actions()}
+      <button class="btn btn-primary" onclick={() => (showGenerator = false)}>Готово</button>
+    {/snippet}
+  </Dialog>
+{/if}
+
 <style>
   .app {
-    --side-w: clamp(240px, 28vw, 320px);
+    --sb-w: 220px;
+    --list-w: clamp(260px, 30vw, 320px);
+    position: relative;
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: var(--toolbar-h) auto minmax(0, 1fr);
+    grid-template-columns: var(--sb-w) var(--list-w) minmax(0, 1fr);
     height: 100vh;
     min-width: 0;
   }
-  .toolbar {
+  .app.sb-hidden,
+  .app.sb-overlay {
+    grid-template-columns: 0 var(--list-w) minmax(0, 1fr);
+  }
+
+  /* ---------- sidebar ---------- */
+  .sidebar {
     display: flex;
-    align-items: center;
-    gap: var(--space-1);
-    padding: 0 var(--space-2) 0 var(--space-4);
-    background: var(--surface-side);
-    border-bottom: 1px solid var(--line-divider);
+    flex-direction: column;
+    min-height: 0;
     min-width: 0;
-  }
-  .sync {
-    min-width: 0;
-  }
-  .sync-text {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    white-space: nowrap;
-    min-width: 0;
-  }
-  .sync-text > span {
+    background: var(--sidebar);
+    border-right: 1px solid var(--separator);
     overflow: hidden;
-    text-overflow: ellipsis;
   }
-  .sync-more {
-    display: none;
+  .sb-hidden .sidebar {
+    visibility: hidden;
   }
-  @media (min-width: 960px) {
-    .sync-more {
-      display: inline;
-    }
+  .sb-overlay .sidebar {
+    visibility: visible;
+    position: absolute;
+    z-index: 30;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 240px;
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(30px) saturate(180%);
+    backdrop-filter: blur(30px) saturate(180%);
+    box-shadow: var(--shadow-sheet);
   }
-  .tb {
-    padding: 0 var(--space-2);
-    font-weight: var(--weight-regular);
+  .sb-scrim {
+    position: absolute;
+    inset: 0;
+    z-index: 25;
+    border: 0;
+    background: transparent;
   }
-  .tb :global(.ico) {
-    color: var(--text-secondary);
-  }
-  .tb[aria-pressed="true"] {
-    background: var(--surface-hover);
-  }
-  .syncbar {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    padding: var(--space-2) var(--space-4);
-    background: var(--danger-soft);
-    border-bottom: 1px solid var(--line-divider);
-  }
-  .syncbar > :global(.ico) {
-    color: var(--danger);
-  }
-  .syncbar p {
-    flex: 1;
-    min-width: 0;
-  }
-  .syncbar .btn {
+  .sb-top {
     flex: none;
-  }
-  .syncbar .btn:not(.btn-plain) {
-    background: var(--surface-content);
-  }
-  .main {
-    grid-row: 3;
-    display: grid;
-    grid-template-columns: var(--side-w) minmax(0, 1fr);
-    min-height: 0;
-  }
-  .side {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    min-width: 0;
-    background: var(--surface-side);
-    border-right: 1px solid var(--line-divider);
-  }
-  .side-head {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2);
-    padding: var(--space-3) var(--space-3) var(--space-2);
-  }
-  .side-tools {
+    height: var(--h-toolbar);
     display: flex;
     align-items: center;
-    gap: var(--space-1);
-    min-width: 0;
+    justify-content: flex-end;
+    padding: 0 var(--s-2);
   }
-  .side-tools .search {
-    flex: 1;
-    min-width: 0;
-  }
-  .side-tools .new {
-    width: var(--field-h);
-    height: var(--field-h);
-  }
-  .tabs {
-    display: flex;
-  }
-  .tabs button {
-    flex: 1;
-    padding: 0 var(--space-2);
-  }
-  .results-host {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .results {
+  .sb-scroll {
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 0 var(--space-2) var(--space-2);
+    padding: 0 var(--s-2) var(--s-3);
   }
-  .results:focus-visible {
-    outline-offset: -2px;
-    border-radius: var(--radius-control);
-  }
-  .entry-row {
+  .s-list {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "t m" "s m";
-    align-content: center;
-    min-height: 44px;
-    padding: var(--space-1) var(--space-3);
-    border-radius: var(--radius-control);
-    cursor: default;
+    gap: 1px;
   }
-  .entry-row + .entry-row {
-    margin-top: 1px;
-  }
-  .entry-row:hover {
-    background: var(--surface-hover);
-  }
-  .row-title {
-    grid-area: t;
-    font-weight: var(--weight-strong);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .row-sub {
-    grid-area: s;
-    font-size: var(--text-caption);
+  .s-head {
+    margin: var(--s-4) var(--s-2) var(--s-1);
+    font-size: var(--t-caption);
     line-height: var(--lh-caption);
-    color: var(--text-secondary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    font-weight: var(--w-semibold);
+    color: var(--label-2);
   }
-  .row-marks {
-    grid-area: m;
+  .s-item {
     display: flex;
     align-items: center;
-    gap: var(--space-1);
-    padding-left: var(--space-2);
-    color: var(--text-secondary);
-  }
-  .mark2fa {
-    font-size: 11px;
-    line-height: 14px;
-    font-weight: var(--weight-medium);
-  }
-  .entry-row[aria-selected="true"] {
-    background: var(--accent-fill);
-    color: var(--on-accent);
-  }
-  .entry-row[aria-selected="true"] .row-sub,
-  .entry-row[aria-selected="true"] .row-marks {
-    color: var(--on-accent-secondary);
-  }
-  .entry-row[aria-selected="true"] :global(mark) {
+    gap: var(--s-2);
+    width: 100%;
+    min-height: 30px;
+    padding: 0 var(--s-2);
+    border: 0;
+    border-radius: 7px;
     background: transparent;
-    color: inherit;
-    text-decoration: underline;
-    text-underline-offset: 2px;
+    color: var(--label);
+    text-align: left;
   }
-  .list-count {
-    padding: var(--space-1) var(--space-3) var(--space-2);
+  .s-item:hover {
+    background: var(--fill-1);
   }
-  .noresults {
+  .s-item[aria-current="page"] {
+    background: var(--fill-2);
+    font-weight: var(--w-semibold);
+  }
+  .s-name {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .s-count {
+    color: var(--label-2);
+    font-weight: var(--w-regular);
+  }
+  .s-item :global(.s-folder) {
+    color: var(--accent-text);
+  }
+  .sb-foot {
+    flex: none;
     display: grid;
-    gap: var(--space-2);
-    padding: var(--space-3);
+    gap: var(--s-2);
+    padding: var(--s-2);
   }
-  .nr-title {
-    font-weight: var(--weight-strong);
+  .b-card {
+    display: grid;
+    gap: var(--s-1);
+    padding: var(--s-3);
+    border-radius: var(--r-l);
+    background: var(--window);
+    box-shadow: 0 0 0 0.5px var(--separator), 0 1px 3px rgba(0, 0, 0, 0.06);
+  }
+  .b-title {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    font-weight: var(--w-semibold);
+  }
+  .b-path {
     overflow-wrap: anywhere;
   }
-  .layout-note {
-    margin: 0 var(--space-3) var(--space-2);
-    padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius-control);
-    background: var(--accent-soft);
-  }
-  .list-empty {
-    padding: var(--space-3);
-  }
-  .side-foot {
-    border-top: 1px solid var(--line-divider);
-    padding: var(--space-3);
-  }
-  .backup {
-    display: grid;
-    grid-template-columns: 16px minmax(0, 1fr);
-    gap: var(--space-2);
-    align-items: start;
-  }
-  .backup > :global(.ico) {
-    margin-top: 2px;
-    color: var(--text-secondary);
-  }
-  .backup > :global(.is-success) {
-    color: var(--success);
-  }
-  .backup-title {
-    font-weight: var(--weight-strong);
-  }
-  .backup-acts {
+  .b-acts {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-2);
-    margin-top: var(--space-2);
+    gap: var(--s-1);
+    margin-top: var(--s-1);
+  }
+  .b-acts .btn {
+    white-space: normal;
+    height: auto;
+    min-height: var(--h-control);
   }
   @media (max-height: 560px) {
-    .backup-more {
+    .b-more {
       display: none;
     }
   }
-  .backup .mono {
-    overflow-wrap: anywhere;
+  .sync {
+    display: flex;
+    align-items: center;
+    gap: var(--s-1);
+    min-height: 32px;
+    padding-left: var(--s-2);
+    font-size: var(--t-caption);
+    line-height: var(--lh-caption);
   }
-  .detail-wrap {
-    position: relative;
+  .sync-text {
+    flex: 1;
     min-width: 0;
-    min-height: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .sync-text :global(.ico) {
+    width: 14px;
+    height: 14px;
+  }
+
+  /* ---------- toolbars ---------- */
+  .tb {
+    flex: none;
+    height: var(--h-toolbar);
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    padding: 0 var(--s-3);
+  }
+  :global(html.vibrant) .sb-hidden .tb-list {
+    padding-left: 84px; /* room for the window buttons */
+  }
+  .l-title {
+    flex: 1;
+    min-width: 0;
+    font: var(--w-bold) var(--t-title3) / var(--lh-title3) var(--font-display);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tb-title {
+    font-weight: var(--w-semibold);
+  }
+
+  /* ---------- list column ---------- */
+  /* explicit columns: the sidebar leaves the grid when it floats over a narrow window */
+  .sidebar {
+    grid-column: 1;
+  }
+  .col-list {
+    grid-column: 2;
+  }
+  .col-detail {
+    grid-column: 3;
+  }
+  .col-list {
     display: flex;
     flex-direction: column;
-    background: var(--surface-content);
+    min-width: 0;
+    min-height: 0;
+    background: var(--window);
+    border-right: 1px solid var(--separator);
+  }
+  .l-search {
+    padding: 0 var(--s-3) var(--s-2);
+  }
+  .l-search .field {
+    height: 30px;
+  }
+  .clear {
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--fill-3);
+    color: var(--label);
+  }
+  .clear :global(.ico) {
+    width: 10px;
+    height: 10px;
+    stroke-width: 2;
+  }
+  .l-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 0 var(--s-2) var(--s-3);
+  }
+  .layout-note {
+    margin: 0 var(--s-1) var(--s-2);
+    padding: var(--s-2) var(--s-3);
+    border-radius: var(--r-m);
+    background: var(--accent-soft);
+  }
+  .l-count {
+    padding: var(--s-1) var(--s-2);
+  }
+  .results:focus-visible {
+    outline: none;
+  }
+  .l-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 48px;
+    padding: 6px var(--s-2);
+    border-radius: var(--r-m);
+  }
+  .l-row:hover {
+    background: var(--fill-1);
+  }
+  .l-row[aria-selected="true"] {
+    background: var(--fill-2);
+  }
+  /* the focused list shows its selection in the accent, as in macOS */
+  .results.focused .l-row[aria-selected="true"] {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .results.focused .l-row[aria-selected="true"] .l-sub,
+  .results.focused .l-row[aria-selected="true"] .l-marks {
+    color: var(--on-accent-2);
+  }
+  .results.focused .l-row[aria-selected="true"] :global(mark) {
+    background: transparent;
+    color: inherit;
+    text-decoration: underline;
+  }
+  .l-text {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+  }
+  .l-name {
+    font-weight: var(--w-semibold);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .l-sub {
+    font-size: var(--t-caption);
+    line-height: var(--lh-caption);
+    color: var(--label-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .l-marks {
+    display: flex;
+    gap: 4px;
+    color: var(--label-2);
+  }
+  .l-marks :global(.ico) {
+    width: 13px;
+    height: 13px;
+  }
+  .l-empty {
+    display: grid;
+    justify-items: center;
+    gap: var(--s-2);
+    padding: var(--s-10) var(--s-4);
+    text-align: center;
+  }
+  .l-empty :global(.l-empty-ico) {
+    width: 28px;
+    height: 28px;
+    color: var(--label-2);
+    stroke-width: 1.3;
+  }
+  .l-empty-title {
+    font-weight: var(--w-semibold);
+    overflow-wrap: anywhere;
+  }
+
+  /* ---------- detail column ---------- */
+  .col-detail {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--window);
   }
   .detail {
     flex: 1;
     min-height: 0;
     overflow: auto;
   }
-  .panel {
-    padding: var(--space-6) var(--space-8) 96px;
-    max-width: 760px;
+  .banner {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--s-3);
+    margin: 0 var(--s-4) var(--s-2);
+    padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4);
+    border-radius: var(--r-l);
+    background: var(--danger-soft);
+  }
+  .banner > :global(.ico) {
+    color: var(--danger);
+    margin-top: 2px;
+  }
+  .banner p {
+    flex: 1;
+    min-width: 0;
+  }
+  .banner-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-1);
+  }
+  .d-empty {
+    display: grid;
+    justify-items: center;
+    gap: var(--s-3);
+    max-width: 420px;
+    margin: 0 auto;
+    padding: var(--s-12) var(--s-6);
+    text-align: center;
+  }
+  .d-empty :global(.d-empty-ico) {
+    width: 36px;
+    height: 36px;
+    color: var(--label-2);
+    stroke-width: 1.2;
   }
   .live {
     position: absolute;
     left: 0;
     right: 0;
-    bottom: var(--space-4);
+    bottom: var(--s-4);
     display: flex;
     justify-content: center;
     pointer-events: none;
@@ -922,45 +1185,41 @@
   .live > :global(*) {
     pointer-events: auto;
   }
-  .empty-base,
-  .detail-blank {
-    padding: var(--space-12) var(--space-8);
-    max-width: 560px;
-    display: grid;
-    gap: var(--space-3);
-    justify-items: start;
+  .note-pad {
+    width: var(--s-2);
   }
-  .empty-title {
-    margin: 0;
-  }
-  @media (max-width: 860px) {
-    .panel {
-      padding: var(--space-5) var(--space-5) 96px;
-    }
-  }
-  @media (max-width: 600px) {
-    .app {
+
+  /* ---------- narrow and zoomed windows ---------- */
+  @media (max-width: 640px) {
+    .app,
+    .app.sb-hidden,
+    .app.sb-overlay {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto auto;
       height: auto;
       min-height: 100vh;
-      grid-template-rows: auto auto auto;
     }
-    .toolbar {
-      flex-wrap: wrap;
-      padding: var(--space-1) var(--space-2);
-      min-height: var(--toolbar-h);
+    .sidebar {
+      position: absolute;
     }
-    .main {
-      display: block;
+    .sb-hidden .sidebar {
+      display: none;
     }
-    .side {
+    .col-list,
+    .col-detail {
+      grid-column: 1;
+    }
+    .col-list {
       border-right: 0;
-      border-bottom: 1px solid var(--line-divider);
+      border-bottom: 1px solid var(--separator);
     }
-    .results {
+    .l-body {
       max-height: 50vh;
     }
-    .syncbar {
+    .tb-detail {
       flex-wrap: wrap;
+      height: auto;
+      min-height: var(--h-toolbar);
     }
     .live {
       position: fixed;

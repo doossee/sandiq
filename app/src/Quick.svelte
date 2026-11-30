@@ -3,6 +3,7 @@
   import { api, on, errorText, type EntrySummary } from "./lib/api";
   import { highlight, layoutFix, splitUrl } from "./lib/format";
   import Icon from "./components/Icon.svelte";
+  import Avatar from "./components/Avatar.svelte";
 
   let query = $state("");
   let list = $state<EntrySummary[]>([]);
@@ -117,11 +118,9 @@
   });
 
   const keysFor = (e: EntrySummary) => {
-    const k: [string, string][] = [
-      ["↵", "пароль"],
-      ["⌘↵", "логин"],
-    ];
-    if (e.has_otp) k.push(["⌘T", "код 2FA"]);
+    const k: [string, string, "password" | "username" | "totp"][] = [["↵", "Пароль", "password"]];
+    if (e.username) k.push(["⌘↵", "Логин", "username"]);
+    if (e.has_otp) k.push(["⌘T", "Код 2FA", "totp"]);
     return k;
   };
 </script>
@@ -138,7 +137,7 @@
         aria-autocomplete="list"
         aria-activedescendant={selected ? "qo-" + selected.id : undefined}
         aria-label="Найти запись: название, логин, сайт или метка"
-        placeholder="Название, сайт, логин или метка"
+        placeholder="Найти пароль"
         autocomplete="off"
         spellcheck="false"
         bind:value={query}
@@ -154,7 +153,7 @@
       <p class="q-note caption" role="status">Похоже на другую раскладку — ищу «{fixed}» вместо «{query.trim()}»</p>
     {/if}
     {#if list.length}
-      <p class="q-section caption secondary" id="q-section">{recent ? "Недавние" : "Найдено: " + list.length}</p>
+      <p class="q-section caption" id="q-section">{recent ? "Недавние" : "Найдено: " + list.length}</p>
       <ul class="q-list" id="qlist" role="listbox" aria-labelledby="q-section">
         {#each list as e, i (e.id)}
           {@const host = e.urls[0] ? splitUrl(e.urls[0]).host : ""}
@@ -171,83 +170,81 @@
             }}
             onkeydown={() => {}}
           >
-            <span class="q-line">
-              <span class="q-title">{@html highlight(e.title || "(без названия)", markQuery)}</span>
-              <span class="q-sub">{@html highlight(e.username, markQuery)}</span>
-              <span class="q-host">{@html highlight(host, markQuery)}</span>
-            </span>
-            {#if i === index}
-              <span class="q-keys">
-                {#if done}
-                  <span class="q-msg"><Icon name="check" />{done} скопирован</span>
-                {:else if message}
-                  <span class="q-msg" role="alert"><Icon name="alert" />{message.kind === "error" ? "Не скопировано: " + message.text : message.text}</span>
-                {:else}
-                  {#each keysFor(e) as k (k[0])}
-                    <span class="q-key"><span class="kbd">{k[0]}</span>{k[1]}</span>
-                  {/each}
-                {/if}
-              </span>
-            {/if}
+            <Avatar title={e.title} urls={e.urls} size={28} />
+            <span class="q-title">{@html highlight(e.title || "(без названия)", markQuery)}</span>
+            <span class="q-sub">{@html highlight(e.username, markQuery)}</span>
+            <span class="q-host">{@html highlight(host, markQuery)}</span>
           </li>
         {/each}
       </ul>
     {:else if message?.kind === "error"}
-      <div class="q-empty" role="alert"><p class="error">{message.text}</p></div>
+      <div class="q-empty" role="alert"><p class="error"><Icon name="alert" /><span>{message.text}</span></p></div>
     {:else if !recent}
       <div class="q-empty" role="status">
         <p class="q-empty-title">Ничего не найдено по «{query.trim()}»</p>
-        <p class="caption secondary">Ищу в названиях, логинах, сайтах и метках. Записи из корзины здесь не показываются.</p>
-        <p><button class="btn" onclick={() => api.openInMain(query.trim())}>Открыть в Sandiq <span class="kbd">⌘O</span></button></p>
-        <p class="caption secondary">В главном окне запрос останется в поиске: там можно заглянуть в корзину или создать запись.</p>
+        <p class="caption secondary">Ищу в названиях, логинах, сайтах и метках. Удалённые записи здесь не показываются.</p>
+        <button class="btn btn-pill" onclick={() => api.openInMain(query.trim())}>Открыть в Sandiq <span class="kbd">⌘O</span></button>
       </div>
     {:else}
       <div class="q-empty"><p class="secondary">Начните вводить название, сайт или логин.</p></div>
     {/if}
   </div>
 
-  <div class="q-foot">
-    {#if list.length}
-      <span><span class="kbd">↑</span><span class="kbd">↓</span>выбрать</span>
+  <div class="q-foot" role="status">
+    {#if done}
+      <span class="q-msg ok"><Icon name="checkCircle" />{done} скопирован — исчезнет из буфера через {clipboardSeconds} с</span>
+    {:else if message && selected}
+      <span class="q-msg" class:bad={message.kind === "error"}><Icon name="alert" />{message.kind === "error" ? "Не скопировано: " + message.text : message.text}</span>
+    {:else if selected}
+      <span class="q-what">{selected.title}</span>
+      <span class="grow"></span>
+      {#each keysFor(selected) as k (k[0])}
+        <button class="q-act" tabindex="-1" onclick={() => (act(k[2]), input?.focus())}>{k[1]} <span class="kbd">{k[0]}</span></button>
+      {/each}
+    {:else}
+      <span class="secondary">Скопированное исчезнет из буфера через {clipboardSeconds} с</span>
     {/if}
-    <span class="grow"></span>
-    <span>Скопированное исчезнет из буфера через {clipboardSeconds} с</span>
   </div>
 </div>
 
 <style>
-  :global(body.quick) {
+  :global(html.quick-window),
+  :global(html.quick-window body) {
+    background: transparent;
     overflow: hidden;
   }
   .quick {
     display: grid;
-    grid-template-rows: 56px minmax(0, 1fr) 36px;
+    grid-template-rows: 60px minmax(0, 1fr) 40px;
     height: 100vh;
-    background: var(--surface-content);
+    border-radius: var(--r-xl);
+    background: var(--window);
+    overflow: hidden;
+  }
+  /* the macOS panel draws its own glass behind a transparent page */
+  :global(html.vibrant) .quick {
+    background: transparent;
   }
   .q-head {
     display: flex;
     align-items: center;
-    gap: var(--space-3);
-    padding: 0 var(--space-4);
-    border-bottom: 1px solid var(--line-control);
-  }
-  .q-head:focus-within {
-    border-bottom-color: var(--focus);
-    box-shadow: inset 0 -1px 0 var(--focus);
+    gap: var(--s-3);
+    padding: 0 var(--s-4) 0 var(--s-5);
+    border-bottom: 1px solid var(--separator);
   }
   .q-field {
     flex: 1;
     display: flex;
     align-items: center;
-    gap: var(--space-3);
+    gap: var(--s-3);
     min-width: 0;
     margin: 0;
-    color: var(--text-secondary);
+    color: var(--label-2);
   }
   .q-field :global(.ico) {
-    width: 18px;
-    height: 18px;
+    width: 20px;
+    height: 20px;
+    stroke-width: 1.6;
   }
   .q-field input {
     flex: 1;
@@ -256,49 +253,43 @@
     border: 0;
     padding: 0;
     background: transparent;
-    font-size: var(--text-lead);
-    line-height: var(--lh-lead);
+    font: var(--w-regular) 22px / 28px var(--font-display);
   }
   .q-field input:focus-visible {
     outline: none;
   }
   .q-body {
     overflow: auto;
-    padding: var(--space-1) var(--space-2) var(--space-2);
+    padding: var(--s-1) var(--s-2) var(--s-2);
   }
   .q-section {
-    padding: var(--space-2) var(--space-3) var(--space-1);
+    padding: var(--s-2) var(--s-3) var(--s-1);
+    font-weight: var(--w-semibold);
+    color: var(--label-2);
   }
   .q-note {
-    margin: var(--space-2) var(--space-2) 0;
-    padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius-control);
+    margin: var(--s-2) var(--s-2) 0;
+    padding: var(--s-2) var(--s-3);
+    border-radius: var(--r-m);
     background: var(--accent-soft);
   }
   .q-opt {
-    display: grid;
-    align-content: center;
-    gap: 2px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
     min-height: 40px;
-    padding: var(--space-1) var(--space-3);
-    border-radius: var(--radius-control);
-    cursor: default;
+    padding: 4px var(--s-2);
+    border-radius: var(--r-m);
   }
   .q-opt[aria-selected="true"] {
-    background: var(--accent-fill);
+    background: var(--accent);
     color: var(--on-accent);
-    padding-bottom: var(--space-2);
-  }
-  .q-line {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-2);
-    min-width: 0;
   }
   .q-title {
     flex: 0 0.2 auto;
     min-width: 6ch;
-    font-weight: var(--weight-strong);
+    font-size: var(--t-callout);
+    font-weight: var(--w-semibold);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -306,7 +297,7 @@
   .q-sub {
     flex: 0 1 auto;
     min-width: 0;
-    color: var(--text-secondary);
+    color: var(--label-2);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -315,16 +306,16 @@
     flex: 0 1 auto;
     min-width: 0;
     margin-left: auto;
-    padding-left: var(--space-3);
-    font-size: var(--text-caption);
-    color: var(--text-secondary);
+    padding-left: var(--s-3);
+    font-size: var(--t-caption);
+    color: var(--label-2);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .q-opt[aria-selected="true"] .q-sub,
   .q-opt[aria-selected="true"] .q-host {
-    color: var(--on-accent-secondary);
+    color: var(--on-accent-2);
   }
   .q-opt[aria-selected="true"] :global(mark) {
     background: transparent;
@@ -332,54 +323,64 @@
     text-decoration: underline;
     text-underline-offset: 2px;
   }
-  .q-keys {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1) var(--space-4);
-    font-size: var(--text-caption);
-    line-height: var(--lh-caption);
-  }
-  .q-key {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    white-space: nowrap;
-  }
-  .q-opt[aria-selected="true"] .kbd {
-    color: var(--on-accent);
-    border-color: var(--on-accent-secondary);
-  }
-  .q-msg {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-weight: var(--weight-medium);
-  }
   .q-empty {
     display: grid;
-    gap: var(--space-2);
-    padding: var(--space-6) var(--space-4);
+    justify-items: start;
+    gap: var(--s-2);
+    padding: var(--s-6) var(--s-5);
     max-width: 520px;
   }
   .q-empty-title {
-    font-size: var(--text-lead);
-    line-height: var(--lh-lead);
-    font-weight: var(--weight-strong);
+    font: var(--w-semibold) var(--t-title3) / var(--lh-title3) var(--font-display);
     overflow-wrap: anywhere;
   }
   .q-foot {
     display: flex;
     align-items: center;
-    gap: var(--space-4);
-    padding: 0 var(--space-4);
-    border-top: 1px solid var(--line-divider);
-    font-size: var(--text-caption);
+    gap: var(--s-2);
+    padding: 0 var(--s-2) 0 var(--s-4);
+    border-top: 1px solid var(--separator);
+    background: var(--fill-1);
+    font-size: var(--t-caption);
     line-height: var(--lh-caption);
-    color: var(--text-secondary);
     white-space: nowrap;
     overflow: hidden;
   }
-  .q-foot .kbd {
-    margin-right: 4px;
+  .q-what {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--label-2);
+  }
+  .q-act {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 var(--s-2);
+    border: 0;
+    border-radius: var(--r-s);
+    background: transparent;
+    color: var(--label);
+    font-size: var(--t-caption);
+    font-weight: var(--w-medium);
+  }
+  .q-act:hover {
+    background: var(--fill-2);
+  }
+  .q-msg {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: var(--w-medium);
+    color: var(--warning);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .q-msg.ok {
+    color: var(--success);
+  }
+  .q-msg.bad {
+    color: var(--danger);
   }
 </style>

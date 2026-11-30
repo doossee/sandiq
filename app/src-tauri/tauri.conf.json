@@ -21,7 +21,12 @@
         "minWidth": 720,
         "minHeight": 480,
         "center": true,
-        "zoomHotkeysEnabled": true
+        "zoomHotkeysEnabled": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 18, "y": 24 },
+        "transparent": true,
+        "windowEffects": { "effects": ["sidebar"], "state": "followsWindowActiveState" }
       },
       {
         "label": "quick",
@@ -30,7 +35,9 @@
         "width": 640,
         "height": 420,
         "decorations": false,
-        "transparent": false,
+        "transparent": true,
+        "shadow": true,
+        "windowEffects": { "effects": ["popover"], "state": "active", "radius": 16 },
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "resizable": false,

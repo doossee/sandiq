@@ -5,6 +5,7 @@
 //   reason=inactivity|sleep|screen-locked|manual   touch=none|expired|ok (ok: Touch ID unlocks; default: prompt is cancelled)
 //   status=repo (repository not found)   copyfail=1 (copying fails)   backupfail=1 (backup fails)
 (() => {
+  window.__SANDIQ_PREVIEW__ = true; // keep opaque colours: there is no native window material here
   const params = new URLSearchParams(location.search);
   const state = {
     initialized: params.get("state") !== "welcome",
