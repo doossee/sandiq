@@ -1,14 +1,18 @@
 //! GitHub sign-in and token storage.
 //!
-//! Two ways to give Sandiq access to the `sandiq` repository:
+//! Three ways to give Sandiq access to the vault repository:
 //!
-//! 1. **Sign in with GitHub** (OAuth device flow): Sandiq shows a code, you type
-//!    it on github.com. Uses a *GitHub App* you register once, with the only
-//!    permission "Contents: Read and write" and installed on the `sandiq`
-//!    repository alone — so the token reaches that repository and nothing else
-//!    (a classic OAuth App cannot be limited to one repository).
-//! 2. A **fine-grained personal access token** with "Contents: Read and write"
-//!    on the `sandiq` repository only.
+//! 1. **Sign in with GitHub** through the public GitHub App "Sandiq" (the
+//!    default): OAuth device flow, then the person installs the app on the
+//!    vault repository alone. The app has one permission, "Contents: Read and
+//!    write", so the token reaches that repository and nothing else (a classic
+//!    OAuth App cannot be limited to one repository). The app's owner could
+//!    mint tokens for the repositories it is installed on: the vault file is
+//!    encrypted, but whoever does not want that trust uses 2 or 3.
+//! 2. The same flow through a GitHub App the person registers themselves
+//!    (its Client ID is saved in the settings).
+//! 3. A **fine-grained personal access token** with "Contents: Read and write"
+//!    on the vault repository only.
 //!
 //! The token is kept in the OS credential store (macOS Keychain). Only
 //! `github.com` and `api.github.com` are ever contacted.
@@ -44,6 +48,52 @@ fn net_error(e: ureq::Error) -> Error {
     }
 }
 
+/// The public GitHub App behind "Sign in with GitHub".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct App {
+    pub client_id: &'static str,
+    /// The app's name in `github.com/apps/<slug>`.
+    pub slug: &'static str,
+}
+
+// The public app registered for Sandiq (docs/github-app.md). Empty: this build
+// has none, and sign-in needs the person's own app or a token.
+const APP_CLIENT_ID: &str = "";
+const APP_SLUG: &str = "";
+
+/// The app "Sign in with GitHub" uses when the person has not set up their own.
+/// A build can bring its own: `SANDIQ_GITHUB_APP_CLIENT_ID` and
+/// `SANDIQ_GITHUB_APP_SLUG` at compile time.
+pub fn builtin_app() -> Option<App> {
+    app_from(
+        option_env!("SANDIQ_GITHUB_APP_CLIENT_ID").unwrap_or(APP_CLIENT_ID),
+        option_env!("SANDIQ_GITHUB_APP_SLUG").unwrap_or(APP_SLUG),
+    )
+}
+
+fn app_from(client_id: &'static str, slug: &'static str) -> Option<App> {
+    let id_ok = !client_id.is_empty() && client_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '.');
+    let slug_ok = !slug.is_empty() && slug.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    (id_ok && slug_ok).then_some(App { client_id, slug })
+}
+
+impl App {
+    /// Where the person installs the app on the vault repository.
+    pub fn install_url(&self) -> String {
+        format!("https://github.com/apps/{}/installations/new", self.slug)
+    }
+}
+
+/// Where the person types the sign-in code.
+pub const DEVICE_URL: &str = "https://github.com/login/device";
+/// A new fine-grained token.
+pub const NEW_TOKEN_URL: &str = "https://github.com/settings/personal-access-tokens/new";
+/// The person's own GitHub Apps (to install theirs on the repository).
+pub const APPS_URL: &str = "https://github.com/settings/apps";
+/// A new GitHub App with the settings Sandiq needs filled in where GitHub
+/// allows it (device flow and token expiry are set by hand, see README).
+pub const NEW_APP_URL: &str = "https://github.com/settings/apps/new?url=https%3A%2F%2Fgithub.com%2Fdoossee%2Fsandiq&public=false&webhook_active=false&contents=write";
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct DeviceCode {
     pub device_code: String,
@@ -59,9 +109,18 @@ pub enum DevicePoll {
     Pending,
     /// Poll less often (seconds).
     SlowDown(u64),
-    Token(Zeroizing<String>),
+    Token(DeviceToken),
     Denied,
     Expired,
+}
+
+/// The token a finished device flow gives.
+#[derive(Debug)]
+pub struct DeviceToken {
+    pub token: Zeroizing<String>,
+    /// Seconds until GitHub stops accepting it: the app has "Expire user
+    /// authorization tokens" on, and Sandiq does not refresh tokens.
+    pub expires_in: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +128,7 @@ struct TokenResponse {
     access_token: Option<String>,
     error: Option<String>,
     interval: Option<u64>,
+    expires_in: Option<u64>,
 }
 
 /// Step 1 of "Sign in with GitHub": get a code to show to the user.
@@ -99,7 +159,10 @@ pub fn poll_device_flow(client_id: &str, code: &DeviceCode) -> Result<DevicePoll
         .read_json()
         .map_err(|e| Error::GitHub(format!("неожиданный ответ: {e}")))?;
     if let Some(token) = body.access_token {
-        return Ok(DevicePoll::Token(Zeroizing::new(token)));
+        return Ok(DevicePoll::Token(DeviceToken {
+            token: Zeroizing::new(token),
+            expires_in: body.expires_in,
+        }));
     }
     Ok(match body.error.as_deref() {
         Some("authorization_pending") => DevicePoll::Pending,
@@ -111,17 +174,24 @@ pub fn poll_device_flow(client_id: &str, code: &DeviceCode) -> Result<DevicePoll
     })
 }
 
-/// Polls until the user finishes (or the code expires). Blocking.
-pub fn wait_for_device_token(client_id: &str, code: &DeviceCode) -> Result<Zeroizing<String>> {
+/// Polls until the user finishes, the code expires or `cancelled()` says so
+/// (checked several times a second). Blocking.
+pub fn wait_for_device_token(client_id: &str, code: &DeviceCode, cancelled: &dyn Fn() -> bool) -> Result<DeviceToken> {
     let mut interval = code.interval.max(5);
     let deadline = std::time::Instant::now() + Duration::from_secs(code.expires_in);
     while std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_secs(interval));
+        let next = std::time::Instant::now() + Duration::from_secs(interval);
+        while std::time::Instant::now() < next {
+            if cancelled() {
+                return Err(Error::GitHub("вход отменён".into()));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
         match poll_device_flow(client_id, code)? {
             DevicePoll::Pending => {}
             DevicePoll::SlowDown(i) => interval = i,
             DevicePoll::Token(t) => return Ok(t),
-            DevicePoll::Denied => return Err(Error::GitHub("вход отменён".into())),
+            DevicePoll::Denied => return Err(Error::GitHub("вход отменён на github.com".into())),
             DevicePoll::Expired => break,
         }
     }
@@ -144,15 +214,28 @@ pub struct RepoPermissions {
     pub pull: bool,
 }
 
-/// Checks that the token can read and write `owner/repo` and that it is private.
-pub fn check_repo(token: &str, slug: &str) -> Result<RepoInfo> {
-    let mut resp = agent()
+/// Whether a sign-in reaches the vault repository.
+#[derive(Debug)]
+pub enum Access {
+    Ready(RepoInfo),
+    /// GitHub does not show the repository to this sign-in: the app is not
+    /// installed on it, the token does not include it, or the name is wrong.
+    NotVisible,
+}
+
+/// Looks the repository up with the token; refuses a public one and one the
+/// token cannot write to.
+pub fn repo_access(token: &str, slug: &str) -> Result<Access> {
+    let resp = agent()
         .get(format!("https://api.github.com/repos/{slug}"))
         .header("Accept", "application/vnd.github+json")
         .header("Authorization", format!("Bearer {token}"))
         .header("X-GitHub-Api-Version", "2022-11-28")
-        .call()
-        .map_err(net_error)?;
+        .call();
+    let mut resp = match resp {
+        Err(ureq::Error::StatusCode(404)) => return Ok(Access::NotVisible),
+        other => other.map_err(net_error)?,
+    };
     let info: RepoInfo = resp
         .body_mut()
         .read_json()
@@ -163,7 +246,18 @@ pub fn check_repo(token: &str, slug: &str) -> Result<RepoInfo> {
             info.full_name
         )));
     }
-    Ok(info)
+    if info.permissions.as_ref().is_some_and(|p| !p.push) {
+        return Err(Error::GitHub(format!("у входа нет права записи в {}", info.full_name)));
+    }
+    Ok(Access::Ready(info))
+}
+
+/// Checks that the token can read and write `owner/repo` and that it is private.
+pub fn check_repo(token: &str, slug: &str) -> Result<RepoInfo> {
+    match repo_access(token, slug)? {
+        Access::Ready(info) => Ok(info),
+        Access::NotVisible => Err(Error::GitHub("репозиторий не найден или нет доступа (404)".into())),
+    }
 }
 
 /// Repositories the token can see (for "choose a repository").
@@ -219,5 +313,47 @@ impl TokenStore {
 pub fn git_auth() -> crate::repo::Auth {
     crate::repo::Auth {
         token: TokenStore::load(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_needs_a_plain_client_id_and_slug() {
+        assert_eq!(app_from("Iv23liAbc.1", "sandiq"), Some(App { client_id: "Iv23liAbc.1", slug: "sandiq" }));
+        assert_eq!(app_from("", "sandiq"), None);
+        assert_eq!(app_from("Iv23li", ""), None);
+        // the slug goes into a URL: nothing that changes the path or the host
+        assert_eq!(app_from("Iv23li", "../evil"), None);
+        assert_eq!(app_from("Iv23li", "a/b"), None);
+        assert_eq!(app_from("Iv23li?x", "sandiq"), None);
+        assert_eq!(
+            App { client_id: "x", slug: "sandiq-vault" }.install_url(),
+            "https://github.com/apps/sandiq-vault/installations/new"
+        );
+    }
+
+    #[test]
+    fn device_wait_stops_when_cancelled_without_contacting_github() {
+        let code = DeviceCode {
+            device_code: "d".into(),
+            user_code: "ABCD-1234".into(),
+            verification_uri: DEVICE_URL.into(),
+            expires_in: 900,
+            interval: 5,
+        };
+        let started = std::time::Instant::now();
+        let err = wait_for_device_token("unused", &code, &|| true).unwrap_err();
+        assert!(err.to_string().contains("отменён"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn github_urls_stay_on_github() {
+        for url in [DEVICE_URL, NEW_TOKEN_URL, APPS_URL, NEW_APP_URL] {
+            assert!(url.starts_with("https://github.com/"), "{url}");
+        }
     }
 }

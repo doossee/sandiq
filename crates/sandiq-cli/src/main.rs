@@ -76,7 +76,7 @@ enum Command {
         /// Ввести fine-grained токен вместо входа через браузер
         #[arg(long)]
         token: bool,
-        /// Client ID приложения GitHub для входа по коду
+        /// Client ID своего приложения GitHub (по умолчанию — приложение Sandiq)
         #[arg(long)]
         client_id: Option<String>,
     },
@@ -698,32 +698,60 @@ fn cmd_clone(ctx: &mut Ctx, paths: &Paths, repo: &str, device: Option<String>) -
 
 fn cmd_login(ctx: &mut Ctx, paths: &Paths, use_token: bool, client_id: Option<String>) -> Result<()> {
     let mut settings = Settings::load(paths)?;
-    let token: Zeroizing<String> = if use_token {
-        eprintln!("Fine-grained токен: github.com → Settings → Developer settings → Personal access tokens →");
-        eprintln!("Fine-grained → Repository access: Only select repositories → ваш vault;");
+    let slug = settings.remote.as_ref().and_then(|r| r.github_slug());
+    if use_token {
+        eprintln!("Fine-grained токен: {}", github::NEW_TOKEN_URL);
+        eprintln!("Repository access: Only select repositories → ваш vault;");
         eprintln!("Permissions → Contents: Read and write.");
-        ctx.read_secret("Токен: ")?
-    } else {
-        let client_id = client_id
-            .or(settings.github_client_id.clone())
-            .ok_or_else(|| anyhow!("нужен Client ID приложения GitHub (--client-id), см. README, или sandiq login --token"))?;
-        let code = github::start_device_flow(&client_id)?;
-        eprintln!("Откройте {} и введите код: {}", code.verification_uri, code.user_code);
-        let t = github::wait_for_device_token(&client_id, &code)?;
-        settings.github_client_id = Some(client_id);
-        settings.save(paths)?;
-        t
-    };
-    if let Some(slug) = settings.remote.as_ref().and_then(|r| r.github_slug()) {
-        let info = github::check_repo(&token, &slug)?;
-        if !info.permissions.map(|p| p.push).unwrap_or(true) {
-            bail!("у токена нет права записи в {slug}");
+        let token = ctx.read_secret("Токен: ")?;
+        if let Some(slug) = &slug {
+            github::check_repo(&token, slug)?;
+            eprintln!("Доступ к {slug} есть.");
         }
-        eprintln!("Доступ к {slug} есть.");
+        TokenStore::save(&token)?;
+        println!("Токен сохранён в связке ключей.");
+        return Ok(());
     }
-    TokenStore::save(&token)?;
-    println!("Токен сохранён в связке ключей.");
-    Ok(())
+
+    // own GitHub App: --client-id or the one saved earlier; otherwise the built-in one
+    let own = client_id.or(settings.github_client_id.clone());
+    let app = github::builtin_app();
+    let id = match (&own, app) {
+        (Some(c), _) => c.clone(),
+        (None, Some(a)) => a.client_id.to_string(),
+        (None, None) => bail!("в этой сборке нет приложения Sandiq: --client-id вашего приложения GitHub (см. README) или sandiq login --token"),
+    };
+    let code = github::start_device_flow(&id)?;
+    eprintln!("Откройте {} и введите код: {}", github::DEVICE_URL, code.user_code);
+    let got = github::wait_for_device_token(&id, &code, &|| false)?;
+    TokenStore::save(&got.token)?;
+    settings.github_client_id = own.clone();
+    settings.save(paths)?;
+    println!("Вход выполнен, токен сохранён в связке ключей.");
+    if got.expires_in.is_some() {
+        eprintln!("Внимание: GitHub отключит этот вход через несколько часов. В настройках вашего приложения GitHub");
+        eprintln!("снимите «Expire user authorization tokens» и войдите заново: {}", github::APPS_URL);
+    }
+    let Some(slug) = slug else { return Ok(()) };
+    if let github::Access::Ready(_) = github::repo_access(&got.token, &slug)? {
+        eprintln!("Доступ к {slug} есть.");
+        return Ok(());
+    }
+    let page = match (&own, app) {
+        (None, Some(a)) => a.install_url(),
+        _ => github::APPS_URL.to_string(),
+    };
+    eprintln!("Осталось разрешить доступ к {slug}: откройте {page}");
+    eprintln!("и установите приложение только на этот репозиторий (Only select repositories). Жду… (Ctrl+C — прервать)");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15 * 60);
+    while std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        if let github::Access::Ready(_) = github::repo_access(&got.token, &slug)? {
+            eprintln!("Доступ к {slug} есть.");
+            return Ok(());
+        }
+    }
+    bail!("доступ к {slug} так и не появился; вход сохранён — установите приложение и запустите sandiq sync")
 }
 
 fn cmd_sync(ctx: &mut Ctx, vault: &mut Vault) -> Result<()> {

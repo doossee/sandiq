@@ -139,19 +139,33 @@ cargo build --release -p sandiq-bridge --bin sandiq-native-host
 ## GitHub
 
 1. Создайте **приватный** репозиторий, например `you/vault` (можно пустой или с README).
-2. Дайте Sandiq доступ — один из двух способов:
-   * **Токен (проще).** github.com → Settings → Developer settings → Personal access tokens →
+2. Войдите в GitHub — один из трёх способов:
+   * **«Войти через GitHub» (по умолчанию).** Кнопка в Sandiq или `sandiq login`. Откроется
+     github.com/login/device, код уже скопирован: вставьте его и подтвердите вход. Затем
+     установите приложение *Sandiq* на репозиторий с базой (*Only select repositories* →
+     `vault`): Sandiq сам откроет эту страницу и дождётся доступа. У приложения одно право —
+     *Contents: Read and write* — и вход видит только выбранные репозитории.
+
+     Кому вы при этом доверяете: владелец общего приложения технически может выпустить
+     токен для репозиториев, на которые оно установлено. Файл базы зашифрован мастер-паролем
+     и без пароля не читается, но если не хотите доверять и этому — выберите один из двух
+     способов ниже.
+   * **Своё приложение GitHub.** Доступ к репозиторию не получит никто, кроме вас. Один раз
+     создайте своё *GitHub App* (не OAuth App: только GitHub App ограничивается одним
+     репозиторием): Settings → Developer settings → GitHub Apps → New. Callback URL не нужен;
+     включите *Enable Device Flow*; Webhook выключите; Permissions → Repository → *Contents:
+     Read and write*; снимите *Expire user authorization tokens* (иначе вход придётся повторять
+     каждые 8 часов). Установите приложение (Install App) **только на репозиторий `vault`**.
+     В Sandiq: «Другие способы входа → Своё приложение» и *Client ID* приложения, или
+     `sandiq login --client-id Iv23…`.
+   * **Токен.** github.com → Settings → Developer settings → Personal access tokens →
      Fine-grained tokens → Generate. Repository access: *Only select repositories* → `vault`.
-     Permissions → Repository → *Contents: Read and write*. Затем `sandiq login --token`
-     или «Настройки → Синхронизация → Токен доступа».
-   * **«Войти через GitHub» (код на github.com/login/device).** Один раз создайте своё
-     *GitHub App* (не OAuth App: только GitHub App ограничивается одним репозиторием):
-     Settings → Developer settings → GitHub Apps → New. Callback URL не нужен; включите
-     *Enable Device Flow*; Webhook выключите; Permissions → Repository → *Contents: Read and
-     write*; снимите *Expire user authorization tokens* (иначе вход придётся повторять каждые
-     8 часов). Установите приложение (Install App) **только на репозиторий `vault`**.
-     Скопируйте *Client ID* и введите его в Sandiq (`sandiq login --client-id Iv23…`).
+     Permissions → Repository → *Contents: Read and write*. В Sandiq: «Другие способы входа →
+     Токен доступа», или `sandiq login --token`.
 3. Токен хранится в Связке ключей macOS. Sandiq ходит только на `github.com` и `api.github.com`.
+
+Своя сборка со своим общим приложением: `SANDIQ_GITHUB_APP_CLIENT_ID` и
+`SANDIQ_GITHUB_APP_SLUG` при сборке — см. [docs/github-app.md](docs/github-app.md).
 
 ## Первый запуск
 

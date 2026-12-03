@@ -42,6 +42,8 @@
   let backupError = $state<string | null>(null);
   let backupPath = $state<string | null>(null);
   let confirmLogout = $state(false);
+  // a new sign-in is under way: the old "sign-in no longer works" is not repeated over it
+  let ghActive = $state(false);
   let repoInput = $state<HTMLInputElement>();
 
   let repo = $state("");
@@ -361,13 +363,22 @@
         <p class="error" id="repo-hint" role="alert">
           <Icon name="alert" /><span>Репозиторий не найден, или у входа в GitHub нет к нему доступа. Проверьте имя или разрешите приложению Sandiq доступ к нему на github.com.</span>
         </p>
+        {#if info.github_connected && !authBroken}
+          <div class="repo-acts">
+            <button class="btn btn-plain" onclick={() => api.githubOpen(info.github_client_id || !info.github_app ? "apps" : "install").catch(() => {})}>
+              <Icon name="external" />Разрешить доступ на github.com
+            </button>
+            <button class="btn btn-plain" onclick={() => api.syncNow().catch(() => {}).finally(onChanged)}>Проверить снова</button>
+          </div>
+        {/if}
       {:else}
         <p class="g-foot" id="repo-hint">Приватный репозиторий на GitHub. В нём лежат только vault.kdbx и .gitattributes.</p>
       {/if}
 
       <h3 class="g-head" id="s-gh">Вход в GitHub</h3>
       <div id="s-gh-body">
-        {#if info.github_connected && !authBroken}
+        <!-- a sign-in under way stays on screen even when the status changes under it -->
+        {#if info.github_connected && !authBroken && !ghActive}
           <div class="group">
             <div class="g-row">
               <span class="tile t-green"><Icon name="check" /></span>
@@ -376,11 +387,14 @@
             </div>
           </div>
         {:else}
-          {#if authBroken}
+          {#if authBroken && !ghActive}
             <p class="error" role="alert"><Icon name="alert" /><span>Вход в GitHub больше не действует: GitHub не принимает сохранённый токен. Войдите заново — правки на этом Mac никуда не денутся и уйдут при следующей синхронизации.</span></p>
           {/if}
           <GitHubConnect
             clientId={info.github_client_id}
+            app={info.github_app}
+            repo={info.remote}
+            bind:active={ghActive}
             onConnected={() => {
               toast("Вход в GitHub выполнен");
               onChanged();
@@ -553,5 +567,11 @@
     display: flex;
     align-items: center;
     gap: var(--s-2);
+  }
+  .repo-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-2);
+    margin-top: calc(var(--s-1) * -1);
   }
 </style>

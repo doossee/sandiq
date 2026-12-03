@@ -812,6 +812,17 @@ pub struct Integration {
     pub needs_push: bool,
 }
 
+/// After a new GitHub sign-in: the last sync's "GitHub refused" no longer
+/// holds (the next sync reports afresh).
+pub fn forget_auth_error(paths: &Paths) {
+    let mut state = State::load(paths);
+    if state.last_error_kind.as_deref() == Some("auth") {
+        state.last_error = None;
+        state.last_error_kind = None;
+        let _ = state.save(paths);
+    }
+}
+
 /// Writes the outcome of a sync attempt to `state.json` and the event log.
 pub fn record_sync_result(paths: &Paths, result: &Result<SyncOutcome>) {
     let mut state = State::load(paths);

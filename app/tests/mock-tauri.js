@@ -4,6 +4,9 @@
 //   data=long|empty   status=offline|error|auth|none   backup=0   bin=1 (two entries already in the bin)
 //   reason=inactivity|sleep|screen-locked|manual   touch=none|expired|ok (ok: Touch ID unlocks; default: prompt is cancelled)
 //   status=repo (repository not found)   copyfail=1 (copying fails)   backupfail=1 (backup fails)
+//   GitHub sign-in: gh=none (a build without the built-in app)   ghown=1 (own GitHub App saved)
+//   ghinstall=1 (the app is not installed on the repository yet; installed after two checks)
+//   ghinstall=hold (never installed)   ghexp=1 (own app with expiring tokens)   ghwait=ms (time to confirm)
 (() => {
   window.__SANDIQ_PREVIEW__ = true; // keep opaque colours: there is no native window material here
   const params = new URLSearchParams(location.search);
@@ -14,7 +17,8 @@
     remote: params.get("status") === "none" ? null : "owner/vault",
     settings: { autolock_minutes: 10, clipboard_seconds: 30, sync_interval_minutes: 5 },
     device: "MacBook Pro",
-    github: true,
+    github: params.get("github") !== "0",
+    accessChecks: 0,
   };
   const wait = (ms, v) => new Promise((r) => setTimeout(() => r(v), ms));
   const day = (d) => `2026-11-${String(d).padStart(2, "0")}T10:00:00`;
@@ -47,6 +51,13 @@
     : statusParam === "none" ? { text: "Синхронизация не настроена", pending: 0, offline: false, error: null, error_kind: null, remote: false }
     : { text: "Синхронизировано 2 мин назад", pending: 0, offline: false, error: null, error_kind: null, remote: true, last_sync: "2026-11-29T09:58:00" };
 
+  // like the app: a new sign-in drops the old "GitHub refused" from the status
+  const signedIn = () => {
+    if (status.error_kind !== "auth") return;
+    Object.assign(status, { text: "Синхронизирую…", error: null, error_kind: null });
+    emit("vault://status", { ...status });
+  };
+
   const base = {
     a1: { password: "x$$9%[r_?[rHa#Q8@[%w", urls: ["https://github.com/login", "api.github.com"], notes: "Аккаунт для работы.\nКоды восстановления — во вложении.", fields: [{ name: "Recovery", value: "1111 2222", protected: true }, { name: "Account id", value: "42", protected: false }], otp: "otpauth://totp/GitHub:octo?secret=JBSWY3DPEHPK3PXP" },
   };
@@ -66,7 +77,8 @@
       initialized: state.initialized, unlocked: state.unlocked,
       touch_id_available: touch !== "none", quick_unlock: touch !== "none", quick_unlock_usable: touch !== "expired" && touch !== "none",
       quick_unlock_mode: touch === "none" ? null : touch === "weak" ? "touch-id-gate" : "keychain-biometry",
-      device_name: state.device, remote: state.remote, github_connected: state.github, github_client_id: "Iv23liExample",
+      device_name: state.device, remote: state.remote, github_connected: state.github, github_client_id: params.get("ghown") ? "Iv23liExample" : null,
+      github_app: params.get("gh") === "none" ? null : "sandiq",
       backup_due: !state.snoozed, last_backup: "2026-10-12T10:00:00", last_backup_path: null,
       lock_reason: params.get("reason") || "inactivity", trash_days: 30, status,
       settings: state.settings,
@@ -154,6 +166,16 @@
     },
     set_remote: (a) => { state.remote = a.repo; return null; },
     github_logout: () => { state.github = false; return null; },
+    github_device_start: () => wait(300, { user_code: "WDJB-MJHT", verification_uri: "https://github.com/login/device", expires_in: 900, copied: true, opened: true }),
+    github_device_wait: () => wait(Number(params.get("ghwait") || 1500)).then(() => {
+      state.github = true;
+      signedIn();
+      return { access: params.get("ghinstall") ? "install" : "ready", expires_in: params.get("ghexp") ? 28800 : null };
+    }),
+    github_device_cancel: () => null,
+    github_access: () => (params.get("ghinstall") !== "hold" && ++state.accessChecks >= 2 ? "ready" : "install"),
+    github_open: (a) => { (window.__opened ||= []).push(a.page); return null; },
+    github_set_token: () => wait(300).then(() => { state.github = true; signedIn(); return null; }),
     totp_code: () => ({ code: "426339", remaining: 17, period: 30 }),
     generate: (a) => a.req.kind === "passphrase" ? { password: "plank-oxidize-sushi-rumble-tavern", bits: 64.6 } : { password: "k7#Rq!vZ2m@Tn9$xWp4L", bits: 129 },
     check_master_password: (a) => (a.password.length >= 16 ? null : "Слишком короткий: нужно не меньше 5 случайных слов или 16 символов."),

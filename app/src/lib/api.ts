@@ -58,6 +58,9 @@ export interface Status {
   last_sync?: string | null;
 }
 
+/** "ready": the sign-in reaches the repository; "install": the GitHub App is not installed on it yet */
+export type GitHubAccess = "ready" | "install";
+
 export interface AppInfo {
   initialized: boolean;
   unlocked: boolean;
@@ -69,6 +72,8 @@ export interface AppInfo {
   remote: string | null;
   github_connected: boolean;
   github_client_id: string | null;
+  /** the built-in GitHub App's name on github.com; null: this build has none */
+  github_app: string | null;
   backup_due: boolean;
   last_backup: string | null;
   last_backup_path: string | null;
@@ -130,11 +135,16 @@ export const api = {
   syncWithNewPassword: (password: string) => invoke<unknown>("sync_with_new_password", { password }),
   status: () => invoke<Status>("status"),
   setRemote: (repo: string) => invoke<void>("set_remote", { repo }),
+  /** clientId: the person's own GitHub App; null: the built-in one */
   githubDeviceStart: (clientId: string | null) =>
-    invoke<{ user_code: string; verification_uri: string; expires_in: number }>("github_device_start", {
-      clientId,
-    }),
-  githubDeviceWait: () => invoke<void>("github_device_wait"),
+    invoke<{ user_code: string; verification_uri: string; expires_in: number; copied: boolean; opened: boolean }>(
+      "github_device_start",
+      { clientId },
+    ),
+  githubDeviceWait: () => invoke<{ access: GitHubAccess; expires_in: number | null }>("github_device_wait"),
+  githubDeviceCancel: () => invoke<void>("github_device_cancel"),
+  githubAccess: () => invoke<GitHubAccess>("github_access"),
+  githubOpen: (page: "device" | "install" | "apps" | "new-app" | "new-token") => invoke<void>("github_open", { page }),
   githubSetToken: (token: string) => invoke<void>("github_set_token", { token }),
   githubLogout: () => invoke<void>("github_logout"),
   githubRepos: () => invoke<string[]>("github_repos"),

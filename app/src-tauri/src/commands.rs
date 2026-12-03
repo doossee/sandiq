@@ -1,6 +1,9 @@
 //! Commands the UI calls (`invoke("…")`). All of them reset the auto-lock timer.
 
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -36,6 +39,8 @@ pub fn app_info(core: Ctx) -> Value {
         "remote": settings.remote.as_ref().map(|r| r.github_slug().unwrap_or_else(|| r.url.clone())),
         "github_connected": TokenStore::load().is_some(),
         "github_client_id": settings.github_client_id,
+        // the built-in app's name on github.com (null: this build has none)
+        "github_app": github::builtin_app().map(|a| a.slug),
         "backup_due": core.backup_due(),
         "last_backup": core.state().last_backup,
         "last_backup_path": core.state().last_backup_path,
@@ -316,28 +321,152 @@ pub fn set_remote(core: Ctx, repo: String) -> R<()> {
     }
 }
 
+/// "Sign in with GitHub", step 1: a code from GitHub, copied to the clipboard,
+/// and github.com/login/device opened in the browser. With a Client ID the
+/// person's own GitHub App is used (and remembered once sign-in succeeds);
+/// without one, the built-in app.
 #[tauri::command]
 pub async fn github_device_start(core: Ctx<'_>, client_id: Option<String>) -> R<Value> {
-    let settings = core.settings();
-    let client_id = client_id
-        .filter(|c| !c.trim().is_empty())
-        .or(settings.github_client_id.clone())
-        .ok_or("Нужен Client ID приложения GitHub (см. README)")?;
-    let code = github::start_device_flow(&client_id).map_err(err)?;
-    let mut s = sandiq_core::config::Settings::load(&core.paths).unwrap_or_default();
-    s.github_client_id = Some(client_id.clone());
-    s.save(&core.paths).map_err(err)?;
-    *DEVICE.lock().unwrap() = Some((client_id, code.clone()));
-    Ok(json!({"user_code": code.user_code, "verification_uri": code.verification_uri, "expires_in": code.expires_in}))
+    let own = client_id.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
+    let id = match &own {
+        Some(c) => c.clone(),
+        None => github::builtin_app()
+            .map(|a| a.client_id.to_string())
+            .ok_or("Нужен Client ID вашего приложения GitHub (см. README)")?,
+    };
+    let code = github::start_device_flow(&id).map_err(err)?;
+    let copied = core.copy(&code.user_code).is_ok();
+    // a fixed address, never one from the network
+    let opened = open_url(github::DEVICE_URL).is_ok();
+    let generation = DEVICE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    *DEVICE.lock().unwrap() = Some(PendingLogin { client_id: id, own, code: code.clone(), generation });
+    Ok(json!({
+        "user_code": code.user_code,
+        "verification_uri": github::DEVICE_URL,
+        "expires_in": code.expires_in,
+        "copied": copied,
+        "opened": opened,
+    }))
 }
 
-static DEVICE: std::sync::Mutex<Option<(String, github::DeviceCode)>> = std::sync::Mutex::new(None);
+#[derive(Clone)]
+struct PendingLogin {
+    client_id: String,
+    own: Option<String>,
+    code: github::DeviceCode,
+    generation: u64,
+}
+
+static DEVICE: std::sync::Mutex<Option<PendingLogin>> = std::sync::Mutex::new(None);
+/// Bumped by every start and cancel: a wait from an older sign-in stops.
+static DEVICE_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Step 2: waits for the person to confirm on github.com, keeps the token and
+/// says whether it reaches the repository ("ready") or the app still has to
+/// be installed on it ("install"). `expires_in`: GitHub will drop this sign-in
+/// (an own app with expiring tokens).
+#[tauri::command]
+pub async fn github_device_wait(core: Ctx<'_>) -> R<Value> {
+    let pending = DEVICE.lock().unwrap().clone().ok_or("вход не начат")?;
+    let p = pending.clone();
+    let got = tauri::async_runtime::spawn_blocking(move || {
+        github::wait_for_device_token(&p.client_id, &p.code, &|| DEVICE_GEN.load(Ordering::SeqCst) != p.generation)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)?;
+    TokenStore::save(&got.token).map_err(err)?;
+    signed_in(&core);
+    save_client_id(&core, pending.own)?;
+    let access = access_of(&core, &got.token)?;
+    if access == "ready" {
+        core.signal(SyncSignal::Now);
+    }
+    Ok(json!({"access": access, "expires_in": got.expires_in}))
+}
 
 #[tauri::command]
-pub async fn github_device_wait(core: Ctx<'_>) -> R<()> {
-    let (client_id, code) = DEVICE.lock().unwrap().clone().ok_or("вход не начат")?;
-    let token = github::wait_for_device_token(&client_id, &code).map_err(err)?;
-    finish_login(&core, &token)
+pub fn github_device_cancel() {
+    DEVICE_GEN.fetch_add(1, Ordering::SeqCst);
+    *DEVICE.lock().unwrap() = None;
+}
+
+/// Whether the saved sign-in reaches the repository now ("ready"/"install"):
+/// asked again while the person installs the app on github.com.
+#[tauri::command]
+pub async fn github_access(core: Ctx<'_>) -> R<String> {
+    let token = TokenStore::load().ok_or("GitHub не подключён")?;
+    let access = access_of(&core, &token)?;
+    if access == "ready" {
+        core.signal(SyncSignal::Now);
+    }
+    Ok(access.into())
+}
+
+/// With a repository chosen: whether this sign-in sees it. Before that (first
+/// run, "download from GitHub"): whether it sees any private repository.
+fn access_of(core: &Core, token: &str) -> R<&'static str> {
+    match core.settings().remote.as_ref().and_then(|r| r.github_slug()) {
+        Some(slug) => Ok(match github::repo_access(token, &slug).map_err(err)? {
+            github::Access::Ready(_) => "ready",
+            github::Access::NotVisible => "install",
+        }),
+        None => {
+            let repos = github::list_repos(token).map_err(err)?;
+            Ok(if repos.iter().any(|r| r.private) { "ready" } else { "install" })
+        }
+    }
+}
+
+fn save_client_id(core: &Core, own: Option<String>) -> R<()> {
+    if core.is_unlocked() {
+        core.with(|v| v.update_settings(|s| s.github_client_id = own.clone()))
+    } else {
+        let mut s = sandiq_core::config::Settings::load(&core.paths).unwrap_or_default();
+        s.github_client_id = own;
+        s.save(&core.paths).map_err(err)
+    }
+}
+
+/// Opens one of a few fixed github.com pages in the browser.
+#[tauri::command]
+pub fn github_open(page: String) -> R<()> {
+    let url = match page.as_str() {
+        "device" => github::DEVICE_URL.to_string(),
+        "install" => github::builtin_app().ok_or("в этой сборке нет приложения Sandiq")?.install_url(),
+        "apps" => github::APPS_URL.to_string(),
+        "new-app" => github::NEW_APP_URL.to_string(),
+        "new-token" => github::NEW_TOKEN_URL.to_string(),
+        _ => return Err("неизвестная страница".into()),
+    };
+    open_url(&url)
+}
+
+fn open_url(url: &str) -> R<()> {
+    if !url.starts_with("https://github.com/") {
+        return Err("только github.com".into());
+    }
+    #[cfg(target_os = "macos")]
+    let mut cmd = std::process::Command::new("/usr/bin/open");
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("rundll32.exe");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = std::process::Command::new("xdg-open");
+    let mut child = cmd
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("не удалось открыть браузер: {e}"))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 #[tauri::command]
@@ -350,8 +479,15 @@ fn finish_login(core: &Core, token: &str) -> R<()> {
         github::check_repo(token, &slug).map_err(err)?;
     }
     TokenStore::save(token).map_err(err)?;
+    signed_in(core);
     core.signal(SyncSignal::Now);
     Ok(())
+}
+
+/// A new token: the old "sign-in no longer works" goes from the status.
+fn signed_in(core: &Core) {
+    sandiq_core::vault::forget_auth_error(&core.paths);
+    core.emit("vault://status", core.status_json());
 }
 
 /// Private repositories the GitHub token can see (for "choose a repository").

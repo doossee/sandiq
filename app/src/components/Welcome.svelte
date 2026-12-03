@@ -253,7 +253,7 @@
       </div>
     {:else if mode === "clone"}
       {#if !info.github_connected}
-        <GitHubConnect clientId={info.github_client_id} onConnected={onDone} />
+        <GitHubConnect clientId={info.github_client_id} app={info.github_app} onConnected={onDone} />
         <div class="w-acts"><button type="button" class="btn btn-lg btn-pill" onclick={() => go("choose")}>Назад</button></div>
       {:else}
         <form class="w-form" onsubmit={clone} novalidate>

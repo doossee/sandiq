@@ -34,6 +34,7 @@ export const ICON_PATHS: Record<string, string> = {
   shield: '<path d="M8 1.8 13 3.6v4.1c0 3-2.1 5.4-5 6.5-2.9-1.1-5-3.5-5-6.5V3.6z"/>',
   chevronUpDown: '<path d="M5 6l3-3 3 3M5 10l3 3 3-3"/>',
   arrowRight: '<path d="M3 8h10M9 4l4 4-4 4"/>',
+  external: '<path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3"/>',
   globe: '<circle cx="8" cy="8" r="6.5"/><path d="M1.5 8h13M8 1.5c1.8 1.9 2.6 4.1 2.6 6.5S9.8 12.6 8 14.5C6.2 12.6 5.4 10.4 5.4 8S6.2 3.4 8 1.5z"/>',
   note: '<path d="M4 2.5h6l2.5 2.5v8.5H4z"/><path d="M6 7h4.5M6 9.5h4.5M6 12h2.5"/>',
   list: '<path d="M6 4h7.5M6 8h7.5M6 12h7.5"/><circle class="ico-fill" cx="3" cy="4" r=".9"/><circle class="ico-fill" cx="3" cy="8" r=".9"/><circle class="ico-fill" cx="3" cy="12" r=".9"/>',
