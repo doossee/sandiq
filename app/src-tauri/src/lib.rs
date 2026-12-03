@@ -287,6 +287,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::activity,
+            commands::reduce_transparency,
             commands::check_master_password,
             commands::create_vault,
             commands::clone_vault,

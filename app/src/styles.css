@@ -63,6 +63,34 @@
   --motion-fast: 120ms;
   --motion: 200ms;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* ---- material ----
+     Two kinds of glass. "Window glass" is a tint the page paints over the native window material
+     (the desktop shows through): sidebar, list, quick search, unlock. "Floating glass" blurs the app's
+     own content: capsules, toasts, menus, alerts, the floating sidebar. Sheets, cards, the detail
+     column and fields stay opaque: that is where values and forms are read.
+     The values here are the opaque ones: Linux, the browser preview and "Reduce transparency".
+     html.vibrant (a native material behind the window) swaps in the translucent ones below. */
+  --glass-blur-1: 20px; /* capsules */
+  --glass-blur-2: 24px; /* toasts */
+  --glass-blur-3: 30px; /* menus, alerts, the floating sidebar */
+  --glass-saturate: 180%;
+  --glass-fx-1: blur(var(--glass-blur-1)) saturate(var(--glass-saturate));
+  --glass-fx-2: blur(var(--glass-blur-2)) saturate(var(--glass-saturate));
+  --glass-fx-3: blur(var(--glass-blur-3)) saturate(var(--glass-saturate));
+  --glass-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  /* window glass, from thin to dense: the more there is to read, the denser */
+  --glass-thin: var(--window); /* nothing to read: the edges of the unlock screen */
+  --glass-sidebar: var(--sidebar); /* navigation: names and counts */
+  --glass-panel: var(--window); /* quick search */
+  --glass-dense: var(--window); /* the entry list; under the unlock form and status lines */
+  /* fills on window glass: a selected or hovered row is a denser piece of the same glass */
+  --glass-plate: var(--fill-2);
+  --glass-plate-hover: var(--fill-1);
+  --glass-plate-edge: 0 0 0 0 transparent;
+  --glass-band: transparent; /* densening under status text at the sidebar's foot */
+  --glass-well: var(--fill-1); /* the quick-search footer */
+  --glass-rim: 0 0 0 0 transparent; /* lit edge of a whole-window glass panel */
 }
 
 @media (prefers-color-scheme: dark) {
@@ -115,10 +143,75 @@
 /* In the macOS app the window itself carries the native sidebar material:
    the page is transparent there and only the content columns are opaque. */
 html.vibrant {
-  --sidebar: transparent;
+  --glass-thin: rgba(255, 255, 255, 0.5);
+  --glass-sidebar: rgba(242, 242, 245, 0.88);
+  --glass-panel: rgba(255, 255, 255, 0.93);
+  --glass-dense: rgba(255, 255, 255, 0.95);
+  --glass-plate: rgba(255, 255, 255, 0.55);
+  --glass-plate-hover: rgba(255, 255, 255, 0.3);
+  --glass-plate-edge: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.08);
+  --glass-band: var(--glass-plate);
+  --glass-well: transparent;
+  --glass-rim: inset 0 0 0 1px rgba(255, 255, 255, 0.5);
 }
 html.vibrant body {
   background: transparent;
+}
+@media (prefers-color-scheme: dark) {
+  html.vibrant {
+    --glass-thin: rgba(30, 30, 32, 0.55);
+    --glass-sidebar: rgba(34, 34, 36, 0.88);
+    --glass-panel: rgba(30, 30, 32, 0.91);
+    --glass-dense: rgba(30, 30, 32, 0.95);
+    --glass-plate: rgba(22, 22, 24, 0.5);
+    --glass-plate-hover: rgba(22, 22, 24, 0.28);
+    --glass-plate-edge: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+    --glass-rim: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  }
+}
+
+/* "Reduce transparency": the system setting (prefers-reduced-transparency) or the class set by hand
+   (lib/platform.ts). Every surface is opaque, nothing is blurred; edges and shadows stay. */
+html.reduce-transparency {
+  --glass: var(--card);
+  --glass-fx-1: none;
+  --glass-fx-2: none;
+  --glass-fx-3: none;
+  --glass-thin: var(--window);
+  --glass-sidebar: var(--sidebar);
+  --glass-panel: var(--window);
+  --glass-dense: var(--window);
+  --glass-plate: var(--fill-2);
+  --glass-plate-hover: var(--fill-1);
+  --glass-plate-edge: 0 0 0 0 transparent;
+  --glass-band: transparent;
+  --glass-well: var(--fill-1);
+  --glass-rim: 0 0 0 0 transparent;
+}
+html.reduce-transparency:not(.quick-window) body {
+  background: var(--window);
+}
+@media (prefers-reduced-transparency: reduce) {
+  html,
+  html.vibrant {
+    --glass: var(--card);
+    --glass-fx-1: none;
+    --glass-fx-2: none;
+    --glass-fx-3: none;
+    --glass-thin: var(--window);
+    --glass-sidebar: var(--sidebar);
+    --glass-panel: var(--window);
+    --glass-dense: var(--window);
+    --glass-plate: var(--fill-2);
+    --glass-plate-hover: var(--fill-1);
+    --glass-plate-edge: 0 0 0 0 transparent;
+    --glass-band: transparent;
+    --glass-well: var(--fill-1);
+    --glass-rim: 0 0 0 0 transparent;
+  }
+  html:not(.quick-window) body {
+    background: var(--window);
+  }
 }
 
 /* ==== base ==== */
@@ -360,9 +453,9 @@ button {
   padding: 2px;
   border-radius: var(--r-pill);
   background: var(--glass);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  backdrop-filter: blur(20px) saturate(180%);
-  box-shadow: inset 0 0.5px 0 var(--glass-hi), 0 0 0 0.5px var(--glass-edge), 0 2px 8px rgba(0, 0, 0, 0.06);
+  -webkit-backdrop-filter: var(--glass-fx-1);
+  backdrop-filter: var(--glass-fx-1);
+  box-shadow: inset 0 0.5px 0 var(--glass-hi), 0 0 0 0.5px var(--glass-edge), var(--glass-shadow);
 }
 .capsule .btn {
   border-radius: var(--r-pill);
@@ -806,8 +899,8 @@ button.g-row:hover,
   padding: 4px 4px 4px var(--s-4);
   border-radius: 20px;
   background: var(--glass);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: var(--glass-fx-2);
+  backdrop-filter: var(--glass-fx-2);
   box-shadow: inset 0 0.5px 0 var(--glass-hi), var(--shadow-pop);
   animation: note-in var(--motion) var(--ease);
 }

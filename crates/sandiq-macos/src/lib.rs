@@ -82,6 +82,12 @@ mod imp {
         o
     }
 
+    /// System Settings → Accessibility → Display → «Reduce transparency».
+    #[allow(unused_unsafe)]
+    pub fn reduce_transparency() -> bool {
+        unsafe { objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency() }
+    }
+
     pub fn biometry_available() -> bool {
         unsafe {
             let ctx = LAContext::new();
@@ -216,6 +222,9 @@ mod imp {
 
     use super::{Error, QuickUnlockMode};
 
+    pub fn reduce_transparency() -> bool {
+        false
+    }
     pub fn biometry_available() -> bool {
         false
     }

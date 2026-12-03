@@ -250,12 +250,10 @@
     grid-template-rows: 60px minmax(0, 1fr) 40px;
     height: 100vh;
     border-radius: var(--r-xl);
-    background: var(--window);
+    /* over the macOS panel's own material this is a dense tint, elsewhere the window colour */
+    background: var(--glass-panel);
+    box-shadow: var(--glass-rim);
     overflow: hidden;
-  }
-  /* the macOS panel draws its own glass behind a transparent page */
-  :global(html.vibrant) .quick {
-    background: transparent;
   }
   .q-head {
     display: flex;
@@ -372,7 +370,7 @@
     gap: var(--s-2);
     padding: 0 var(--s-2) 0 var(--s-4);
     border-top: 1px solid var(--separator);
-    background: var(--fill-1);
+    background: var(--glass-well);
     font-size: var(--t-caption);
     line-height: var(--lh-caption);
     white-space: nowrap;

@@ -84,8 +84,8 @@
     padding: 5px;
     border-radius: 10px;
     background: var(--glass);
-    -webkit-backdrop-filter: blur(30px) saturate(180%);
-    backdrop-filter: blur(30px) saturate(180%);
+    -webkit-backdrop-filter: var(--glass-fx-3);
+    backdrop-filter: var(--glass-fx-3);
     box-shadow: inset 0 0.5px 0 var(--glass-hi), var(--shadow-pop);
     animation: cm-in var(--motion-fast) var(--ease);
   }

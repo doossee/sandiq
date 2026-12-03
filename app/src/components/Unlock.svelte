@@ -228,10 +228,11 @@
     display: grid;
     grid-template-rows: minmax(0, 1fr) auto;
     min-height: 100vh;
-    background: var(--window);
-  }
-  :global(html.vibrant) .unlock {
-    background: var(--glass);
+    /* glass thickens where there is something to read: dense under the form and the status line,
+       thin only at the edges. Without a window material all three are the window colour. */
+    background:
+      linear-gradient(to top, var(--glass-dense) 72px, transparent 128px),
+      radial-gradient(420px 400px at 50% calc(50% - 34px), var(--glass-dense) 64%, var(--glass-thin) 100%);
   }
   .u-main {
     display: grid;

@@ -99,8 +99,8 @@
     padding: var(--s-5) var(--s-4) var(--s-4);
     border-radius: var(--r-xl);
     background: var(--glass);
-    -webkit-backdrop-filter: blur(30px) saturate(180%);
-    backdrop-filter: blur(30px) saturate(180%);
+    -webkit-backdrop-filter: var(--glass-fx-3);
+    backdrop-filter: var(--glass-fx-3);
     box-shadow: inset 0 0.5px 0 var(--glass-hi), var(--shadow-sheet);
     text-align: center;
     animation: sheet-in var(--motion) var(--ease);

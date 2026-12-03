@@ -56,6 +56,12 @@ pub fn activity(core: Ctx) {
     core.touch();
 }
 
+/// macOS «Reduce transparency»: the page then paints every surface opaque.
+#[tauri::command]
+pub fn reduce_transparency() -> bool {
+    sandiq_macos::reduce_transparency()
+}
+
 #[tauri::command]
 pub fn check_master_password(password: Zeroizing<String>) -> Option<String> {
     generator::check_master_password(&password).err().map(|e| e.to_string())

@@ -1097,7 +1097,7 @@
     flex-direction: column;
     min-height: 0;
     min-width: 0;
-    background: var(--sidebar);
+    background: var(--glass-sidebar);
     border-right: 1px solid var(--separator);
     overflow: hidden;
   }
@@ -1113,8 +1113,8 @@
     left: 0;
     width: 240px;
     background: var(--glass);
-    -webkit-backdrop-filter: blur(30px) saturate(180%);
-    backdrop-filter: blur(30px) saturate(180%);
+    -webkit-backdrop-filter: var(--glass-fx-3);
+    backdrop-filter: var(--glass-fx-3);
     box-shadow: var(--shadow-sheet);
   }
   .sb-scrim {
@@ -1178,11 +1178,13 @@
     color: var(--label);
     text-align: left;
   }
+  /* on glass a hovered or selected row is a denser plate, so its text never loses contrast */
   .s-item:hover {
-    background: var(--fill-1);
+    background: var(--glass-plate-hover);
   }
   .s-item[aria-current="page"] {
-    background: var(--fill-2);
+    background: var(--glass-plate);
+    box-shadow: var(--glass-plate-edge);
     font-weight: var(--w-semibold);
   }
   .s-name {
@@ -1204,6 +1206,8 @@
     display: grid;
     gap: var(--s-2);
     padding: var(--s-2);
+    /* status colours (warning, danger) need denser glass than names and counts */
+    background: linear-gradient(to bottom, transparent, var(--glass-band) var(--s-2));
   }
   .b-card {
     display: grid;
