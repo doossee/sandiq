@@ -228,11 +228,11 @@
     {:else if message && selected}
       <span class="q-msg" class:bad={message.kind === "error"}><Icon name="alert" />{message.kind === "error" ? "Не скопировано: " + message.text : message.text}</span>
     {:else if selected}
-      <span class="q-what">{selected.title}</span>
-      <span class="grow"></span>
       {#each keysFor(selected) as k (k[0])}
         <button class="q-act" tabindex="-1" onclick={() => (act(k[2]), input?.focus())}>{k[1]} <span class="kbd">{k[0]}</span></button>
       {/each}
+      <!-- last in the markup (a screen reader hears the copy keys first), first on screen -->
+      <button class="q-act q-open" tabindex="-1" onclick={() => api.openInMain(query.trim())}>Открыть в Sandiq <span class="kbd">⌘O</span></button>
     {:else}
       <span class="secondary">Скопированное исчезнет из буфера через {clipboardSeconds} с</span>
     {/if}
@@ -378,12 +378,6 @@
     white-space: nowrap;
     overflow: hidden;
   }
-  .q-what {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: var(--label-2);
-  }
   .q-act {
     display: inline-flex;
     align-items: center;
@@ -396,6 +390,19 @@
     color: var(--label);
     font-size: var(--t-caption);
     font-weight: var(--w-medium);
+  }
+  /* the way out to the main window: quieter than the three copy keys, on the footer's left edge */
+  .q-open {
+    order: -1;
+    margin: 0 auto 0 calc(-1 * var(--s-2));
+    color: var(--label-2);
+    font-weight: var(--w-regular);
+  }
+  /* at ⌘+ zoom (the 640 px panel becomes under 480 CSS px) the copy keys keep the whole row */
+  @media (max-width: 480px) {
+    .q-open {
+      display: none;
+    }
   }
   .q-act:hover {
     background: var(--fill-2);

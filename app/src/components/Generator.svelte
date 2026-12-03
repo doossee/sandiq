@@ -50,6 +50,18 @@
       error = errorText(e);
     }
   }
+
+  // For the sheet's own button («Копировать и закрыть»): seconds until the
+  // clipboard is cleared, or null when copying failed (the error stays in the sheet).
+  export async function copyResult(): Promise<number | null> {
+    error = "";
+    try {
+      return await api.copyText(result);
+    } catch (e) {
+      error = "Не скопировано: " + errorText(e);
+      return null;
+    }
+  }
 </script>
 
 <div class="gen">

@@ -243,23 +243,38 @@
     try {
       const seconds = text !== undefined ? await api.copyText(text) : await api.copyField(entry.id, field);
       const [subject, verb] = SUBJECT[field.startsWith("url:") ? "url" : field] ?? [`Поле «${field.replace(/^field:/, "")}»`, "скопировано"];
-      toast = null;
-      clip = { text: `${subject} «${entry.title}» ${verb}`, left: seconds };
+      showClip(`${subject} «${entry.title}» ${verb}`, seconds);
       copied = field;
       clearTimeout(copiedTimer);
       copiedTimer = setTimeout(() => (copied = null), 1600);
-      clearInterval(clipTimer);
-      clipTimer = setInterval(() => {
-        if (!clip) return clearInterval(clipTimer);
-        clip.left -= 1;
-        if (clip.left < -2) {
-          clip = null;
-          clearInterval(clipTimer);
-        }
-      }, 1000);
     } catch (e) {
       showToast(errorText(e), "alert", undefined, true);
     }
+  }
+
+  // "copied" note with the seconds left until the clipboard is cleared
+  function showClip(text: string, seconds: number) {
+    toast = null;
+    clip = { text, left: seconds };
+    clearInterval(clipTimer);
+    clipTimer = setInterval(() => {
+      if (!clip) return clearInterval(clipTimer);
+      clip.left -= 1;
+      if (clip.left < -2) {
+        clip = null;
+        clearInterval(clipTimer);
+      }
+    }, 1000);
+  }
+
+  // the generator opened from the toolbar exists to hand over a password:
+  // its main button copies it, closes the sheet and shows the same note as any copy
+  let generator = $state<{ copyResult: () => Promise<number | null> }>();
+  async function copyGenerated() {
+    const seconds = await generator?.copyResult();
+    if (seconds == null) return;
+    showGenerator = false;
+    showClip("Новый пароль скопирован", seconds);
   }
 
   async function moveToBin() {
@@ -823,9 +838,9 @@
                   {#if e.in_trash}{purgeShort(e.trashed_at, info.trash_days)}{:else}{@html highlight(e.username || "без логина", markQuery)}{/if}
                 </span>
               </span>
-              <span class="l-marks" aria-hidden="true">
-                {#if e.attachments.length}<Icon name="clip" />{/if}
-                {#if e.has_otp}<Icon name="clock" />{/if}
+              <span class="l-marks">
+                {#if e.attachments.length}<Icon name="clip" /><span class="sr-only">, есть вложения</span>{/if}
+                {#if e.has_otp}<Icon name="clock" /><span class="sr-only">, есть код 2FA</span>{/if}
               </span>
             </li>
           {/each}
@@ -841,8 +856,8 @@
         <span class="tb-title" data-tauri-drag-region>{view === "new" ? "Новая запись" : "Изменение записи"}</span>
         <span class="grow" data-tauri-drag-region></span>
         <div class="capsule">
-          <button class="btn btn-plain" onclick={() => editor?.cancel()}>Отмена</button>
-          <button class="btn btn-primary" onclick={() => editor?.submit()} aria-busy={editBusy}>
+          <button class="btn btn-plain" onclick={() => editor?.cancel()} data-tip="Отмена — Esc">Отмена</button>
+          <button class="btn btn-primary" onclick={() => editor?.submit()} aria-busy={editBusy} data-tip="Сохранить — ⌘S" data-tip-pos="left">
             {#if editBusy}<Icon name="spinner" cls="spin" />Сохраняю…{:else}Сохранить{/if}
           </button>
         </div>
@@ -850,7 +865,7 @@
         <span class="grow" data-tauri-drag-region></span>
         {#if current && !current.in_trash}
           <div class="capsule">
-            <button class="btn btn-plain" onclick={() => openView("edit")}><Icon name="edit" />Изменить</button>
+            <button class="btn btn-plain" onclick={() => openView("edit")} data-tip="Изменить — ⌘E"><Icon name="edit" />Изменить</button>
           </div>
         {/if}
         <div class="capsule">
@@ -1053,9 +1068,10 @@
 
 {#if showGenerator}
   <Dialog title="Генератор паролей" kind="sheet" width={500} onClose={() => (showGenerator = false)}>
-    <Generator />
+    <Generator bind:this={generator} />
     {#snippet actions()}
-      <button class="btn btn-primary" onclick={() => (showGenerator = false)}>Готово</button>
+      <button class="btn" onclick={() => (showGenerator = false)}>Закрыть</button>
+      <button class="btn btn-primary" data-autofocus onclick={copyGenerated}>Копировать и закрыть</button>
     {/snippet}
   </Dialog>
 {/if}

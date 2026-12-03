@@ -63,6 +63,8 @@
     void tab;
     sheetError = "";
   });
+  const repoChanged = $derived(!!repo.trim() && repo.trim() !== (info.remote ?? ""));
+  const saveRepo = () => run(() => api.setRemote(repo.trim()), "Репозиторий сохранён");
   let pwBusy = $state(false);
   let unpairing = $state<Pairing | null>(null);
 
@@ -321,8 +323,15 @@
       </div>
     {:else if tab === "sync"}
       <div class="status-line">
-        {#if st.error}
+        {#if authBroken || repoBroken}
+          <!-- the cause and the fix stand below, at the place where it is fixed: no second copy of the error here -->
+          <Icon name="alert" cls="is-danger" /><span>Синхронизация остановлена: {authBroken ? "нужен вход в GitHub" : "репозиторий не найден"}</span>
+        {:else if st.error}
           <Icon name="alert" cls="is-danger" /><span>Ошибка: {st.error}</span>
+        {:else if st.offline}
+          <Icon name="offline" cls="is-warning" /><span>{st.text}</span>
+        {:else if st.remote === false}
+          <Icon name="sync" /><span>{st.text}</span>
         {:else}
           <Icon name="checkCircle" cls="is-success" /><span>{st.text}</span>
         {/if}
@@ -340,8 +349,12 @@
             spellcheck="false"
             aria-invalid={repoBroken ? "true" : "false"}
             aria-describedby="repo-hint"
+            onkeydown={(e) => {
+              if (e.key === "Enter" && repoChanged) saveRepo();
+            }}
           />
-          <button class="btn" onclick={() => run(() => api.setRemote(repo.trim()), "Репозиторий сохранён")} disabled={!repo.trim() || repo.trim() === info.remote}>Сохранить</button>
+          <!-- no grey button: «Сохранить» is here only when there is a new name to save -->
+          {#if repoChanged}<button class="btn" onclick={saveRepo}>Сохранить</button>{/if}
         </div>
       </div>
       {#if repoBroken}
