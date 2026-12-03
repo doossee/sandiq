@@ -1,6 +1,7 @@
-# Приложение GitHub «Sandiq»
+# Приложение GitHub «Sandiq Sync»
 
-Кнопка «Войти через GitHub» работает через публичное приложение GitHub (GitHub App).
+Кнопка «Войти через GitHub» работает через публичное приложение GitHub (GitHub App)
+[Sandiq Sync](https://github.com/apps/sandiq-sync).
 Его Client ID и имя встроены в сборку: `APP_CLIENT_ID` и `APP_SLUG` в
 `crates/sandiq-core/src/github.rs`. Своя сборка может подставить своё приложение
 переменными окружения при сборке:
@@ -17,7 +18,7 @@ github.com → Settings → Developer settings → GitHub Apps → **New GitHub 
 
 | Поле | Значение |
 |---|---|
-| GitHub App name | `Sandiq` (или другое свободное имя — оно станет адресом `github.com/apps/<имя>`) |
+| GitHub App name | `Sandiq Sync` (имя «Sandiq» занято аккаунтом; имя станет адресом `github.com/apps/<имя>`) |
 | Homepage URL | `https://github.com/doossee/sandiq` |
 | Callback URL | пусто |
 | Expire user authorization tokens | **снять** (Sandiq не продлевает токены — иначе вход слетает через 8 часов) |
@@ -33,9 +34,10 @@ github.com → Settings → Developer settings → GitHub Apps → **New GitHub 
 
 1. *Client ID* (`Iv23…`) — со страницы приложения; имя для адреса — из `github.com/apps/<имя>`.
 2. Закрытый ключ (Private keys) Sandiq не использует: вход идёт по коду (device flow), без
-   секретов. Если GitHub требует ключ для установки — создайте его и не храните на
-   компьютерах, подключённых к сети: с ним можно выпустить токен для любого репозитория,
-   на который установлено приложение.
+   секретов. GitHub требует создать ключ, чтобы приложение можно было устанавливать, —
+   создайте и сразу удалите скачанный `.pem` (GitHub хранит только открытую часть). С этим
+   файлом можно выпустить токен для любого репозитория, на который установлено приложение;
+   понадобится — создадите новый.
 3. Client secret не создавайте: device flow его не требует.
 
 ## Что видит приложение

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
-  import { api, errorText } from "../lib/api";
+  import { api, errorText, type GitHubApp } from "../lib/api";
   import Icon from "./Icon.svelte";
 
   let {
@@ -12,8 +12,8 @@
   }: {
     /** Client ID of the person's own GitHub App, if they set one up */
     clientId: string | null;
-    /** the built-in GitHub App's name on github.com; null: this build has none */
-    app: string | null;
+    /** the built-in GitHub App; null: this build has none */
+    app: GitHubApp | null;
     /** owner/name of the vault repository, when it is already chosen */
     repo?: string | null;
     /** a sign-in is under way (code shown or waiting for the app to be installed) */
@@ -27,7 +27,7 @@
 
   type Step = "start" | "code" | "install" | "expiring";
   type Way = "sandiq" | "own" | "token";
-  const WAY_LABEL: Record<Way, string> = { sandiq: "Приложение Sandiq", own: "Своё приложение", token: "Токен доступа" };
+  const wayLabel = (w: Way) => (w === "sandiq" ? (app?.name ?? "Общее приложение") : w === "own" ? "Своё приложение" : "Токен доступа");
 
   let step = $state<Step>("start");
   let others = $state(false);
@@ -199,7 +199,7 @@
       </p>
     {:else}
       <p class="gh-text">
-        Вход выполнен. На открывшейся странице github.com установите приложение Sandiq: Only select repositories →
+        Вход выполнен. На открывшейся странице github.com установите приложение {app?.name}: Only select repositories →
         <b>{repoName ?? "репозиторий с базой"}</b> → Install. Доступа к другим репозиториям у Sandiq не будет.
       </p>
     {/if}
@@ -249,13 +249,13 @@
       <div class="gh-others" id="gh-others">
         <div class="seg" role="group" aria-label="Способ входа">
           {#each ways as w (w)}
-            <button type="button" aria-pressed={way === w} onclick={() => (chosen = w)}>{WAY_LABEL[w]}</button>
+            <button type="button" aria-pressed={way === w} onclick={() => (chosen = w)}>{wayLabel(w)}</button>
           {/each}
         </div>
         {#if way === "sandiq"}
-          <p class="g-foot">Общее приложение Sandiq: настраивать ничего не нужно, вход по коду на github.com.</p>
+          <p class="g-foot">Общее приложение {app?.name}: настраивать ничего не нужно, вход по коду на github.com.</p>
           <div class="p-actions end">
-            <button type="button" class="btn" aria-busy={busy === "sandiq"} disabled={!!busy} onclick={() => signIn(null, "sandiq")}>Войти через приложение Sandiq</button>
+            <button type="button" class="btn" aria-busy={busy === "sandiq"} disabled={!!busy} onclick={() => signIn(null, "sandiq")}>Войти через {app?.name}</button>
           </div>
         {:else if way === "own"}
           <div class="group">

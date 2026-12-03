@@ -40,7 +40,7 @@ pub fn app_info(core: Ctx) -> Value {
         "github_connected": TokenStore::load().is_some(),
         "github_client_id": settings.github_client_id,
         // the built-in app's name on github.com (null: this build has none)
-        "github_app": github::builtin_app().map(|a| a.slug),
+        "github_app": github::builtin_app().map(|a| json!({"slug": a.slug, "name": a.name()})),
         "backup_due": core.backup_due(),
         "last_backup": core.state().last_backup,
         "last_backup_path": core.state().last_backup_path,
@@ -433,7 +433,7 @@ fn save_client_id(core: &Core, own: Option<String>) -> R<()> {
 pub fn github_open(page: String) -> R<()> {
     let url = match page.as_str() {
         "device" => github::DEVICE_URL.to_string(),
-        "install" => github::builtin_app().ok_or("в этой сборке нет приложения Sandiq")?.install_url(),
+        "install" => github::builtin_app().ok_or("в этой сборке нет общего приложения GitHub")?.install_url(),
         "apps" => github::APPS_URL.to_string(),
         "new-app" => github::NEW_APP_URL.to_string(),
         "new-token" => github::NEW_TOKEN_URL.to_string(),

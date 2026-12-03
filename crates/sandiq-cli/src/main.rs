@@ -76,7 +76,7 @@ enum Command {
         /// Ввести fine-grained токен вместо входа через браузер
         #[arg(long)]
         token: bool,
-        /// Client ID своего приложения GitHub (по умолчанию — приложение Sandiq)
+        /// Client ID своего приложения GitHub (по умолчанию — общее приложение Sandiq Sync)
         #[arg(long)]
         client_id: Option<String>,
     },
@@ -719,7 +719,7 @@ fn cmd_login(ctx: &mut Ctx, paths: &Paths, use_token: bool, client_id: Option<St
     let id = match (&own, app) {
         (Some(c), _) => c.clone(),
         (None, Some(a)) => a.client_id.to_string(),
-        (None, None) => bail!("в этой сборке нет приложения Sandiq: --client-id вашего приложения GitHub (см. README) или sandiq login --token"),
+        (None, None) => bail!("в этой сборке нет общего приложения GitHub: --client-id вашего приложения GitHub (см. README) или sandiq login --token"),
     };
     let code = github::start_device_flow(&id)?;
     eprintln!("Откройте {} и введите код: {}", github::DEVICE_URL, code.user_code);
@@ -742,7 +742,11 @@ fn cmd_login(ctx: &mut Ctx, paths: &Paths, use_token: bool, client_id: Option<St
         _ => github::APPS_URL.to_string(),
     };
     eprintln!("Осталось разрешить доступ к {slug}: откройте {page}");
-    eprintln!("и установите приложение только на этот репозиторий (Only select repositories). Жду… (Ctrl+C — прервать)");
+    let name = match (&own, app) {
+        (None, Some(a)) => a.name(),
+        _ => "ваше приложение GitHub".to_string(),
+    };
+    eprintln!("и установите {name} только на этот репозиторий (Only select repositories). Жду… (Ctrl+C — прервать)");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15 * 60);
     while std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_secs(5));

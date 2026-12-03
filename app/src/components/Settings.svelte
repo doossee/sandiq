@@ -361,7 +361,7 @@
       </div>
       {#if repoBroken}
         <p class="error" id="repo-hint" role="alert">
-          <Icon name="alert" /><span>Репозиторий не найден, или у входа в GitHub нет к нему доступа. Проверьте имя или разрешите приложению Sandiq доступ к нему на github.com.</span>
+          <Icon name="alert" /><span>Репозиторий не найден, или у входа в GitHub нет к нему доступа. Проверьте имя или разрешите {info.github_app && !info.github_client_id ? `приложению ${info.github_app.name}` : "вашему приложению GitHub"} доступ к нему на github.com.</span>
         </p>
         {#if info.github_connected && !authBroken}
           <div class="repo-acts">

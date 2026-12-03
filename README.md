@@ -142,7 +142,7 @@ cargo build --release -p sandiq-bridge --bin sandiq-native-host
 2. Войдите в GitHub — один из трёх способов:
    * **«Войти через GitHub» (по умолчанию).** Кнопка в Sandiq или `sandiq login`. Откроется
      github.com/login/device, код уже скопирован: вставьте его и подтвердите вход. Затем
-     установите приложение *Sandiq* на репозиторий с базой (*Only select repositories* →
+     установите приложение [*Sandiq Sync*](https://github.com/apps/sandiq-sync) на репозиторий с базой (*Only select repositories* →
      `vault`): Sandiq сам откроет эту страницу и дождётся доступа. У приложения одно право —
      *Contents: Read and write* — и вход видит только выбранные репозитории.
 

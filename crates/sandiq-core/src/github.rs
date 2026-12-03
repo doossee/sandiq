@@ -2,8 +2,8 @@
 //!
 //! Three ways to give Sandiq access to the vault repository:
 //!
-//! 1. **Sign in with GitHub** through the public GitHub App "Sandiq" (the
-//!    default): OAuth device flow, then the person installs the app on the
+//! 1. **Sign in with GitHub** through the public GitHub App "Sandiq Sync"
+//!    (the default): OAuth device flow, then the person installs the app on the
 //!    vault repository alone. The app has one permission, "Contents: Read and
 //!    write", so the token reaches that repository and nothing else (a classic
 //!    OAuth App cannot be limited to one repository). The app's owner could
@@ -56,10 +56,11 @@ pub struct App {
     pub slug: &'static str,
 }
 
-// The public app registered for Sandiq (docs/github-app.md). Empty: this build
-// has none, and sign-in needs the person's own app or a token.
-const APP_CLIENT_ID: &str = "";
-const APP_SLUG: &str = "";
+// The public app registered for Sandiq, github.com/apps/sandiq-sync
+// (docs/github-app.md). Empty: a build without one, where sign-in needs the
+// person's own app or a token.
+const APP_CLIENT_ID: &str = "Iv23lieWcmNDNp8VEJoy";
+const APP_SLUG: &str = "sandiq-sync";
 
 /// The app "Sign in with GitHub" uses when the person has not set up their own.
 /// A build can bring its own: `SANDIQ_GITHUB_APP_CLIENT_ID` and
@@ -78,6 +79,19 @@ fn app_from(client_id: &'static str, slug: &'static str) -> Option<App> {
 }
 
 impl App {
+    /// The app's name as github.com shows it ("sandiq-sync" → "Sandiq Sync").
+    pub fn name(&self) -> String {
+        self.slug
+            .split('-')
+            .filter(|w| !w.is_empty())
+            .map(|w| {
+                let mut c = w.chars();
+                c.next().map(|f| f.to_ascii_uppercase().to_string() + c.as_str()).unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     /// Where the person installs the app on the vault repository.
     pub fn install_url(&self) -> String {
         format!("https://github.com/apps/{}/installations/new", self.slug)
@@ -333,6 +347,15 @@ mod tests {
             App { client_id: "x", slug: "sandiq-vault" }.install_url(),
             "https://github.com/apps/sandiq-vault/installations/new"
         );
+        assert_eq!(App { client_id: "x", slug: "sandiq-sync" }.name(), "Sandiq Sync");
+        assert_eq!(App { client_id: "x", slug: "my-2nd-app" }.name(), "My 2nd App");
+    }
+
+    #[test]
+    fn this_build_has_the_public_app() {
+        let app = builtin_app().expect("built-in app");
+        assert!(app.client_id.starts_with("Iv"), "{}", app.client_id);
+        assert!(!app.slug.is_empty());
     }
 
     #[test]

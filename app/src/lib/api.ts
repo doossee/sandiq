@@ -61,6 +61,12 @@ export interface Status {
 /** "ready": the sign-in reaches the repository; "install": the GitHub App is not installed on it yet */
 export type GitHubAccess = "ready" | "install";
 
+/** a GitHub App as github.com shows it: github.com/apps/<slug>, "<name>" */
+export interface GitHubApp {
+  slug: string;
+  name: string;
+}
+
 export interface AppInfo {
   initialized: boolean;
   unlocked: boolean;
@@ -72,8 +78,8 @@ export interface AppInfo {
   remote: string | null;
   github_connected: boolean;
   github_client_id: string | null;
-  /** the built-in GitHub App's name on github.com; null: this build has none */
-  github_app: string | null;
+  /** the built-in GitHub App; null: this build has none */
+  github_app: GitHubApp | null;
   backup_due: boolean;
   last_backup: string | null;
   last_backup_path: string | null;

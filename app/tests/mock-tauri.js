@@ -78,7 +78,7 @@
       touch_id_available: touch !== "none", quick_unlock: touch !== "none", quick_unlock_usable: touch !== "expired" && touch !== "none",
       quick_unlock_mode: touch === "none" ? null : touch === "weak" ? "touch-id-gate" : "keychain-biometry",
       device_name: state.device, remote: state.remote, github_connected: state.github, github_client_id: params.get("ghown") ? "Iv23liExample" : null,
-      github_app: params.get("gh") === "none" ? null : "sandiq",
+      github_app: params.get("gh") === "none" ? null : { slug: "sandiq-sync", name: "Sandiq Sync" },
       backup_due: !state.snoozed, last_backup: "2026-10-12T10:00:00", last_backup_path: null,
       lock_reason: params.get("reason") || "inactivity", trash_days: 30, status,
       settings: state.settings,
