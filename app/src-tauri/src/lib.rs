@@ -4,6 +4,7 @@
 mod commands;
 pub mod core;
 mod menubar;
+mod update;
 
 use std::{sync::Arc, time::Duration};
 
@@ -186,6 +187,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -286,6 +288,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
+            update::update_check,
+            update::update_install,
             commands::activity,
             commands::check_master_password,
             commands::create_vault,

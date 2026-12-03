@@ -3,6 +3,7 @@
   import { api, on, errorText, type AppInfo } from "./lib/api";
   import { toasts, toast } from "./lib/toast.svelte";
   import { draft, noteDraftLost, takeDraftLost } from "./lib/draft";
+  import { updatedTo } from "./lib/update.svelte";
   import Welcome from "./components/Welcome.svelte";
   import Unlock from "./components/Unlock.svelte";
   import Main from "./components/Main.svelte";
@@ -21,10 +22,17 @@
   // why the unlock screen was brought up from outside (⌥Space, the browser)
   let unlockSource = $state<"quick" | "browser" | null>(null);
 
+  let versionNoted = false;
+
   async function refresh() {
     try {
       info = await api.info();
       loadError = "";
+      if (!versionNoted) {
+        versionNoted = true;
+        const v = updatedTo(info.version);
+        if (v) toast(`Sandiq обновлён до версии ${v}`, "info", 6000);
+      }
       if (info.unlocked) unlockSource = null;
       // an edit the lock cut short is gone: say so instead of failing silently
       if (info.unlocked && takeDraftLost()) {

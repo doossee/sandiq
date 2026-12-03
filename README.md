@@ -55,6 +55,11 @@ Touch ID в неподписанной сборке работает в упро
 база, синхронизация и CLI работают. Windows и Linux проверяются только сборкой и тестами
 в CI — на настоящих машинах приложение не запускалось.
 
+**Обновления.** С версии 0.4.0 Sandiq обновляется сам: раз в сутки проверяет, есть ли новая
+версия, и по кнопке «Обновить» скачивает её, проверяет подпись, блокирует базу и
+перезапускается. Вручную один раз ставится только сама 0.4.0. Как это устроено и почему
+подменённое обновление не установится — [docs/updates.md](docs/updates.md).
+
 **Проверка файлов.** У каждой версии есть `SHA256SUMS.txt` и подписанное GitHub свидетельство
 о сборке (build provenance): файл собран из этого репозитория этим workflow, а не подменён.
 
@@ -69,7 +74,8 @@ gh attestation verify Sandiq_0.3.0_macos-arm64.dmg --repo doossee/sandiq
 Как выпустить новую версию: поднять версию в `Cargo.toml`, `app/package.json`,
 `app/src-tauri/tauri.conf.json`, `extension/static/manifest.json`, описать изменения в
 `docs/releases/v<версия>.md`, затем `git tag v<версия> && git push origin v<версия>` —
-`.github/workflows/release.yml` соберёт все платформы и опубликует релиз. Без терминала:
+`.github/workflows/release.yml` соберёт все платформы, подпишет обновления ключом из секретов
+репозитория (как создать ключ — [docs/updates.md](docs/updates.md)) и опубликует релиз. Без терминала:
 на github.com «Releases → Draft a new release», новый тег `v<версия>` на `main`, «Publish release» —
 сборка запустится сама и через ~20 минут приложит к релизу все файлы (пустое описание заменит
 заметками из `docs/releases/`).
@@ -162,7 +168,8 @@ cargo build --release -p sandiq-bridge --bin sandiq-native-host
      Fine-grained tokens → Generate. Repository access: *Only select repositories* → `vault`.
      Permissions → Repository → *Contents: Read and write*. В Sandiq: «Другие способы входа →
      Токен доступа», или `sandiq login --token`.
-3. Токен хранится в Связке ключей macOS. Sandiq ходит только на `github.com` и `api.github.com`.
+3. Токен хранится в Связке ключей macOS. Sandiq ходит только на `github.com` и `api.github.com`
+   (плюс проверка обновлений раз в сутки: `github.com`, файлы релизов — `*.githubusercontent.com`).
 
 Своя сборка со своим общим приложением: `SANDIQ_GITHUB_APP_CLIENT_ID` и
 `SANDIQ_GITHUB_APP_SLUG` при сборке — см. [docs/github-app.md](docs/github-app.md).
@@ -314,7 +321,10 @@ cd extension && npm ci && npm run build
 * На диск в открытом виде ничего не пишется: ни временных файлов, ни кэша поиска; журнал
   `sandiq.log` — только события («sync ok», «sync error: github access»). Файлы — права 600,
   папка — 700.
-* Нет аналитики и телеметрии; сеть — только `github.com` и `api.github.com`.
+* Нет аналитики и телеметрии; сеть — только `github.com` и `api.github.com`, плюс проверка
+  обновлений раз в сутки (без версии и идентификаторов; выключается в настройках).
+* Обновление ставится только с подписью ключа проекта, привязанной к его версии: файл с чужой
+  подписью или старая версия под видом новой не установятся ([docs/updates.md](docs/updates.md)).
 * Версии зависимостей закреплены (`Cargo.lock`, `package-lock.json`).
 * Мастер-пароль при создании: не меньше 5 случайных слов или 16 символов, без повторов и
   последовательностей.
@@ -386,7 +396,7 @@ docs/                 протокол расширения, снимки экр
 Данные на Mac: `~/Library/Application Support/Sandiq/` (`repo/vault.kdbx`, `config.toml`,
 `state.json`, `sandiq.log`, `browser/`). Другая папка — переменная `SANDIQ_HOME`.
 
-## Дальше (v0.4)
+## Дальше
 
 Firefox, Windows (у Native Messaging на Windows нужен named pipe вместо Unix-сокета),
 мобильного приложения в v1 нет — на телефоне базу открывают KeePassDX / KeePassium.

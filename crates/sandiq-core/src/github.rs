@@ -102,6 +102,8 @@ impl App {
 pub const DEVICE_URL: &str = "https://github.com/login/device";
 /// A new fine-grained token.
 pub const NEW_TOKEN_URL: &str = "https://github.com/settings/personal-access-tokens/new";
+/// The newest Sandiq release (what a new version brings).
+pub const RELEASES_URL: &str = "https://github.com/doossee/sandiq/releases/latest";
 /// The person's own GitHub Apps (to install theirs on the repository).
 pub const APPS_URL: &str = "https://github.com/settings/apps";
 /// A new GitHub App with the settings Sandiq needs filled in where GitHub
@@ -375,7 +377,7 @@ mod tests {
 
     #[test]
     fn github_urls_stay_on_github() {
-        for url in [DEVICE_URL, NEW_TOKEN_URL, APPS_URL, NEW_APP_URL] {
+        for url in [DEVICE_URL, NEW_TOKEN_URL, APPS_URL, NEW_APP_URL, RELEASES_URL] {
             assert!(url.starts_with("https://github.com/"), "{url}");
         }
     }

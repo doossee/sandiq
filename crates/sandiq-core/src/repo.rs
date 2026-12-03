@@ -147,7 +147,7 @@ fn index_entry(path: &str, id: Oid, size: usize) -> git2::IndexEntry {
         mtime: git2::IndexTime::new(0, 0),
         dev: 0,
         ino: 0,
-        mode: u32::from(FileMode::Blob) as u32,
+        mode: u32::from(FileMode::Blob),
         uid: 0,
         gid: 0,
         file_size: size as u32,

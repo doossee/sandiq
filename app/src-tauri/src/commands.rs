@@ -24,9 +24,13 @@ type R<T> = Result<T, String>;
 type Ctx<'a> = State<'a, Arc<Core>>;
 
 #[tauri::command]
-pub fn app_info(core: Ctx) -> Value {
+pub fn app_info(app: tauri::AppHandle, core: Ctx) -> Value {
     let settings = core.settings();
     json!({
+        "version": app.package_info().version.to_string(),
+        "check_updates": settings.check_updates,
+        // null: this copy updates itself; "unsigned" / "package": it cannot
+        "updates_unsupported": crate::update::unsupported(&app),
         "initialized": core.paths.is_initialized(),
         "unlocked": core.is_unlocked(),
         "touch_id_available": sandiq_macos::biometry_available(),
@@ -437,6 +441,7 @@ pub fn github_open(page: String) -> R<()> {
         "apps" => github::APPS_URL.to_string(),
         "new-app" => github::NEW_APP_URL.to_string(),
         "new-token" => github::NEW_TOKEN_URL.to_string(),
+        "releases" => github::RELEASES_URL.to_string(),
         _ => return Err("неизвестная страница".into()),
     };
     open_url(&url)
@@ -516,6 +521,7 @@ pub struct SettingsPatch {
     clipboard_seconds: Option<u64>,
     sync_interval_minutes: Option<u64>,
     device_name: Option<String>,
+    check_updates: Option<bool>,
 }
 
 #[tauri::command]
@@ -531,6 +537,9 @@ pub fn update_settings(core: Ctx, patch: SettingsPatch) -> R<()> {
             }
             if let Some(i) = patch.sync_interval_minutes {
                 s.sync_interval_minutes = i.clamp(1, 24 * 60);
+            }
+            if let Some(c) = patch.check_updates {
+                s.check_updates = c;
             }
             if let Some(d) = &patch.device_name {
                 if !d.trim().is_empty() {

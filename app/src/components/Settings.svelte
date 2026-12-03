@@ -9,6 +9,7 @@
   import Icon from "./Icon.svelte";
   import PasswordAids from "./PasswordAids.svelte";
   import { keyState } from "../lib/keystate.svelte";
+  import { updates, updateActions, checkUpdates } from "../lib/update.svelte";
 
   let {
     info,
@@ -323,6 +324,47 @@
           <span class="g-value caption mono secondary selectable path">{info.db_file}</span>
         </div>
       </div>
+
+      <h3 class="g-head">Обновления</h3>
+      <div class="group">
+        <div class="g-row">
+          <span class="g-label wide">Sandiq {info.version}</span>
+          {#if updates.available && !info.updates_unsupported}
+            <button class="btn" onclick={() => updateActions.requestInstall?.()} aria-busy={updates.installing} disabled={updates.installing}>
+              {#if updates.installing}<Icon name="spinner" cls="spin" />Скачиваю{updates.progress != null ? ` ${updates.progress}%` : "…"}{:else}Обновить до {updates.available}{/if}
+            </button>
+          {:else if !info.updates_unsupported}
+            <button class="btn btn-plain" onclick={checkUpdates} aria-busy={updates.checking} disabled={updates.checking}>
+              {#if updates.checking}<Icon name="spinner" cls="spin" />Проверяю…{:else}Проверить{/if}
+            </button>
+          {/if}
+        </div>
+        {#if !info.updates_unsupported}
+          <div class="g-row">
+            <label class="g-label wide" for="upd">Проверять раз в день</label>
+            <input id="upd" type="checkbox" class="switch" checked={info.check_updates} onchange={(e) => apply({ check_updates: e.currentTarget.checked }, "upd")} aria-describedby="upd-hint" />
+            {#if saved === "upd"}<span class="s-saved caption" role="status"><Icon name="check" />Сохранено</span>{/if}
+          </div>
+        {/if}
+      </div>
+      {#if updates.error}
+        <p class="error" id="upd-hint" role="alert"><Icon name="alert" /><span>{updates.error}</span></p>
+      {:else}
+        <p class="g-foot" id="upd-hint" role="status">
+          {#if info.updates_unsupported === "package"}
+            Sandiq установлен пакетом .deb или .rpm — новую версию ставьте так же, пакетом с GitHub.
+          {:else if info.updates_unsupported === "unsigned"}
+            В этой сборке обновления выключены: она собрана без ключа подписи обновлений.
+          {:else if updates.available}
+            Доступна версия {updates.available}. Sandiq скачает её, проверит подпись, сохранит базу и перезапустится.
+            <button class="link" onclick={() => api.githubOpen("releases").catch(() => {})}>Что нового<Icon name="external" /></button>
+          {:else if updates.checked}
+            Установлена последняя версия (проверено в {updates.checked.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}).
+          {:else}
+            Новая версия ставится только по вашей кнопке. Обновление подписано: файл с чужой подписью не установится.
+          {/if}
+        </p>
+      {/if}
     {:else if tab === "sync"}
       <div class="status-line">
         {#if authBroken || repoBroken}

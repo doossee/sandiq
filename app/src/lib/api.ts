@@ -67,7 +67,19 @@ export interface GitHubApp {
   name: string;
 }
 
+/** what update_check found; `why` when this copy cannot update itself */
+export interface UpdateCheck {
+  supported: boolean;
+  why?: "unsigned" | "package";
+  update: { version: string; date: string | null } | null;
+}
+
 export interface AppInfo {
+  /** the running version, e.g. "0.4.0" */
+  version: string;
+  check_updates: boolean;
+  /** null: this copy updates itself; "unsigned": built without the update key; "package": Linux .deb/.rpm */
+  updates_unsupported: "unsigned" | "package" | null;
   initialized: boolean;
   unlocked: boolean;
   touch_id_available: boolean;
@@ -149,8 +161,10 @@ export const api = {
     ),
   githubDeviceWait: () => invoke<{ access: GitHubAccess; expires_in: number | null }>("github_device_wait"),
   githubDeviceCancel: () => invoke<void>("github_device_cancel"),
+  updateCheck: () => invoke<UpdateCheck>("update_check"),
+  updateInstall: () => invoke<void>("update_install"),
   githubAccess: () => invoke<GitHubAccess>("github_access"),
-  githubOpen: (page: "device" | "install" | "apps" | "new-app" | "new-token") => invoke<void>("github_open", { page }),
+  githubOpen: (page: "device" | "install" | "apps" | "new-app" | "new-token" | "releases") => invoke<void>("github_open", { page }),
   githubSetToken: (token: string) => invoke<void>("github_set_token", { token }),
   githubLogout: () => invoke<void>("github_logout"),
   githubRepos: () => invoke<string[]>("github_repos"),

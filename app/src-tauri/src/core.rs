@@ -623,7 +623,7 @@ impl Core {
 
     pub fn create(&self, password: &str, repo: Option<&str>, kdf: KdfParams) -> Result<(), String> {
         let mut settings = Settings::load(&self.paths).unwrap_or_default();
-        settings.remote = repo.filter(|r| !r.trim().is_empty()).map(|r| remote_from(&r)).transpose()?;
+        settings.remote = repo.filter(|r| !r.trim().is_empty()).map(remote_from).transpose()?;
         let vault = Vault::create(self.paths.clone(), settings, password, kdf).map_err(err)?;
         *self.vault() = Some(vault);
         self.touch();

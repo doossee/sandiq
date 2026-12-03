@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Collects one platform's release files into a folder with stable names:
 #   Sandiq_<version>_<platform>.<dmg|deb|rpm|AppImage|msi|exe>
+#   Sandiq_<version>_<platform>.app.tar.gz          (macOS: the in-app update, docs/updates.md)
 #   sandiq-cli_<version>_<platform>.<tar.gz|zip>   (sandiq + sandiq-native-host)
 # Usage: scripts/release/collect.sh <rust-target> <platform-id> <out-dir>
 set -euo pipefail
@@ -25,6 +26,11 @@ copy "$bundle/rpm/*.rpm" rpm
 copy "$bundle/appimage/*.AppImage" AppImage
 copy "$bundle/msi/*.msi" msi
 copy "$bundle/nsis/*-setup.exe" setup.exe
+if [ -d "$bundle/macos/Sandiq.app" ]; then
+  # the updater skips the first path component: entries must be Sandiq.app/…
+  COPYFILE_DISABLE=1 tar -czf "$out/Sandiq_${version}_${platform}.app.tar.gz" -C "$bundle/macos" Sandiq.app
+  echo "  $bundle/macos/Sandiq.app -> Sandiq_${version}_${platform}.app.tar.gz"
+fi
 
 # command line tools
 ext=""

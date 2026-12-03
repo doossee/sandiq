@@ -166,6 +166,8 @@ pub struct Settings {
     pub backup_reminder_days: i64,
     /// Touch ID quick unlock expires after this many days (then master password).
     pub quick_unlock_days: i64,
+    /// The app looks for a new version on GitHub once a day.
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -181,6 +183,7 @@ impl Default for Settings {
             trash_days: 30,
             backup_reminder_days: 7,
             quick_unlock_days: 7,
+            check_updates: true,
         }
     }
 }

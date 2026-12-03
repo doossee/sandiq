@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Sandiq",
   "short_name": "Sandiq",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Подстановка логинов, паролей и кодов 2FA из приложения Sandiq.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3Et/0xtkDyWp1I5Nz3AzzryG8G4TM6/xiE+OUPW5Zx7gGOmi1/Z6f6IUIzEbYqeDCk+pdHR+ppHsXHbnXWswtwCSJiNFR5VnlDYUKqaL+ftktnjr775mwJpcvhzf5bgp5rovqsvBTYOl/ULMFyT2Siis9vdDgDOXeX+ENDOAncUwEdVoVYGsgLiqsV5SGh+/fFDdfYex92xAyDVT+i+wdpWf70/nRahZSapn72ScyqjgxKoUy2XIQQ0ZH9I09fQJYGGEJTD5vkL37rMk76rxQ2qsztToDfsNL8WnMpmWpX1v1iBMCHQ40x7m8G1hkMK22x2tPAjyz9WxUtHjo+K1hQIDAQAB",
   "minimum_chrome_version": "116",

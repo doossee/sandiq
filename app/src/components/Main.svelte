@@ -12,6 +12,7 @@
   import Dialog from "./Dialog.svelte";
   import { showMenu, type MenuEntry } from "../lib/contextmenu.svelte";
   import { draft } from "../lib/draft";
+  import { updates, updateActions, scheduleChecks, installUpdate } from "../lib/update.svelte";
 
   let { info, onChanged }: { info: AppInfo; onChanged: () => void } = $props();
 
@@ -586,8 +587,20 @@
     }
   }
 
+  // «Обновить» saves and locks the vault: unsaved edits get the usual question first
+  function updateNow() {
+    showSettings = false;
+    navigate(() => {
+      editDirty = false;
+      draft.dirty = false;
+      installUpdate();
+    });
+  }
+
   onMount(() => {
     draft.requestLock = lockVault;
+    updateActions.requestInstall = updateNow;
+    const stopChecks = info.updates_unsupported ? () => {} : scheduleChecks(() => info.check_updates);
     const subs = [
       on("vault://changed", () => load()),
       on("vault://status", (s: Status) => (status = s)),
@@ -619,6 +632,8 @@
       window.removeEventListener("keydown", onKey);
       mq.removeEventListener("change", applyWidth);
       clearInterval(clipTimer);
+      stopChecks();
+      updateActions.requestInstall = null;
     };
   });
 
@@ -700,6 +715,23 @@
               {#if backupBusy}<Icon name="spinner" cls="spin" />Сохраняю и проверяю…{:else if backupError}Ещё раз…{:else}Сохранить на флешку…{/if}
             </button>
             {#if !backupBusy}<button class="btn btn-plain" onclick={backupLater}>Позже</button>{/if}
+          </div>
+        </div>
+      {:else if updates.available && !updates.dismissed}
+        <div class="b-card">
+          <p class="b-title"><Icon name="arrowDown" />Новая версия {updates.available}</p>
+          <p class="caption secondary">
+            Sandiq сохранит базу и перезапустится.
+            <button class="link" onclick={() => api.githubOpen("releases").catch(() => {})}>Что нового<Icon name="external" /></button>
+          </p>
+          {#if updates.error}
+            <p class="error caption" role="alert"><Icon name="alert" /><span>Не обновилось: {updates.error}</span></p>
+          {/if}
+          <div class="b-acts">
+            <button class="btn" onclick={updateNow} aria-busy={updates.installing} disabled={updates.installing}>
+              {#if updates.installing}<Icon name="spinner" cls="spin" />Скачиваю{updates.progress != null ? ` ${updates.progress}%` : "…"}{:else if updates.error}Ещё раз{:else}Обновить{/if}
+            </button>
+            {#if !updates.installing}<button class="btn btn-plain" onclick={() => (updates.dismissed = true)}>Позже</button>{/if}
           </div>
         </div>
       {/if}
