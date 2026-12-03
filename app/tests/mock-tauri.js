@@ -7,7 +7,7 @@
 //   GitHub sign-in: gh=none (a build without the built-in app)   ghown=1 (own GitHub App saved)
 //   ghinstall=1 (the app is not installed on the repository yet; installed after two checks)
 //   ghinstall=hold (never installed)   ghexp=1 (own app with expiring tokens)   ghwait=ms (time to confirm)
-//   Updates: upd=new (0.5.0 is out)   upd=unsigned|package (this copy cannot update itself)   updfail=1 (install fails)
+//   Updates: upd=new (0.5.0 is out)   upd=source|unsigned|package (this copy cannot update itself)   updfail=1 (install fails)
 (() => {
   window.__SANDIQ_PREVIEW__ = true; // keep opaque colours: there is no native window material here
   const params = new URLSearchParams(location.search);
@@ -76,7 +76,7 @@
   const handlers = {
     app_info: () => ({
       version: "0.4.0", check_updates: state.settings.check_updates ?? true,
-      updates_unsupported: ["unsigned", "package"].includes(params.get("upd")) ? params.get("upd") : null,
+      updates_unsupported: ["source", "unsigned", "package"].includes(params.get("upd")) ? params.get("upd") : null,
       initialized: state.initialized, unlocked: state.unlocked,
       touch_id_available: touch !== "none", quick_unlock: touch !== "none", quick_unlock_usable: touch !== "expired" && touch !== "none",
       quick_unlock_mode: touch === "none" ? null : touch === "weak" ? "touch-id-gate" : "keychain-biometry",

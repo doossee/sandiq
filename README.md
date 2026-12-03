@@ -142,6 +142,9 @@ cargo build --release -p sandiq-bridge --bin sandiq-native-host
 лежит в обычной связке ключей (доступен только этому приложению), а перед чтением Sandiq
 сам спрашивает Touch ID. Подпись: `APPLE_SIGNING_IDENTITY="Developer ID Application: …" npm run tauri build`.
 
+Собранная так копия сама не обновляется — иначе обновление заменило бы её сборкой проекта
+(без вашей подписи); новую версию соберите так же ([docs/updates.md](docs/updates.md)).
+
 ## GitHub
 
 1. Создайте **приватный** репозиторий, например `you/vault` (можно пустой или с README).

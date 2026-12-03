@@ -104,6 +104,9 @@ jobs:
       - name: App
         shell: bash
         working-directory: app
+        env:
+          # this build may update itself from the project's releases (docs/updates.md)
+          SANDIQ_RELEASE_BUILD: "1"
         run: |
           extra=()
           if [ "$RUNNER_OS" != "Windows" ]; then extra+=(--config src-tauri/tauri.bundle.conf.json); fi

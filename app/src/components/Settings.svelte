@@ -351,7 +351,9 @@
         <p class="error" id="upd-hint" role="alert"><Icon name="alert" /><span>{updates.error}</span></p>
       {:else}
         <p class="g-foot" id="upd-hint" role="status">
-          {#if info.updates_unsupported === "package"}
+          {#if info.updates_unsupported === "source"}
+            Эта копия собрана из исходников: обновления выключены, чтобы не заменить её сборкой проекта. Новую версию соберите так же.
+          {:else if info.updates_unsupported === "package"}
             Sandiq установлен пакетом .deb или .rpm — новую версию ставьте так же, пакетом с GitHub.
           {:else if info.updates_unsupported === "unsigned"}
             В этой сборке обновления выключены: она собрана без ключа подписи обновлений.

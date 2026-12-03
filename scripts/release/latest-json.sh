@@ -13,6 +13,16 @@ if [ "${tag#v}" != "$version" ]; then
   echo "tag $tag does not match the app version $version"
   exit 1
 fi
+# key id (bytes 2–10 of the decoded key or signature line, shown as minisign
+# shows it): every file must be signed by the key whose public half is built
+# into this version of the app
+key_id() { base64 -d | sed -n 2p | base64 -d | od -An -tx1 -j2 -N8 | tr -s ' ' '\n' | grep . | tac | tr -d '\n' | tr a-f A-F; }
+pubkey="$(sed -n 's/^ *"pubkey": "\([^"]*\)".*/\1/p' app/src-tauri/tauri.conf.json | head -1)"
+if [ -z "$pubkey" ]; then
+  echo "app/src-tauri/tauri.conf.json has no updater pubkey"
+  exit 1
+fi
+want="$(key_id <<<"$pubkey")"
 repo="${GITHUB_REPOSITORY:-doossee/sandiq}"
 base="https://github.com/$repo/releases/download/$tag"
 
@@ -41,6 +51,11 @@ for pair in "${pairs[@]}"; do
   # the trusted comment (line 3 of the decoded signature) must name this version
   if ! base64 -d "$sig" | sed -n 3p | tr '\t' '\n' | grep -qx "version:$version"; then
     echo "$file.sig is not bound to version $version"
+    exit 1
+  fi
+  got="$(key_id <"$sig")"
+  if [ "$got" != "$want" ]; then
+    echo "$file.sig is made with key $got, but the app trusts $want: is TAURI_SIGNING_PRIVATE_KEY the key of tauri.conf.json's pubkey?"
     exit 1
   fi
   platforms="$(jq --arg k "$key" --arg url "$base/$file" --rawfile sig "$sig" \

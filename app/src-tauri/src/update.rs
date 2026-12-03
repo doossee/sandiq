@@ -17,9 +17,15 @@ use crate::core::Core;
 static PENDING: Mutex<Option<Update>> = Mutex::new(None);
 
 /// Why this copy of the app cannot update itself, if it cannot:
-/// "unsigned" (a build without the update key), "package" (Linux .deb/.rpm:
-/// updated by the package, not by the app).
+/// "source" (built outside the release workflow: an update would replace it
+/// with the project's build — and, on a Mac, a build signed with your own
+/// Developer ID with an unsigned one), "unsigned" (no update key), "package"
+/// (Linux .deb/.rpm: updated by the package, not by the app).
 pub(crate) fn unsupported(app: &AppHandle) -> Option<&'static str> {
+    // set by .github/workflows/release.yml for the builds it publishes
+    if option_env!("SANDIQ_RELEASE_BUILD").is_none() {
+        return Some("source");
+    }
     let pubkey = app
         .config()
         .plugins
@@ -60,6 +66,8 @@ fn explain(e: UpdaterError) -> String {
 
 #[cfg(test)]
 mod tests {
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+
     #[test]
     fn updater_config_is_strict() {
         let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
@@ -69,6 +77,12 @@ mod tests {
         for key in ["dangerousInsecureTransportProtocol", "dangerousAcceptInvalidCerts", "dangerousAcceptInvalidHostnames", "allowDowngrades"] {
             assert!(u.get(key).is_none(), "{key}");
         }
+        // the project's update key (docs/updates.md): a minisign public key, base64 as written by `tauri signer generate`
+        let pubkey = String::from_utf8(BASE64.decode(u["pubkey"].as_str().unwrap()).unwrap()).unwrap();
+        let mut lines = pubkey.lines();
+        assert_eq!(lines.next(), Some("untrusted comment: minisign public key: 4CC04C0198B39002"));
+        let key = BASE64.decode(lines.next().unwrap()).unwrap();
+        assert_eq!((&key[..2], key.len()), (&b"Ed"[..], 42));
         let endpoints = u["endpoints"].as_array().unwrap();
         assert!(!endpoints.is_empty());
         for e in endpoints {

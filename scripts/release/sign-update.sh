@@ -17,8 +17,12 @@ if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
   echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set: this release has no in-app update"
   exit 0
 fi
-if grep -q '"pubkey": ""' app/src-tauri/tauri.conf.json; then
+key_id() { base64 -d | sed -n 2p | base64 -d | od -An -tx1 -j2 -N8 | tr -s ' ' '\n' | grep . | tac | tr -d '\n' | tr a-f A-F; }
+pubkey="$(sed -n 's/^ *"pubkey": "\([^"]*\)".*/\1/p' app/src-tauri/tauri.conf.json | head -1)"
+if [ -z "$pubkey" ]; then
   echo "::warning::tauri.conf.json has no updater pubkey: this version will not check updates"
+else
+  want="$(key_id <<<"$pubkey")"
 fi
 version="$(sed -n 's/^ *"version": "\([^"]*\)".*/\1/p' app/src-tauri/tauri.conf.json | head -1)"
 shopt -s nullglob
@@ -32,5 +36,9 @@ for f in "${files[@]}"; do
   rm -f "$f.sig"
   (cd app && npx --no-install tauri signer sign --app-version "$version" "$f" >/dev/null)
   [ -s "$f.sig" ] || { echo "no signature for $(basename "$f")"; exit 1; }
+  if [ -n "${want:-}" ] && [ "$(key_id <"$f.sig")" != "$want" ]; then
+    echo "::error::TAURI_SIGNING_PRIVATE_KEY is key $(key_id <"$f.sig"), but the app trusts $want (tauri.conf.json pubkey)"
+    exit 1
+  fi
   echo "  signed $(basename "$f")"
 done

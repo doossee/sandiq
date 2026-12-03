@@ -79,7 +79,7 @@ export interface AppInfo {
   version: string;
   check_updates: boolean;
   /** null: this copy updates itself; "unsigned": built without the update key; "package": Linux .deb/.rpm */
-  updates_unsupported: "unsigned" | "package" | null;
+  updates_unsupported: "source" | "unsigned" | "package" | null;
   initialized: boolean;
   unlocked: boolean;
   touch_id_available: boolean;
