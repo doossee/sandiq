@@ -87,7 +87,8 @@ CLI `sandiq` и расширение браузера сами не обновл
    `app/src-tauri/tauri.conf.json` → `plugins.updater.pubkey`.
 3. github.com → репозиторий → Settings → Secrets and variables → Actions →
    New repository secret:
-   * `TAURI_SIGNING_PRIVATE_KEY` — содержимое `sandiq-updater.key`;
+   * `TAURI_SIGNING_PRIVATE_KEY` — содержимое `sandiq-updater.key` (**не** `.key.pub`):
+     `pbcopy < ~/.tauri/sandiq-updater.key` и вставить;
    * `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` — пароль.
 4. Сохраните копию ключа и пароля вне компьютера — например, в самом Sandiq: запись
    «Ключ обновлений Sandiq», пароль в поле пароля, `sandiq-updater.key` вложением.

@@ -17,6 +17,32 @@ if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
   echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set: this release has no in-app update"
   exit 0
 fi
+# What the secret holds, without printing any of it: the content of the .key
+# file is base64 of "untrusted comment: rsign encrypted secret key" and a
+# 158-byte key box. The usual mistakes are the public key (.key.pub) and a
+# key copied incompletely.
+secret="$(printf %s "$TAURI_SIGNING_PRIVATE_KEY" | tr -d ' \r\n')"
+comment="$(base64 -d <<<"$secret" 2>/dev/null | head -1 || true)"
+box="$(base64 -d <<<"$secret" 2>/dev/null | sed -n 2p | base64 -d 2>/dev/null | wc -c || true)"
+case "$comment" in
+  *"public key"*)
+    echo "::error::TAURI_SIGNING_PRIVATE_KEY holds the PUBLIC key (the .key.pub file). Put the content of sandiq-updater.key there (on a Mac: pbcopy < ~/.tauri/sandiq-updater.key)"
+    exit 1 ;;
+  *"secret key"*)
+    if [ "$box" -ne 158 ]; then
+      echo "::error::TAURI_SIGNING_PRIVATE_KEY is cut short ($box of 158 bytes of the key): copy the whole file (pbcopy < ~/.tauri/sandiq-updater.key)"
+      exit 1
+    fi ;;
+  *)
+    echo "::error::TAURI_SIGNING_PRIVATE_KEY is not the content of a key file from 'tauri signer generate' (copied incompletely?): pbcopy < ~/.tauri/sandiq-updater.key"
+    exit 1 ;;
+esac
+# a pasted secret often ends with a newline, which the Tauri CLI does not accept
+export TAURI_SIGNING_PRIVATE_KEY="$secret"
+if [ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ]; then
+  echo "::warning::TAURI_SIGNING_PRIVATE_KEY_PASSWORD is empty"
+fi
+
 key_id() { base64 -d | sed -n 2p | base64 -d | od -An -tx1 -j2 -N8 | tr -s ' ' '\n' | grep . | tac | tr -d '\n' | tr a-f A-F; }
 pubkey="$(sed -n 's/^ *"pubkey": "\([^"]*\)".*/\1/p' app/src-tauri/tauri.conf.json | head -1)"
 if [ -z "$pubkey" ]; then
