@@ -330,23 +330,28 @@ impl Core {
     }
 
     pub fn lock(&self, reason: &str) {
-        *self.lock_reason.lock().unwrap() = Some(reason.to_string());
         let vault = self.vault().take();
-        if let Some(mut v) = vault {
-            let _ = v.save();
-            drop(v);
-            sandiq_core::wipe::scrub_stack();
-        }
         self.recent.lock().unwrap().clear();
         self.clear_clipboard_if_ours(true);
+        let Some(mut v) = vault else {
+            // already locked (sleep or screen lock arrive again and again):
+            // no event, or the window would reload its unlock screen each time
+            return;
+        };
+        *self.lock_reason.lock().unwrap() = Some(reason.to_string());
+        let _ = v.save();
+        drop(v);
+        sandiq_core::wipe::scrub_stack();
         self.emit("vault://locked", json!({ "reason": reason }));
     }
 
     /// Called periodically: locks after `autolock_minutes` without activity.
     pub fn autolock_tick(&self) -> bool {
-        // The tick runs every second. A gap of more than a minute in wall-clock
-        // time means the computer slept: lock, as macOS does on its sleep event
-        // (Linux and Windows have no such observer here).
+        // The tick runs every second. On Linux and Windows a gap of more than a
+        // minute in wall-clock time means the computer slept: lock. Not on
+        // macOS: there the sleep event locks, and App Nap delays the timers of
+        // an app in the background by more than a minute — the gap would lock
+        // (and ask for Touch ID) every few minutes while you work elsewhere.
         let now = SystemTime::now();
         let gap = {
             let mut last = self.last_tick_wall.lock().unwrap();
@@ -357,7 +362,7 @@ impl Core {
         if !self.is_unlocked() {
             return false;
         }
-        if gap > Duration::from_secs(60) {
+        if cfg!(not(target_os = "macos")) && gap > Duration::from_secs(60) {
             self.lock("sleep");
             return true;
         }
@@ -449,7 +454,7 @@ impl Core {
         } else {
             sandiq_macos::QuickUnlockMode::TouchIdGate
         };
-        let bytes = sandiq_macos::load(mode, "разблокировать Sandiq").map_err(err)?;
+        let bytes = sandiq_macos::load(mode, "открыть базу паролей").map_err(err)?;
         let key = MasterKey::from_component(&bytes).ok_or("повреждённый ключ")?;
         drop(bytes);
         self.unlock_with_key(key)
@@ -794,6 +799,13 @@ mod tests {
         assert_eq!(get_clipboard().unwrap(), "");
         assert!(events.lock().unwrap().contains(&"vault://locked".to_string()));
         assert!(c.entries(None, false).is_err());
+        // sleep or screen lock while locked: no second event (the window would
+        // reload its unlock screen and ask for Touch ID again)
+        let before = events.lock().unwrap().len();
+        c.lock("screen-locked");
+        c.lock("sleep");
+        assert_eq!(events.lock().unwrap().len(), before);
+        assert_eq!(c.lock_reason().as_deref(), Some("inactivity"));
         // unlock again
         c.unlock(PW).unwrap();
         assert_eq!(c.entries(Some("github"), false).unwrap().len(), 1);

@@ -142,7 +142,20 @@
 
   onMount(() => {
     input?.focus();
-    if (touchUsable) touchId();
+    if (!touchUsable) return;
+    // Touch ID only when you are looking at Sandiq: locked in the background
+    // (inactivity, sleep), it waits until you open the window, instead of
+    // asking over whatever app you are working in.
+    if (document.hasFocus()) {
+      touchId();
+      return;
+    }
+    const onFocus = () => {
+      window.removeEventListener("focus", onFocus);
+      touchId();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   });
 </script>
 
