@@ -28,6 +28,12 @@ use zeroize::Zeroize;
 #[global_allocator]
 static ALLOC: sandiq_core::alloc::WipingAllocator = sandiq_core::alloc::WipingAllocator;
 
+/// The tests run one at a time. The scan copies each memory region into a
+/// buffer: run side by side, one test's scan would copy the other's stack —
+/// with its key on it, mid-derivation — and the other could then find its own
+/// key in that buffer (seen once in CI). Apps never copy their memory like this.
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct Masked {
     name: &'static str,
     mask: Vec<u8>,
@@ -61,6 +67,8 @@ impl Masked {
 }
 
 fn scan(patterns: &[Masked]) -> Vec<&'static str> {
+    // to tell this thread's stack from other memory in a report
+    let here = &patterns as *const _ as u64;
     let maps = BufReader::new(File::open("/proc/self/maps").unwrap());
     let mem = File::open("/proc/self/mem").unwrap();
     let mut found = Vec::new();
@@ -83,7 +91,8 @@ fn scan(patterns: &[Masked]) -> Vec<&'static str> {
         }
         for p in patterns {
             if p.found_in(&buf) {
-                eprintln!("found {} in {range} {perms} {path}", p.name);
+                let whose = if (start..end).contains(&here) { " (this thread's stack)" } else { "" };
+                eprintln!("found {} in {range} {perms} {path}{whose}", p.name);
                 if !found.contains(&p.name) {
                     found.push(p.name);
                 }
@@ -163,6 +172,7 @@ fn key_is_gone_after_lock_with_real_kdf() {
 }
 
 fn run(kdf: KdfParams) {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let paths = Paths::new(tmp.path().join("v"));
     let mut password = generator::generate_passphrase(&PassphraseSpec {
