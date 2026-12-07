@@ -144,6 +144,11 @@ jobs:
         shell: bash
         run: cargo build --release --locked --target "${{ matrix.target }}" -p sandiq-cli -p sandiq-bridge --bin sandiq --bin sandiq-native-host
 
+      - name: Command line tools work
+        if: matrix.test
+        shell: bash
+        run: scripts/release/smoke-cli.sh "target/${{ matrix.target }}/release/sandiq"
+
       - name: Collect
         shell: bash
         run: scripts/release/collect.sh "${{ matrix.target }}" "${{ matrix.id }}" dist
@@ -151,6 +156,54 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sandiq-${{ matrix.id }}
+          path: dist/*
+          if-no-files-found: error
+
+  cli-static:
+    # The command line tool as one static file (musl): servers, Docker images
+    # (Alpine, distroless, scratch), older Linux, the GitHub Action (docs/servers.md).
+    name: CLI · Linux static ${{ matrix.arch }}
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, os: ubuntu-22.04, target: x86_64-unknown-linux-musl }
+          - { arch: arm64, os: ubuntu-22.04-arm, target: aarch64-unknown-linux-musl }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust ${{ env.RUST_VERSION }} and musl
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target "${{ matrix.target }}"
+          rustup default "$RUST_VERSION"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Build
+        env:
+          TARGET: ${{ matrix.target }}
+          # a smaller file for Docker images
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: |
+          export "CC_${TARGET//-/_}=musl-gcc"
+          cargo build --release --locked --target "$TARGET" -p sandiq-cli --bin sandiq
+          file "target/$TARGET/release/sandiq" | tee /dev/stderr | grep -q static
+      - name: Check
+        run: scripts/release/smoke-cli.sh "target/${{ matrix.target }}/release/sandiq"
+      - name: Collect
+        run: |
+          version="$(sed -n 's/^ *"version": "\([^"]*\)".*/\1/p' app/src-tauri/tauri.conf.json | head -1)"
+          name="sandiq-cli_${version}_linux-${{ matrix.arch }}-musl"
+          mkdir -p "stage/$name" dist
+          cp "target/${{ matrix.target }}/release/sandiq" LICENSE NOTICE.md README.md "stage/$name/"
+          tar -czf "dist/$name.tar.gz" -C stage "$name"
+          ls -la dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandiq-cli-static-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
 
@@ -230,7 +283,7 @@ jobs:
   release:
     name: Publish release
     if: needs.plan.outputs.tag != ''
-    needs: [plan, build, extension, update]
+    needs: [plan, build, cli-static, extension, update]
     runs-on: ubuntu-22.04
     permissions:
       contents: write # create the release

@@ -16,8 +16,12 @@ use keepass::{db::EntryId, Database};
 use serde::Serialize;
 use serde_json::Value;
 
+use zeroize::Zeroizing;
+
 use crate::error::{Error, Result};
+use crate::key::MasterKey;
 use crate::model::{self, CustomField, EntryData};
+use crate::store::{self, KdfParams};
 
 pub const PROJECTS_GROUP: &str = "Проекты";
 pub const ENV_TAG: &str = "env";
@@ -498,6 +502,77 @@ fn dotenv_quote(v: &str) -> String {
     s
 }
 
+// ------------------------------------------------------------------ sealed files (servers, CI)
+//
+// A server gets neither the master password nor the whole database: it gets
+// one environment in a small KDBX 4 file of its own, opened by a random
+// 256-bit key (KeePassXC opens it too, with the key as the password). The key
+// is kept in the environment's entry, so sealing again keeps the same key and
+// the server's secret stays valid; the file itself may live in the project's
+// git repository.
+
+/// The field of an environment entry that keeps its server key.
+pub const SERVER_KEY_FIELD: &str = "Ключ для серверов";
+const SERVER_KEY_PREFIX: &str = "sandiq_";
+
+/// A new server key: `sandiq_` and 256 random bits in base32.
+pub fn new_server_key() -> Zeroizing<String> {
+    let mut bytes = Zeroizing::new([0u8; 32]);
+    getrandom::fill(&mut bytes[..]).expect("OS random number generator");
+    let encoded = Zeroizing::new(base32::encode(base32::Alphabet::Rfc4648Lower { padding: false }, &bytes[..]));
+    Zeroizing::new(format!("{SERVER_KEY_PREFIX}{}", encoded.as_str()))
+}
+
+/// The server key of an environment, if it has one.
+pub fn server_key(db: &Database, r: &EnvRef) -> Option<Zeroizing<String>> {
+    let id = find(db, r)?;
+    let e = db.entry(id)?;
+    let v = e.get(SERVER_KEY_FIELD)?.trim();
+    (!v.is_empty()).then(|| Zeroizing::new(v.to_string()))
+}
+
+/// Stores the server key of an environment (the previous one goes to history).
+pub fn set_server_key(db: &mut Database, r: &EnvRef, key: &str) -> Result<()> {
+    let id = find(db, r).ok_or_else(|| Error::NotFound(format!("окружение {r}")))?;
+    let mut data = model::read_entry(&db.entry(id).expect("found"));
+    data.fields.retain(|f| f.name != SERVER_KEY_FIELD);
+    data.fields.push(CustomField {
+        name: SERVER_KEY_FIELD.to_string(),
+        value: key.to_string(),
+        protected: true,
+    });
+    model::update_entry(db, id, &data)?;
+    Ok(())
+}
+
+/// A sealed file with the variables of `r`, opened by `key`.
+pub fn seal(r: &EnvRef, vars: &[(String, String)], key: &str) -> Result<Vec<u8>> {
+    let mut db = Database::with_config(store::new_database_config(KdfParams::default()));
+    db.meta.database_name = Some(format!("Sandiq: {r}"));
+    set(&mut db, r, vars, Mode::Replace)?;
+    store::encrypt(&mut db, &MasterKey::from_password(key.trim()))
+}
+
+/// The environments of a sealed file and their variables, merged in order
+/// (a file normally has one).
+pub fn open_sealed(bytes: &[u8], key: &str) -> Result<(Vec<String>, BTreeMap<String, String>)> {
+    let db = store::decrypt(bytes, &MasterKey::from_password(key.trim())).map_err(|e| match e {
+        Error::WrongKeyOrCorrupt => Error::Invalid("ключ не подходит к этому файлу (или файл повреждён)".into()),
+        e => e,
+    })?;
+    let mut names = Vec::new();
+    let mut vars = BTreeMap::new();
+    for env in list(&db) {
+        names.push(format!("{}/{}", env.project, env.env));
+        let id = model::parse_entry_id(&env.id).expect("own id");
+        vars.extend(vars_of(&db, id)?);
+    }
+    if names.is_empty() {
+        return Err(Error::NotFound("окружение в этом файле".into()));
+    }
+    Ok((names, vars))
+}
+
 // ------------------------------------------------------------------ JSON (HashiCorp Vault)
 
 /// Variables from JSON: the output of `vault kv get -format=json` (KV v1 and
@@ -539,6 +614,39 @@ mod tests {
 
     fn kv(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn sealed_files() {
+        KdfParams::insecure_for_tests();
+        let key = new_server_key();
+        assert!(key.starts_with("sandiq_") && key.len() == 7 + 52, "{}", key.as_str());
+        assert_ne!(key.as_str(), new_server_key().as_str());
+
+        let r = EnvRef::parse("shop/production").unwrap();
+        let vars = kv(&[("DB_URL", "postgres://p"), ("URL", "https://shop"), ("MULTI", "a\nb")]);
+        let bytes = seal(&r, &vars, &key).unwrap();
+        let (names, got) = open_sealed(&bytes, &format!("  {}\n", key.as_str())).unwrap();
+        assert_eq!(names, vec!["shop/production"]);
+        assert_eq!(got.into_iter().collect::<Vec<_>>(), {
+            let mut v = vars.clone();
+            v.sort();
+            v
+        });
+        let e = open_sealed(&bytes, &new_server_key()).unwrap_err().to_string();
+        assert!(e.contains("ключ не подходит"), "{e}");
+
+        // the key lives in the environment's entry, apart from the variables
+        let mut db = Database::with_config(store::new_database_config(KdfParams::insecure_for_tests()));
+        set(&mut db, &r, &vars, Mode::Merge).unwrap();
+        assert!(server_key(&db, &r).is_none());
+        set_server_key(&mut db, &r, &key).unwrap();
+        assert_eq!(server_key(&db, &r).unwrap().as_str(), key.as_str());
+        assert_eq!(super::vars(&db, &r).unwrap().len(), 3);
+        let c = set(&mut db, &r, &kv(&[("A", "1")]), Mode::Replace).unwrap();
+        assert_eq!(c.removed.len(), 3);
+        assert_eq!(server_key(&db, &r).unwrap().as_str(), key.as_str());
+        assert!(set_server_key(&mut db, &EnvRef::parse("x/y").unwrap(), "k").is_err());
     }
 
     #[test]

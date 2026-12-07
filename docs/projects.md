@@ -52,7 +52,10 @@ sandiq env import .env myapp/dev --dry-run   показать, что измен
 sandiq env export myapp/dev [-f dotenv|shell|json|docker|github] [-o файл]
 sandiq env link myapp/dev               окружение по умолчанию для этой папки
 sandiq env rm myapp/staging             в корзину
+sandiq env seal myapp/production        файл для сервера или CI со своим ключом (docs/servers.md)
+sandiq env key myapp/production [-c]    этот ключ
 sandiq run [окружение…] -- команда      запустить команду с переменными
+sandiq run --file файл.kdbx -- команда  то же на сервере: из запечатанного файла, ключ в SANDIQ_KEY
 ```
 
 В папке с `.sandiq.toml` (или в любой вложенной) окружение можно не указывать:
@@ -152,10 +155,16 @@ sandiq status                   сколько ещё будет открыта
 
 ## Серверы и CI
 
-Класть на сервер или в CI мастер-пароль от личной базы не стоит. Отдельная база проекта
-со своим ключом для серверов, GitHub Actions, Docker и Kubernetes — следующий шаг. Пока
-можно выгрузить окружение и передать его привычным способом: `sandiq env export
-myapp/production -f github` — в секреты репозитория, `-f docker` — в `--env-file` на сервере.
+Мастер-пароль и база на сервер не попадают: `sandiq env seal myapp/production` делает
+отдельный зашифрованный файл с одним окружением и его собственным ключом. Файл можно
+хранить в git проекта, ключ — в секретах CI или на сервере:
+
+```bash
+SANDIQ_KEY=sandiq_… sandiq run --file myapp-production.kdbx -- ./server
+```
+
+GitHub Actions (готовое действие), Docker и Compose, Kubernetes, systemd, другие CI —
+[docs/servers.md](servers.md).
 
 ## Ограничения
 

@@ -250,6 +250,21 @@ sandiq env import vault:secret/myapp/ myapp
 `sandiq run -- npm start`. Выгрузка для shell, Docker, GitHub Actions, несколько окружений
 сразу, сравнение с `.env` и Vault — [docs/projects.md](docs/projects.md).
 
+**На серверы и в CI** не нужно отдавать ни мастер-пароль, ни базу: `sandiq env seal
+myapp/production` делает отдельный зашифрованный файл с одним окружением и его собственным
+ключом. Файл лежит в git проекта, ключ — в секретах CI:
+
+```yaml
+- uses: doossee/sandiq@v0.5.0
+  with:
+    file: deploy/myapp-production.kdbx
+    key: ${{ secrets.SANDIQ_KEY }}
+```
+
+На сервере — `SANDIQ_KEY=… sandiq run --file myapp-production.kdbx -- ./server`; для Linux есть
+статическая сборка в один файл. Docker, Compose, Kubernetes, systemd —
+[docs/servers.md](docs/servers.md).
+
 ## CLI
 
 ```text
@@ -271,9 +286,10 @@ sandiq sync / sandiq status       синхронизация и её состо�
 sandiq backup /Volumes/USB       копия с проверкой, что она открывается
 sandiq import export.csv [--dry-run] [--group G] [--remove]
                                  перенести пароли из другой программы (docs/import.md)
-sandiq env [show|set|unset|import|export|link|rm]
+sandiq env [show|set|unset|import|export|link|seal|key|rm]
                                  переменные окружения проектов (docs/projects.md)
 sandiq run myapp/dev -- npm start   команда с этими переменными
+sandiq run --file app.kdbx -- ./server   на сервере, ключ в SANDIQ_KEY (docs/servers.md)
 sandiq unlock / sandiq lock      открыть базу заранее / закрыть сразу
 sandiq passwd                    сменить мастер-пароль
 ```
@@ -453,7 +469,8 @@ app/                  приложение: src-tauri (Rust), src (Svelte 5 + Ty
 extension/            расширение Chrome / Edge (Manifest V3)
 third_party/keepass   keepass-rs 0.17.0 + правки Sandiq
 design/               визуальная система и прототипы интерфейса
-docs/                 протокол расширения, снимки экранов
+docs/                 протокол расширения, импорт, секреты проектов и серверов, снимки экранов
+action.yml            GitHub Action: переменные запечатанного окружения для шагов job (docs/servers.md)
 ```
 
 Данные на Mac: `~/Library/Application Support/Sandiq/` (`repo/vault.kdbx`, `config.toml`,

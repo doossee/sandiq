@@ -616,3 +616,84 @@ fn unlock_keeps_the_vault_open() {
     text(&out);
     assert!(!plain(&["env"]).status.success());
 }
+
+/// A server gets one environment in a file of its own and a key — not the
+/// master password, not the database.
+#[test]
+fn sealed_environment_for_servers() {
+    let env = Env::new();
+    let home = env.home("dev");
+    ok(&home, &["init"]);
+    ok(&home, &["env", "set", "shop/common", "LOG=info", "PORT=80"]);
+    ok(&home, &["env", "set", "shop/production", "DB_URL=postgres://prod", "PORT=8080"]);
+    let dir = env.tmp.path().join("deploy");
+    std::fs::create_dir(&dir).unwrap();
+
+    let out = text(&vault_in(&home, &dir, &["env", "seal", "shop/common", "shop/production"], &format!("{PW}\n")));
+    assert!(out.contains("shop-production.kdbx: 3 переменные"), "{out}");
+    assert!(out.contains("sandiq env key shop/production"), "{out}");
+    let file = dir.join("shop-production.kdbx");
+    let key = ok(&home, &["env", "key", "shop/production"]).trim().to_string();
+    assert!(key.starts_with("sandiq_"), "{key}");
+    // sealing again keeps the key
+    let out = text(&vault_in(&home, &dir, &["env", "seal", "shop/common", "shop/production"], &format!("{PW}\n")));
+    assert!(out.contains("Ключ прежний"), "{out}");
+    assert_eq!(ok(&home, &["env", "key", "shop/production"]).trim(), key);
+    // the key is not a variable
+    assert!(!ok(&home, &["env", "export", "shop/production"]).contains("sandiq_"));
+
+    // the server: no data folder, no master password
+    let server = |envs: &[(&str, &str)], args: &[&str]| -> Output {
+        let mut cmd = Command::cargo_bin("sandiq").unwrap();
+        cmd.current_dir(&dir).env_clear().env("PATH", std::env::var_os("PATH").unwrap());
+        for (k, v) in envs {
+            cmd.env(k, v);
+        }
+        cmd.args(args).stdin(Stdio::null()).output().unwrap()
+    };
+    let f = file.to_str().unwrap();
+    let out = server(&[("SANDIQ_KEY", &key)], &["env", "export", "--file", f]);
+    assert_eq!(text(&out), "DB_URL=postgres://prod\nLOG=info\nPORT=8080\n");
+    #[cfg(unix)]
+    {
+        let out = server(
+            &[("SANDIQ_KEY", &key), ("SANDIQ_FILE", f)],
+            &["run", "--", "sh", "-c", "echo \"$DB_URL|$PORT|${SANDIQ_KEY:-no key}\""],
+        );
+        assert_eq!(text(&out), "postgres://prod|8080|no key\n");
+    }
+    let key_file = dir.join("key");
+    std::fs::write(&key_file, format!("{key}\n")).unwrap();
+    let out = server(&[("SANDIQ_KEY_FILE", key_file.to_str().unwrap())], &["env", "show", "--file", f, "--reveal"]);
+    assert!(text(&out).contains("DB_URL=postgres://prod"));
+
+    // GitHub Actions: masks in the log, variables appended to $GITHUB_ENV
+    let gh = dir.join("github_env");
+    std::fs::write(&gh, "EARLIER=1\n").unwrap();
+    let out = server(&[("SANDIQ_KEY", &key)], &["env", "export", "--file", f, "-f", "github", "-o", gh.to_str().unwrap()]);
+    let log = text(&out);
+    assert!(log.contains("::add-mask::postgres://prod") && log.contains("::add-mask::8080"), "{log}");
+    assert!(!log.contains("DB_URL"), "{log}");
+    assert_eq!(std::fs::read_to_string(&gh).unwrap(), "EARLIER=1\nDB_URL=postgres://prod\nLOG=info\nPORT=8080\n");
+
+    let out = server(&[("SANDIQ_KEY", "sandiq_wrong")], &["env", "export", "--file", f]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("ключ не подходит"));
+    let out = server(&[], &["env", "export", "--file", f]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("SANDIQ_KEY"));
+
+    // a new key: the old one no longer opens the new file
+    let out = text(&vault_in(&home, &dir, &["env", "seal", "shop/production", "--new-key", "-o", "p.kdbx"], &format!("{PW}\n")));
+    assert!(out.contains("Ключ сменён"), "{out}");
+    let p = dir.join("p.kdbx");
+    assert!(!server(&[("SANDIQ_KEY", &key)], &["env", "export", "--file", p.to_str().unwrap()]).status.success());
+    let new_key = ok(&home, &["env", "key", "shop/production"]).trim().to_string();
+    assert_ne!(new_key, key);
+    let out = server(&[("SANDIQ_KEY", &new_key)], &["env", "export", "--file", p.to_str().unwrap()]);
+    assert_eq!(text(&out), "DB_URL=postgres://prod\nPORT=8080\n");
+
+    // KeePassXC opens it with the key as the password
+    if keepassxc().is_some() {
+        let v = kpxc(&["show", "-s", "-a", "DB_URL", p.to_str().unwrap(), "Проекты/shop/production"], &format!("{new_key}\n"));
+        assert_eq!(v.trim(), "postgres://prod");
+    }
+}

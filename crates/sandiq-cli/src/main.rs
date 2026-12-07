@@ -228,6 +228,10 @@ enum Command {
         /// Окружения; если их несколько, следующее дополняет предыдущее
         #[arg(value_name = "ОКРУЖЕНИЕ")]
         envs: Vec<String>,
+        /// Запечатанный файл (sandiq env seal) вместо базы; ключ — в SANDIQ_KEY.
+        /// Можно задать и переменной SANDIQ_FILE
+        #[arg(long, value_name = "ФАЙЛ", conflicts_with = "envs")]
+        file: Option<PathBuf>,
         /// Команда и её аргументы — после --
         #[arg(last = true, value_name = "КОМАНДА")]
         command: Vec<String>,
@@ -491,8 +495,24 @@ fn remote_from(repo: &str) -> Result<RemoteConfig> {
     Ok(RemoteConfig::parse(repo)?)
 }
 
+/// Reads only a sealed file: a server needs no data folder of its own.
+fn sealed_only(command: &Command) -> bool {
+    let named = |file: &Option<PathBuf>| file.is_some() || std::env::var_os(env::SEALED_FILE_VAR).is_some_and(|f| !f.is_empty());
+    match command {
+        Command::Run { file, .. } => named(file),
+        Command::Env {
+            command: Some(env::EnvCommand::Show { file, .. } | env::EnvCommand::Export { file, .. }),
+        } => named(file),
+        _ => false,
+    }
+}
+
 fn run(cli: Cli) -> Result<()> {
-    let paths = Paths::from_env()?;
+    let paths = match Paths::from_env() {
+        Ok(p) => p,
+        Err(_) if sealed_only(&cli.command) => Paths::new(""),
+        Err(e) => return Err(e.into()),
+    };
     let mut ctx = Ctx {
         password_stdin: cli.password_stdin,
         stdin_used: false,
@@ -528,7 +548,7 @@ fn run(cli: Cli) -> Result<()> {
             let vault = ctx.unlock(&paths)?;
             let id = resolve(&vault, &query)?;
             let value = field_value(&vault, id, &field)?;
-            output_secret(&vault, &value, copy, &field)
+            output_secret(vault.settings(), &value, copy, &field)
         }
         Command::Show { query, reveal, json } => {
             let vault = ctx.unlock(&paths)?;
@@ -700,7 +720,7 @@ fn run(cli: Cli) -> Result<()> {
             let vault = ctx.unlock(&paths)?;
             let id = resolve(&vault, &query)?;
             let value = field_value(&vault, id, "totp")?;
-            output_secret(&vault, &value, copy, "totp")
+            output_secret(vault.settings(), &value, copy, "totp")
         }
         Command::Sync => {
             let mut vault = ctx.unlock(&paths)?;
@@ -780,7 +800,7 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Env { command } => env::run_env(&mut ctx, &paths, command),
-        Command::Run { envs, command } => env::run_command(&mut ctx, &paths, &envs, &command),
+        Command::Run { envs, file, command } => env::run_command(&mut ctx, &paths, &envs, file, &command),
         Command::Unlock { minutes } => {
             let key = match ctx.agent_key(&paths) {
                 Some(k) => k,
@@ -1238,9 +1258,9 @@ fn field_value(vault: &Vault, id: EntryId, field: &str) -> Result<Zeroizing<Stri
     Ok(Zeroizing::new(v))
 }
 
-fn output_secret(vault: &Vault, value: &str, copy: bool, field: &str) -> Result<()> {
+pub(crate) fn output_secret(settings: &Settings, value: &str, copy: bool, field: &str) -> Result<()> {
     if copy {
-        let secs = vault.settings().clipboard_seconds;
+        let secs = settings.clipboard_seconds;
         clipboard::copy_with_timeout(value, secs)?;
         eprintln!("Скопировано ({field}); буфер очистится через {secs} с.");
     } else {

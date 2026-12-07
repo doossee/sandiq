@@ -1,0 +1,41 @@
+# GitHub Action: the variables of a sealed Sandiq environment (sandiq env seal)
+# for the next steps of the job, hidden in its log. docs/servers.md
+#
+#   - uses: doossee/sandiq@v0.5.0
+#     with:
+#       file: deploy/myapp-production.kdbx
+#       key: ${{ secrets.SANDIQ_KEY }}
+name: Sandiq secrets
+description: Environment variables from a sealed Sandiq file (KeePass KDBX 4), masked in the log
+branding:
+  icon: lock
+  color: purple
+inputs:
+  file:
+    description: The sealed file (sandiq env seal), a path in the repository
+    required: true
+  key:
+    description: Its key (sandiq env key) from the repository secrets, e.g. secrets.SANDIQ_KEY
+    required: true
+  version:
+    description: The sandiq release to use; by default the version of this action, or the latest release
+    required: false
+    default: ""
+outputs:
+  bin:
+    description: Path to the installed sandiq
+    value: ${{ steps.install.outputs.bin }}
+runs:
+  using: composite
+  steps:
+    - id: install
+      shell: bash
+      env:
+        SANDIQ_VERSION: ${{ inputs.version }}
+      run: '"$GITHUB_ACTION_PATH/scripts/action/install.sh"'
+    - shell: bash
+      env:
+        SANDIQ_KEY: ${{ inputs.key }}
+        SANDIQ_ACTION_FILE: ${{ inputs.file }}
+        SANDIQ_BIN: ${{ steps.install.outputs.bin }}
+      run: '"$SANDIQ_BIN" env export --file "$SANDIQ_ACTION_FILE" -f github -o "$GITHUB_ENV"'
