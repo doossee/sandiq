@@ -1,11 +1,11 @@
 // Context menus: the native macOS menu in the app; in the browser preview (no
 // native menus) the same items are drawn by ContextMenu.svelte.
-import { Menu, MenuItem, PredefinedMenuItem } from "@tauri-apps/api/menu";
+import { CheckMenuItem, Menu, MenuItem, PredefinedMenuItem } from "@tauri-apps/api/menu";
 import { LogicalPosition } from "@tauri-apps/api/dpi";
 
 export type MenuEntry =
   | { separator: true }
-  | { text: string; keys?: string; accelerator?: string; danger?: boolean; enabled?: boolean; action: () => void };
+  | { text: string; keys?: string; accelerator?: string; danger?: boolean; enabled?: boolean; checked?: boolean; action: () => void };
 
 export const htmlMenu = $state<{ open: boolean; x: number; y: number; items: MenuEntry[]; returnFocus: HTMLElement | null }>({
   open: false,
@@ -28,7 +28,9 @@ export async function showMenu(x: number, y: number, items: MenuEntry[]): Promis
         items.map((i) =>
           "separator" in i
             ? PredefinedMenuItem.new({ item: "Separator" })
-            : MenuItem.new({ text: i.text, enabled: i.enabled ?? true, accelerator: i.accelerator, action: () => i.action() }),
+            : i.checked !== undefined
+              ? CheckMenuItem.new({ text: i.text, checked: i.checked, enabled: i.enabled ?? true, action: () => i.action() })
+              : MenuItem.new({ text: i.text, enabled: i.enabled ?? true, accelerator: i.accelerator, action: () => i.action() }),
         ),
       );
       const menu = await Menu.new({ items: built });

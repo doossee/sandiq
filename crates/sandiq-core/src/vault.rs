@@ -255,9 +255,11 @@ impl Vault {
             Some(b) => b,
             None => {
                 let _ = std::fs::remove_dir_all(&dir);
-                return Err(Error::NotFound(
-                    "в репозитории нет vault.kdbx — создайте базу командой init".into(),
-                ));
+                return Err(Error::NotFound(if remote.branch == "main" {
+                    "в репозитории нет vault.kdbx — создайте базу командой init".into()
+                } else {
+                    format!("в репозитории нет базы «{}» (ветки с vault.kdbx)", remote.branch)
+                }));
             }
         };
         let key = MasterKey::from_password(password);
@@ -382,6 +384,29 @@ impl Vault {
     /// Warnings collected since the last call (external changes, merges).
     pub fn take_warnings(&mut self) -> Vec<String> {
         std::mem::take(&mut self.warnings)
+    }
+
+    /// The vault's own name, kept in the file (KeePassXC shows it too): a vault
+    /// connected on another computer takes its name from here.
+    pub fn name_in_file(&self) -> Option<&str> {
+        self.db
+            .meta
+            .database_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty() && *n != "Sandiq")
+    }
+
+    /// Call [Vault::save] afterwards.
+    pub fn set_name_in_file(&mut self, name: &str) -> Result<()> {
+        if self.name_in_file() == Some(name) {
+            return Ok(());
+        }
+        self.modify(|db| {
+            db.meta.database_name = Some(name.to_string());
+            db.meta.database_name_changed = Some(keepass::db::Times::now());
+            Ok(())
+        })
     }
 
     /// Changes the in-memory database. Call [Vault::save] afterwards.

@@ -5,7 +5,7 @@ use std::{
     sync::{
         atomic::{AtomicU64, Ordering},
         mpsc::{self, Receiver, Sender},
-        Arc, Mutex, MutexGuard,
+        Arc, Mutex, MutexGuard, RwLock,
     },
     time::{Duration, Instant, SystemTime},
 };
@@ -16,6 +16,8 @@ use sha2::{Digest, Sha256};
 use sandiq_core::{
     config::{Paths, RemoteConfig, Settings, State},
     github::{self, TokenStore},
+    repo::Repo,
+    vaults::{self, Registry, VaultInfo, MAIN},
     keepass::db::EntryId,
     model::{self, EntryData, EntrySummary},
     search,
@@ -49,7 +51,10 @@ pub struct ClipboardGuard {
 }
 
 pub struct Core {
-    pub paths: Paths,
+    /// The data folder: vaults.toml, the browser bridge.
+    root: std::path::PathBuf,
+    /// The vault in use (sandiq_core::vaults) and its folder.
+    current: RwLock<(VaultInfo, Paths)>,
     vault: Mutex<Option<Vault>>,
     last_activity: Mutex<Instant>,
     /// Wall clock of the last activity and of the last tick: `Instant` stops while
@@ -84,9 +89,19 @@ fn digest(s: &str) -> [u8; 32] {
 }
 
 impl Core {
+    /// `paths`: the data folder; the vault in use is the registry's current one.
     pub fn new(paths: Paths, emit: Emit) -> Arc<Core> {
+        let current = match Registry::load(&paths.home) {
+            Ok(reg) => {
+                let info = reg.current().clone();
+                let p = reg.paths(&info.id);
+                (info, p)
+            }
+            Err(_) => (VaultInfo { id: MAIN.into(), name: vaults::MAIN_NAME.into() }, paths.clone()),
+        };
         Arc::new(Core {
-            paths,
+            root: paths.home,
+            current: RwLock::new(current),
             vault: Mutex::new(None),
             last_activity: Mutex::new(Instant::now()),
             last_activity_wall: Mutex::new(SystemTime::now()),
@@ -100,6 +115,15 @@ impl Core {
             sync_running: Mutex::new(()),
             lock_reason: Mutex::new(None),
         })
+    }
+
+    /// The folder of the vault in use.
+    pub fn paths(&self) -> Paths {
+        self.current.read().unwrap_or_else(|e| e.into_inner()).1.clone()
+    }
+
+    pub fn vault_info(&self) -> VaultInfo {
+        self.current.read().unwrap_or_else(|e| e.into_inner()).0.clone()
     }
 
     pub fn emit(&self, event: &str, payload: Value) {
@@ -142,7 +166,7 @@ impl Core {
         if let Some(v) = self.vault().as_ref() {
             return v.settings().clone();
         }
-        Settings::load(&self.paths).unwrap_or_default()
+        Settings::load(&self.paths()).unwrap_or_default()
     }
 
     // ------------------------------------------------------------ sync scheduling
@@ -197,11 +221,13 @@ impl Core {
         if settings.remote.is_none() {
             return Ok(SyncOutcome::NoRemote);
         }
+        // switching vaults waits for this run (it holds `sync_running`)
+        let paths = self.paths();
         self.with(|v| v.save().map(|_| ()))?;
         let auth = github::git_auth();
         let result = (|| -> Result<SyncOutcome, Error> {
             for _ in 0..5 {
-                match Vault::fetch(&self.paths, &settings, &auth) {
+                match Vault::fetch(&paths, &settings, &auth) {
                     Ok(_) => {}
                     Err(Error::Offline(_)) => {
                         return Ok(SyncOutcome::Offline {
@@ -221,7 +247,7 @@ impl Core {
                     return Ok(step.outcome);
                 }
                 let pending = self.with(|v| Ok(v.status().pending)).unwrap_or(0);
-                match Vault::push(&self.paths, &settings, &auth) {
+                match Vault::push(&paths, &settings, &auth) {
                     Ok(PushResult::Pushed) => {
                         return Ok(match step.outcome {
                             SyncOutcome::Merged { .. } => step.outcome,
@@ -235,7 +261,7 @@ impl Core {
             }
             Err(Error::Git("сервер всё время меняется, повторите позже".into()))
         })();
-        record_sync_result(&self.paths, &result);
+        record_sync_result(&paths, &result);
         let warnings = self
             .vault()
             .as_mut()
@@ -288,7 +314,7 @@ impl Core {
     // ------------------------------------------------------------ lock / unlock
 
     pub fn unlock_with_key(&self, key: MasterKey) -> Result<(), String> {
-        let vault = Vault::open(self.paths.clone(), key).map_err(err)?;
+        let vault = Vault::open(self.paths(), key).map_err(err)?;
         let warnings = {
             let mut v = vault;
             let w = v.take_warnings();
@@ -330,19 +356,24 @@ impl Core {
     }
 
     pub fn lock(&self, reason: &str) {
+        // already locked (sleep or screen lock arrive again and again): no
+        // event, or the window would reload its unlock screen each time
+        if self.close(reason) {
+            self.emit("vault://locked", json!({ "reason": reason }));
+        }
+    }
+
+    /// Locks without telling the UI; true if a vault was open.
+    fn close(&self, reason: &str) -> bool {
         let vault = self.vault().take();
         self.recent.lock().unwrap().clear();
         self.clear_clipboard_if_ours(true);
-        let Some(mut v) = vault else {
-            // already locked (sleep or screen lock arrive again and again):
-            // no event, or the window would reload its unlock screen each time
-            return;
-        };
+        let Some(mut v) = vault else { return false };
         *self.lock_reason.lock().unwrap() = Some(reason.to_string());
         let _ = v.save();
         drop(v);
         sandiq_core::wipe::scrub_stack();
-        self.emit("vault://locked", json!({ "reason": reason }));
+        true
     }
 
     /// Called periodically: locks after `autolock_minutes` without activity.
@@ -386,7 +417,12 @@ impl Core {
     // ------------------------------------------------------------ quick unlock (Touch ID)
 
     fn quick_unlock_file(&self) -> std::path::PathBuf {
-        self.paths.home.join("quick-unlock.json")
+        self.paths().home.join("quick-unlock.json")
+    }
+
+    /// The vault's own Touch ID item in the keychain.
+    fn keychain_account(&self) -> String {
+        vaults::keychain_account(&self.vault_info().id)
     }
 
     pub fn quick_unlock_state(&self) -> Option<QuickUnlockState> {
@@ -404,7 +440,7 @@ impl Core {
     }
 
     fn enable_quick_unlock_with(&self, key: &MasterKey) -> Result<(), String> {
-        let mode = sandiq_macos::store(&key.component_bytes()).map_err(err)?;
+        let mode = sandiq_macos::store(&self.keychain_account(), &key.component_bytes()).map_err(err)?;
         let state = QuickUnlockState {
             set_at: now_unix(),
             mode: match mode {
@@ -421,7 +457,7 @@ impl Core {
     /// "ask for the master password" window forever.
     pub fn set_quick_unlock(&self, enabled: bool, password: Option<&str>) -> Result<(), String> {
         if !enabled {
-            sandiq_macos::clear();
+            sandiq_macos::clear(&self.keychain_account());
             let _ = std::fs::remove_file(self.quick_unlock_file());
             return Ok(());
         }
@@ -454,7 +490,11 @@ impl Core {
         } else {
             sandiq_macos::QuickUnlockMode::TouchIdGate
         };
-        let bytes = sandiq_macos::load(mode, "открыть базу паролей").map_err(err)?;
+        let reason = match self.registry().map(|r| r.several()) {
+            Ok(true) => format!("открыть базу «{}»", self.vault_info().name),
+            _ => "открыть базу паролей".to_string(),
+        };
+        let bytes = sandiq_macos::load(&self.keychain_account(), mode, &reason).map_err(err)?;
         let key = MasterKey::from_component(&bytes).ok_or("повреждённый ключ")?;
         drop(bytes);
         self.unlock_with_key(key)
@@ -627,9 +667,9 @@ impl Core {
     }
 
     pub fn create(&self, password: &str, repo: Option<&str>, kdf: KdfParams) -> Result<(), String> {
-        let mut settings = Settings::load(&self.paths).unwrap_or_default();
+        let mut settings = Settings::load(&self.paths()).unwrap_or_default();
         settings.remote = repo.filter(|r| !r.trim().is_empty()).map(remote_from).transpose()?;
-        let vault = Vault::create(self.paths.clone(), settings, password, kdf).map_err(err)?;
+        let vault = Vault::create(self.paths(), settings, password, kdf).map_err(err)?;
         *self.vault() = Some(vault);
         self.touch();
         self.emit("vault://unlocked", json!({}));
@@ -638,17 +678,232 @@ impl Core {
     }
 
     pub fn clone_remote_vault(&self, repo: &str, password: &str) -> Result<(), String> {
-        let mut settings = Settings::load(&self.paths).unwrap_or_default();
+        let mut settings = Settings::load(&self.paths()).unwrap_or_default();
         let remote = remote_from(repo)?;
         if let Some(slug) = remote.github_slug() {
             let token = TokenStore::load().ok_or("Сначала подключите GitHub")?;
             github::check_repo(&token, &slug).map_err(err)?;
         }
         settings.remote = Some(remote);
-        let vault = Vault::clone_remote(self.paths.clone(), settings, &github::git_auth(), password).map_err(err)?;
+        let vault = Vault::clone_remote(self.paths(), settings, &github::git_auth(), password).map_err(err)?;
         *self.vault() = Some(vault);
         self.touch();
         self.emit("vault://unlocked", json!({}));
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ several vaults
+
+    fn registry(&self) -> Result<Registry, String> {
+        Registry::load(&self.root).map_err(err)
+    }
+
+    pub fn several_vaults(&self) -> bool {
+        self.registry().is_ok_and(|r| r.several())
+    }
+
+    /// The vaults on this computer, for the switcher and Settings.
+    pub fn vaults_json(&self) -> Value {
+        let current = self.vault_info().id;
+        let Ok(reg) = self.registry() else {
+            let info = self.vault_info();
+            return json!({ "current": current, "vaults": [{ "id": info.id, "name": info.name, "initialized": true }] });
+        };
+        let list: Vec<Value> = reg
+            .list()
+            .iter()
+            .map(|v| {
+                let paths = reg.paths(&v.id);
+                let settings = Settings::load(&paths).unwrap_or_default();
+                let remote = settings.remote.as_ref();
+                // changes only on this computer: removing the vault would lose them
+                let pending = remote
+                    .and_then(|r| Repo::open(&paths.repo_dir(), &r.branch).ok())
+                    .map(|r| r.pending_commits())
+                    .unwrap_or(0);
+                json!({
+                    "id": v.id,
+                    "name": v.name,
+                    "initialized": paths.is_initialized(),
+                    "touch_id": paths.home.join("quick-unlock.json").exists(),
+                    "repo": remote.map(|r| r.github_slug().unwrap_or_else(|| r.url.clone())),
+                    "branch": remote.map(|r| r.branch.clone()),
+                    "only_here": paths.is_initialized() && (remote.is_none() || pending > 0),
+                })
+            })
+            .collect();
+        json!({ "current": current, "vaults": list })
+    }
+
+    /// Shows another vault: the one in use is locked first.
+    pub fn switch_vault(&self, id: &str) -> Result<(), String> {
+        let mut reg = self.registry()?;
+        let info = reg.find(id).map_err(err)?.clone();
+        if info.id == self.vault_info().id {
+            return Ok(());
+        }
+        {
+            let _running = self.sync_running.lock().unwrap();
+            self.close("switch");
+            reg.set_current(&info.id).map_err(err)?;
+            reg.save().map_err(err)?;
+            *self.current.write().unwrap() = (info.clone(), reg.paths(&info.id));
+            *self.lock_reason.lock().unwrap() = None;
+        }
+        // an expired Touch ID key of that vault goes now, not at the next try
+        if self.quick_unlock_state().is_some() && !self.quick_unlock_usable() {
+            let _ = self.set_quick_unlock(false, None);
+        }
+        self.emit("vault://switched", json!({ "id": info.id, "name": info.name }));
+        Ok(())
+    }
+
+    /// A vault made or connected just now becomes the one in use, unlocked.
+    fn open_added(&self, mut reg: Registry, info: VaultInfo, vault: Vault) -> Result<(), String> {
+        {
+            let _running = self.sync_running.lock().unwrap();
+            self.close("switch");
+            reg.set_current(&info.id).map_err(err)?;
+            reg.save().map_err(err)?;
+            *self.current.write().unwrap() = (info.clone(), reg.paths(&info.id));
+            *self.lock_reason.lock().unwrap() = None;
+            *self.vault() = Some(vault);
+        }
+        self.touch();
+        self.emit("vault://switched", json!({ "id": info.id, "name": info.name }));
+        self.signal(SyncSignal::Now);
+        Ok(())
+    }
+
+    /// "Add a vault → New": its own file and master password. By default it
+    /// syncs through the current vault's repository, in a branch of its own;
+    /// `repo` names another repository (one shared with a team), `local` none.
+    pub fn create_vault(&self, name: &str, password: &str, repo: Option<&str>, local: bool, kdf: KdfParams) -> Result<VaultInfo, String> {
+        sandiq_core::generator::check_master_password(password).map_err(err)?;
+        let base = self.settings();
+        let explicit = repo.filter(|r| !r.trim().is_empty()).map(remote_from).transpose()?;
+        let mut reg = self.registry()?;
+        let info = reg.add(name, None).map_err(err)?;
+        let remote = match explicit {
+            _ if local => None,
+            Some(r) if base.remote.as_ref().is_none_or(|b| b.url != r.url) => Some(r),
+            _ => vaults::default_remote(&base, &info.id),
+        };
+        if let Some(slug) = remote.as_ref().and_then(|r| r.github_slug()) {
+            let checked = match TokenStore::load() {
+                None => Err("Сначала подключите GitHub (Настройки → Синхронизация)".to_string()),
+                Some(t) => github::check_repo(&t, &slug).map(|_| ()).map_err(err),
+            };
+            if let Err(e) = checked {
+                let _ = reg.remove(&info.id);
+                return Err(e);
+            }
+        }
+        let made = Vault::create(reg.paths(&info.id), vaults::settings_for_new(&base, remote), password, kdf).and_then(|mut v| {
+            v.set_name_in_file(&info.name)?;
+            v.save()?;
+            Ok(v)
+        });
+        match made {
+            Ok(vault) => {
+                self.open_added(reg, info.clone(), vault)?;
+                Ok(info)
+            }
+            Err(e) => {
+                let _ = reg.remove(&info.id);
+                Err(err(e))
+            }
+        }
+    }
+
+    fn repo_url(&self, repo: Option<&str>) -> Result<String, String> {
+        match repo.filter(|r| !r.trim().is_empty()) {
+            Some(r) => Ok(remote_from(r)?.url),
+            None => self.settings().remote.map(|r| r.url).ok_or_else(|| "Укажите репозиторий".to_string()),
+        }
+    }
+
+    /// "Add a vault → From another computer": the vaults in a repository.
+    pub fn remote_vaults(&self, repo: Option<&str>) -> Result<Value, String> {
+        let url = self.repo_url(repo)?;
+        let names = vaults::remote_vaults(&url).map_err(err)?;
+        let reg = self.registry()?;
+        let list: Vec<Value> = names
+            .iter()
+            .map(|b| {
+                let here = reg.list().iter().find(|v| connected_to(&reg, v, &url, b));
+                json!({ "id": b, "connected": here.map(|v| v.name.clone()) })
+            })
+            .collect();
+        let shown = RemoteConfig { url: url.clone(), branch: MAIN.into() }.github_slug().unwrap_or(url);
+        Ok(json!({ "repo": shown, "vaults": list }))
+    }
+
+    /// Connects a vault created on another computer (a branch of `repo`).
+    pub fn connect_vault(&self, repo: Option<&str>, branch: &str, password: &str) -> Result<VaultInfo, String> {
+        let url = self.repo_url(repo)?;
+        if !vaults::valid_id(branch) {
+            return Err("Неверное имя базы".into());
+        }
+        let remote = RemoteConfig { url: url.clone(), branch: branch.to_string() };
+        if let Some(slug) = remote.github_slug() {
+            let token = TokenStore::load().ok_or("Сначала подключите GitHub (Настройки → Синхронизация)")?;
+            github::check_repo(&token, &slug).map_err(err)?;
+        }
+        let mut reg = self.registry()?;
+        if let Some(v) = reg.list().iter().find(|v| connected_to(&reg, v, &url, branch)) {
+            return Err(format!("Эта база уже подключена: «{}»", v.name));
+        }
+        let local_id = (branch != MAIN && reg.get(branch).is_none()).then_some(branch);
+        let info = reg.add(branch, local_id).map_err(err)?;
+        let settings = vaults::settings_for_new(&self.settings(), Some(remote));
+        let vault = match Vault::clone_remote(reg.paths(&info.id), settings, &github::git_auth(), password) {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = reg.remove(&info.id);
+                return Err(err(e));
+            }
+        };
+        if let Some(n) = vault.name_in_file() {
+            let _ = reg.rename(&info.id, n);
+        }
+        let info = reg.get(&info.id).cloned().unwrap_or(info);
+        self.open_added(reg, info.clone(), vault)?;
+        Ok(info)
+    }
+
+    pub fn rename_vault(&self, id: &str, name: &str) -> Result<(), String> {
+        let mut reg = self.registry()?;
+        let target = reg.find(id).map_err(err)?.id.clone();
+        reg.rename(&target, name).map_err(err)?;
+        reg.save().map_err(err)?;
+        let info = reg.get(&target).cloned().expect("renamed");
+        if info.id == self.vault_info().id {
+            self.current.write().unwrap().0 = info.clone();
+            // the name in the file too: other computers show it
+            if self.is_unlocked() {
+                let _ = self.change(|v| v.set_name_in_file(&info.name));
+            }
+        }
+        self.emit("vault://vaults", json!({}));
+        Ok(())
+    }
+
+    /// Forgets a vault on this computer; its copy on GitHub stays.
+    pub fn remove_vault(&self, id: &str) -> Result<(), String> {
+        let mut reg = self.registry()?;
+        let info = reg.find(id).map_err(err)?.clone();
+        if info.id == MAIN {
+            return Err("Основную базу убрать нельзя — только переименовать".into());
+        }
+        if info.id == self.vault_info().id {
+            self.switch_vault(MAIN)?;
+            reg = self.registry()?;
+        }
+        sandiq_macos::clear(&vaults::keychain_account(&info.id));
+        reg.remove(&info.id).map_err(err)?;
+        reg.save().map_err(err)?;
+        self.emit("vault://vaults", json!({}));
         Ok(())
     }
 
@@ -676,8 +931,16 @@ impl Core {
     }
 
     pub fn state(&self) -> State {
-        State::load(&self.paths)
+        State::load(&self.paths())
     }
+}
+
+/// Is `v` the vault in branch `branch` of the repository `url`?
+fn connected_to(reg: &Registry, v: &VaultInfo, url: &str, branch: &str) -> bool {
+    Settings::load(&reg.paths(&v.id))
+        .ok()
+        .and_then(|s| s.remote)
+        .is_some_and(|r| r.url == url && r.branch == branch)
 }
 
 pub fn parse(id: &str) -> Result<EntryId, String> {
@@ -832,5 +1095,50 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         c.answer_pairing(1, true);
         assert!(h.join().unwrap());
+    }
+
+    #[test]
+    fn several_vaults_switch_and_keep_apart() {
+        let (_t, c, events) = core();
+        add(&c, "Mail", "m");
+        const WORK: &str = "other battery horse staple wheel";
+        assert!(c.create_vault("Работа", "short", None, true, KdfParams::insecure_for_tests()).is_err());
+        assert_eq!(c.vaults_json()["vaults"].as_array().unwrap().len(), 1, "a refused vault is not kept");
+
+        let info = c.create_vault("Работа", WORK, None, true, KdfParams::insecure_for_tests()).unwrap();
+        assert_eq!(info.id, "rabota");
+        assert!(c.is_unlocked(), "the new vault is open");
+        assert!(c.several_vaults());
+        assert_eq!(c.vault_info().name, "Работа");
+        assert!(events.lock().unwrap().contains(&"vault://switched".to_string()));
+        assert!(c.entries(None, false).unwrap().is_empty(), "nothing of main here");
+        add(&c, "Jira", "j");
+
+        let list = c.vaults_json();
+        assert_eq!(list["current"], "rabota");
+        assert_eq!(list["vaults"][1]["only_here"], true, "no remote: only on this computer");
+
+        c.switch_vault("main").unwrap();
+        assert!(!c.is_unlocked(), "switching locks");
+        assert!(c.unlock(WORK).is_err(), "main has its own password");
+        c.unlock(PW).unwrap();
+        let titles: Vec<String> = c.entries(None, false).unwrap().into_iter().map(|e| e.title).collect();
+        assert_eq!(titles, ["Mail"]);
+
+        // a new Core (the app restarted) opens the vault last in use
+        c.switch_vault("Работа").unwrap();
+        let again = Core::new(Paths::new(c.root.clone()), Arc::new(|_, _| {}));
+        assert_eq!(again.vault_info().id, "rabota");
+        again.unlock(WORK).unwrap();
+        assert_eq!(again.entries(None, false).unwrap()[0].title, "Jira");
+
+        again.rename_vault("rabota", "Клиент").unwrap();
+        assert_eq!(again.vault_info().name, "Клиент");
+        assert!(again.with(|v| Ok(v.name_in_file() == Some("Клиент"))).unwrap());
+        assert!(again.remove_vault("main").is_err());
+        again.remove_vault("rabota").unwrap();
+        assert_eq!(again.vault_info().id, "main", "removing the vault in use goes back to main");
+        assert!(!again.several_vaults());
+        assert!(!c.root.join("vaults/rabota").exists());
     }
 }

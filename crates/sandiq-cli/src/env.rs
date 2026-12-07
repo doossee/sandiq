@@ -149,27 +149,44 @@ impl From<ExportFormat> for Format {
 // ------------------------------------------------------------------ the folder link
 
 /// `.sandiq.toml` in this folder or the nearest parent: its path and environments.
-pub fn linked() -> Result<Option<(PathBuf, Vec<EnvRef>)>> {
+/// The folder's `.sandiq.toml` (here or in a parent folder).
+fn link_file() -> Result<Option<(PathBuf, toml::Table)>> {
     let mut dir = std::env::current_dir()?;
     loop {
         let file = dir.join(LINK_FILE);
         if file.is_file() {
             let text = std::fs::read_to_string(&file).with_context(|| file.display().to_string())?;
             let table: toml::Table = text.parse().map_err(|e| anyhow!("{}: {e}", file.display()))?;
-            let names: Vec<String> = match table.get("env") {
-                Some(toml::Value::String(s)) => vec![s.clone()],
-                Some(toml::Value::Array(a)) => a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
-                _ => bail!("{}: нет строки env = \"проект/окружение\"", file.display()),
-            };
-            let refs = names.iter().map(|n| EnvRef::parse(n)).collect::<Result<Vec<_>, _>>()?;
-            if refs.is_empty() {
-                bail!("{}: список env пуст", file.display());
-            }
-            return Ok(Some((file, refs)));
+            return Ok(Some((file, table)));
         }
         if !dir.pop() {
             return Ok(None);
         }
+    }
+}
+
+pub fn linked() -> Result<Option<(PathBuf, Vec<EnvRef>)>> {
+    let Some((file, table)) = link_file()? else { return Ok(None) };
+    let names: Vec<String> = match table.get("env") {
+        Some(toml::Value::String(s)) => vec![s.clone()],
+        Some(toml::Value::Array(a)) => a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
+        None => return Ok(None),
+        _ => bail!("{}: env = \"проект/окружение\" или список", file.display()),
+    };
+    let refs = names.iter().map(|n| EnvRef::parse(n)).collect::<Result<Vec<_>, _>>()?;
+    if refs.is_empty() {
+        bail!("{}: список env пуст", file.display());
+    }
+    Ok(Some((file, refs)))
+}
+
+/// `vault = "work"` in the folder's `.sandiq.toml`: the vault its commands use.
+pub fn linked_vault() -> Result<Option<String>> {
+    let Some((file, table)) = link_file()? else { return Ok(None) };
+    match table.get("vault") {
+        None => Ok(None),
+        Some(toml::Value::String(v)) if !v.trim().is_empty() => Ok(Some(v.trim().to_string())),
+        Some(_) => bail!("{}: vault = \"имя базы\"", file.display()),
     }
 }
 
@@ -400,14 +417,21 @@ pub fn run_env(ctx: &mut Ctx, paths: &Paths, command: Option<EnvCommand>) -> Res
             } else {
                 toml::Value::Array(refs.iter().map(|r| toml::Value::String(r.to_string())).collect())
             };
+            let vault = match &ctx.link_vault {
+                Some(v) => format!("vault = {}\n", toml::Value::String(v.clone())),
+                None => String::new(),
+            };
             let text = format!(
                 "# Окружение Sandiq для этой папки: `sandiq run -- <команда>` запустит команду\n\
                  # с его переменными. Секретов здесь нет — файл можно хранить в git.\n\
-                 env = {value}\n"
+                 {vault}env = {value}\n"
             );
             std::fs::write(&file, text).with_context(|| file.display().to_string())?;
             let names: Vec<String> = refs.iter().map(|r| r.to_string()).collect();
-            println!("{}: {}", file.display(), names.join(" + "));
+            match &ctx.link_vault {
+                Some(v) => println!("{}: {} (база {v})", file.display(), names.join(" + ")),
+                None => println!("{}: {}", file.display(), names.join(" + ")),
+            }
             println!("Теперь в этой папке: sandiq run -- <команда>");
             Ok(())
         }

@@ -18,6 +18,7 @@ fn vault(home: &Path, args: &[&str], stdin: &str) -> Output {
     cmd.env("SANDIQ_HOME", home)
         .env("SANDIQ_TEST_FAST_KDF", "1")
         .env_remove("SANDIQ_GITHUB_TOKEN")
+        .env_remove("SANDIQ_VAULT")
         .arg("--password-stdin")
         .args(args)
         .stdin(Stdio::piped())
@@ -454,6 +455,7 @@ fn vault_in(home: &Path, dir: &Path, args: &[&str], stdin: &str) -> Output {
     cmd.current_dir(dir)
         .env("SANDIQ_HOME", home)
         .env("SANDIQ_TEST_FAST_KDF", "1")
+        .env_remove("SANDIQ_VAULT")
         .arg("--password-stdin")
         .args(args)
         .stdin(Stdio::piped())
@@ -696,4 +698,78 @@ fn sealed_environment_for_servers() {
         let v = kpxc(&["show", "-s", "-a", "DB_URL", p.to_str().unwrap(), "Проекты/shop/production"], &format!("{new_key}\n"));
         assert_eq!(v.trim(), "postgres://prod");
     }
+}
+
+/// Several vaults: each its own password and branch in the same repository,
+/// chosen with `--vault`, `sandiq vault use` or the folder's `.sandiq.toml`.
+#[test]
+fn several_vaults() {
+    const WORK: &str = "other battery horse staple wheel";
+    let env = Env::new();
+    let mac1 = env.home("mac1");
+    let remote = env.remote();
+    ok(&mac1, &["init", "--remote", &remote]);
+    ok(&mac1, &["add", "Mail", "--username", "me"]);
+
+    let out = ok_with(&mac1, &["vault", "new", "Работа"], &format!("{WORK}\n"));
+    assert!(out.contains("База «Работа» создана и стала текущей"), "{out}");
+    assert!(out.contains("ветка rabota"), "{out}");
+    // the new vault is current: its own password, none of main's entries
+    ok_with(&mac1, &["add", "Jira", "--username", "dev"], &format!("{WORK}\n"));
+    let ls = ok_with(&mac1, &["ls"], &format!("{WORK}\n"));
+    assert!(ls.contains("Jira") && !ls.contains("Mail"), "{ls}");
+    assert!(!vault(&mac1, &["ls"], &format!("{PW}\n")).status.success(), "main's password");
+    // one command in another vault
+    let ls = ok_with(&mac1, &["--vault", "main", "ls"], &format!("{PW}\n"));
+    assert!(ls.contains("Mail") && !ls.contains("Jira"), "{ls}");
+
+    let list: serde_json::Value = serde_json::from_str(&ok(&mac1, &["vault", "ls", "--json"])).unwrap();
+    assert_eq!(list[0]["id"], "main");
+    assert_eq!(list[1]["name"], "Работа");
+    assert_eq!(list[1]["current"], true);
+    assert_eq!(list[1]["branch"], "rabota");
+    ok(&mac1, &["vault", "use", "основная"]);
+    assert!(text(&vault(&mac1, &["vault"], "")).contains("* Основная (main)"));
+    let bad = vault(&mac1, &["--vault", "nope", "ls"], "");
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("есть: main, rabota"));
+
+    // another computer: main first, then the work vault from the same repository
+    let mac2 = env.home("mac2");
+    ok(&mac2, &["clone", &remote]);
+    let found = ok(&mac2, &["vault", "clone"]);
+    assert!(found.contains("main") && found.contains("подключена: Основная") && found.contains("rabota"), "{found}");
+    let out = ok_with(&mac2, &["vault", "clone", "rabota"], &format!("{WORK}\n"));
+    assert!(out.contains("«Работа»"), "name from the file: {out}");
+    assert!(ok_with(&mac2, &["ls"], &format!("{WORK}\n")).contains("Jira"));
+    assert!(!vault(&mac2, &["vault", "clone", "rabota"], &format!("{WORK}\n")).status.success(), "twice");
+
+    // a project folder bound to the work vault while main is current
+    ok(&mac2, &["vault", "use", "main"]);
+    let proj = env.tmp.path().join("proj");
+    std::fs::create_dir(&proj).unwrap();
+    text(&vault_in(&mac2, &proj, &["--vault", "rabota", "env", "set", "shop/dev", "TOKEN=abc"], &format!("{WORK}\n")));
+    text(&vault_in(&mac2, &proj, &["--vault", "rabota", "env", "link", "shop/dev"], ""));
+    let link = std::fs::read_to_string(proj.join(".sandiq.toml")).unwrap();
+    assert!(link.contains("vault = \"rabota\"\nenv = \"shop/dev\""), "{link}");
+    let out = text(&vault_in(&mac2, &proj, &["run", "--", "sh", "-c", "echo $TOKEN"], &format!("{WORK}\n")));
+    assert_eq!(out, "abc\n");
+    // mac1 gets it through the work branch, main untouched
+    ok_with(&mac1, &["--vault", "rabota", "sync"], &format!("{WORK}\n"));
+    assert!(ok_with(&mac1, &["--vault", "rabota", "env"], &format!("{WORK}\n")).contains("shop/dev"));
+    assert!(ok(&mac1, &["env"]).contains("Окружений пока нет"));
+
+    // removing: only this computer's copy
+    ok(&mac2, &["vault", "rename", "rabota", "Работа и проекты"]);
+    assert!(ok(&mac2, &["vault"]).contains("Работа и проекты (rabota)"));
+    let out = ok(&mac2, &["vault", "rm", "rabota", "--yes"]);
+    assert!(out.contains("Подключить снова: sandiq vault clone rabota"), "{out}");
+    assert!(!mac2.join("vaults/rabota").exists());
+    assert!(!vault(&mac2, &["vault", "rm", "main", "--yes"], "").status.success());
+    let branches: Vec<String> = git2::Repository::open_bare(&remote)
+        .unwrap()
+        .branches(None)
+        .unwrap()
+        .map(|b| b.unwrap().0.name().unwrap().unwrap().to_string())
+        .collect();
+    assert_eq!(branches, ["main", "rabota"]);
 }

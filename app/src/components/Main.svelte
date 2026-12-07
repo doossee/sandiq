@@ -12,6 +12,9 @@
   import Dialog from "./Dialog.svelte";
   import { showMenu, type MenuEntry } from "../lib/contextmenu.svelte";
   import { draft } from "../lib/draft";
+  import { openVaultMenu, vaultTile, vaultLetter } from "../lib/vaults";
+  import { toast as notify } from "../lib/toast.svelte";
+  import AddVault from "./AddVault.svelte";
   import { updates, updateActions, scheduleChecks, installUpdate } from "../lib/update.svelte";
 
   let { info, onChanged }: { info: AppInfo; onChanged: () => void } = $props();
@@ -40,7 +43,9 @@
   let loaded = $state(false);
   let showSettings = $state(false);
   let showGenerator = $state(false);
-  let settingsFocus = $state<"github" | "repo" | "import" | null>(null);
+  let settingsFocus = $state<"github" | "repo" | "import" | "vaults" | null>(null);
+  let showAddVault = $state(false);
+  let vaultBtn = $state<HTMLButtonElement>();
   let narrow = $state(false);
   let sidebarOpen = $state(true);
   let listFocused = $state(false);
@@ -497,9 +502,25 @@
     }
   }
 
-  function openSettings(focus: "github" | "repo" | "import" | null = null) {
+  function openSettings(focus: "github" | "repo" | "import" | "vaults" | null = null) {
     settingsFocus = focus;
     showSettings = true;
+  }
+
+  // ---------- several vaults: switching locks this one and reloads the page
+  function vaultMenu() {
+    if (!vaultBtn) return;
+    openVaultMenu(vaultBtn, {
+      add: () => (showAddVault = true),
+      manage: () => openSettings("vaults"),
+      canSwitch: () => {
+        if (draft.dirty) {
+          notify("Сначала сохраните или отмените правки записи", "error");
+          return false;
+        }
+        return true;
+      },
+    });
   }
 
   // ---------- keyboard: the same keys as the quick search
@@ -666,6 +687,13 @@
       {/if}
     </div>
     <div class="sb-scroll">
+      {#if info.several_vaults}
+        <button class="vault-btn" bind:this={vaultBtn} onclick={vaultMenu} aria-haspopup="menu" data-tip="Другая база">
+          <span class="tile {vaultTile(info.vault.id)}" aria-hidden="true">{vaultLetter(info.vault.name)}</span>
+          <span class="s-name">{info.vault.name}</span>
+          <Icon name="chevronUpDown" cls="vault-chev" />
+        </button>
+      {/if}
       <ul class="s-list">
         {@render catItem("all", "Все", "t-blue", "key", counts.all)}
         {@render catItem("otp", "Коды 2FA", "t-orange", "clock", counts.otp)}
@@ -1101,6 +1129,10 @@
   </Dialog>
 {/if}
 
+{#if showAddVault}
+  <AddVault {info} onClose={() => ((showAddVault = false), focusList())} />
+{/if}
+
 {#if showGenerator}
   <Dialog title="Генератор паролей" kind="sheet" width={500} onClose={() => (showGenerator = false)}>
     <Generator bind:this={generator} />
@@ -1192,6 +1224,31 @@
   .s-list {
     display: grid;
     gap: 1px;
+  }
+  .vault-btn {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    width: 100%;
+    min-height: 34px;
+    margin-bottom: var(--s-2);
+    padding: 0 var(--s-2);
+    border: 0;
+    border-radius: 8px;
+    background: var(--fill-1);
+    color: var(--label);
+    font-weight: var(--w-semibold);
+    text-align: left;
+  }
+  .vault-btn:hover {
+    background: var(--fill-2);
+  }
+  .vault-btn .tile {
+    font-size: 12px;
+    font-weight: var(--w-bold);
+  }
+  .vault-btn :global(.vault-chev) {
+    color: var(--label-2);
   }
   .s-head {
     margin: var(--s-4) var(--s-2) var(--s-1);

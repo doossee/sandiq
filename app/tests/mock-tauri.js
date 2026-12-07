@@ -9,6 +9,7 @@
 //   ghinstall=hold (never installed)   ghexp=1 (own app with expiring tokens)   ghwait=ms (time to confirm)
 //   Updates: upd=new (0.5.0 is out)   upd=source|unsigned|package (this copy cannot update itself)   updfail=1 (install fails)
 //   Import: file=kdbx (the picked file is a KeePass database; password "secret")   importfail=1 (unreadable file)
+//   Vaults: vaults=3 (Основная, Работа, Семья; the one in use survives the reload a switch makes)
 (() => {
   window.__SANDIQ_PREVIEW__ = true; // keep opaque colours: there is no native window material here
   const params = new URLSearchParams(location.search);
@@ -23,6 +24,17 @@
     accessChecks: 0,
   };
   const wait = (ms, v) => new Promise((r) => setTimeout(() => r(v), ms));
+  const vaults = params.get("vaults") === "3"
+    ? [
+        { id: "main", name: "Основная", initialized: true, touch_id: true, repo: "owner/vault", branch: "main", only_here: false },
+        { id: "rabota", name: "Работа", initialized: true, touch_id: false, repo: "owner/vault", branch: "rabota", only_here: false },
+        { id: "semya", name: "Семья", initialized: true, touch_id: false, repo: null, branch: null, only_here: true },
+      ]
+    : [{ id: "main", name: "Основная", initialized: true, touch_id: true, repo: "owner/vault", branch: "main", only_here: false }];
+  const currentVault = () => {
+    const id = sessionStorage.getItem("mock-vault") || "main";
+    return vaults.find((v) => v.id === id) || vaults[0];
+  };
   const day = (d) => `2026-11-${String(d).padStart(2, "0")}T10:00:00`;
   const entries = [
     { id: "a1", title: "GitHub", username: "octo", urls: ["https://github.com/login"], tags: ["dev"], group: ["Work"], has_password: true, has_otp: true, attachments: [{ name: "recovery-codes.txt", size: 312 }], in_trash: false, trashed_at: null, modified: "2026-11-28T09:12:00" },
@@ -91,6 +103,7 @@
       lock_reason: params.get("reason") || "inactivity", trash_days: 30, status,
       settings: state.settings,
       db_file: "/Users/me/Library/Application Support/Sandiq/repo/vault.kdbx",
+      vault: { id: currentVault().id, name: currentVault().name }, several_vaults: vaults.length > 1,
     }),
     // ?searchdelay=150: a slow backend, to see how the UI copes with late answers
     entries: (a) => {
@@ -216,6 +229,37 @@
     cli_status: () => ({ supported: true, path: "/usr/local/bin/sandiq", state: state.cli || params.get("cli") || "no", on_path: true }),
     cli_install: () => wait(400).then(() => { state.cli = "yes"; return handlers.cli_status(); }),
     cli_remove: () => { state.cli = "no"; return handlers.cli_status(); },
+    vaults_list: () => ({ current: currentVault().id, vaults }),
+    vault_switch: (a) => { sessionStorage.setItem("mock-vault", a.id); state.unlocked = false; emit("vault://switched", { id: a.id }); return null; },
+    vault_create: (a) => wait(1200).then(() => {
+      const id = a.name.toLowerCase().replace(/[^a-zа-я0-9]+/g, "-");
+      vaults.push({ id, name: a.name, initialized: true, touch_id: false, repo: a.local ? null : a.repo || "owner/vault", branch: a.local ? null : a.repo ? "main" : id, only_here: !!a.local });
+      sessionStorage.setItem("mock-vault", id);
+      emit("vault://switched", { id });
+      return { id, name: a.name };
+    }),
+    vault_remote_list: (a) => wait(500).then(() => {
+      if (a.repo && a.repo !== "owner/vault" && a.repo !== "owner/team-vault") throw "репозиторий owner/nope не найден или у входа в GitHub нет к нему доступа";
+      const ids = a.repo === "owner/team-vault" ? ["main"] : ["main", "rabota", "dacha"];
+      return { repo: a.repo || "owner/vault", vaults: ids.map((id) => ({ id, connected: vaults.find((v) => v.id === id && v.repo === (a.repo || "owner/vault"))?.name ?? null })) };
+    }),
+    vault_connect: (a) => wait(800).then(() => {
+      if (a.password !== "correct horse battery staple tavern") throw "неверный мастер-пароль или файл повреждён";
+      const name = a.id === "dacha" ? "Дача" : a.id;
+      vaults.push({ id: a.id, name, initialized: true, touch_id: false, repo: a.repo || "owner/vault", branch: a.id, only_here: false });
+      sessionStorage.setItem("mock-vault", a.id);
+      emit("vault://switched", { id: a.id });
+      return { id: a.id, name };
+    }),
+    vault_rename: (a) => { const v = vaults.find((x) => x.id === a.id); if (v) v.name = a.name; emit("vault://vaults", {}); return null; },
+    vault_remove: (a) => {
+      const i = vaults.findIndex((x) => x.id === a.id);
+      const wasCurrent = currentVault().id === a.id;
+      if (i > 0) vaults.splice(i, 1);
+      if (wasCurrent) { sessionStorage.setItem("mock-vault", "main"); emit("vault://switched", { id: "main" }); }
+      else emit("vault://vaults", {});
+      return null;
+    },
     "plugin:event|listen": (a) => { (listeners[a.event] ||= []).push(a.handler); return a.handler; },
     "plugin:event|unlisten": () => null,
   };

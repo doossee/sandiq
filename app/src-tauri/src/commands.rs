@@ -31,7 +31,7 @@ pub fn app_info(app: tauri::AppHandle, core: Ctx) -> Value {
         "check_updates": settings.check_updates,
         // null: this copy updates itself; "unsigned" / "package": it cannot
         "updates_unsupported": crate::update::unsupported(&app),
-        "initialized": core.paths.is_initialized(),
+        "initialized": core.paths().is_initialized(),
         "unlocked": core.is_unlocked(),
         "touch_id_available": sandiq_macos::biometry_available(),
         "quick_unlock": core.quick_unlock_state().is_some(),
@@ -56,7 +56,9 @@ pub fn app_info(app: tauri::AppHandle, core: Ctx) -> Value {
             "clipboard_seconds": settings.clipboard_seconds,
             "sync_interval_minutes": settings.sync_interval_minutes,
         },
-        "db_file": core.paths.db_file(),
+        "db_file": core.paths().db_file(),
+        "vault": core.vault_info(),
+        "several_vaults": core.several_vaults(),
     })
 }
 
@@ -83,10 +85,10 @@ pub async fn clone_vault(core: Ctx<'_>, repo: String, password: Zeroizing<String
 
 #[tauri::command]
 pub async fn import_vault(core: Ctx<'_>, path: String, password: Zeroizing<String>, repo: Option<String>) -> R<()> {
-    let mut settings = sandiq_core::config::Settings::load(&core.paths).unwrap_or_default();
+    let mut settings = sandiq_core::config::Settings::load(&core.paths()).unwrap_or_default();
     settings.remote = repo.filter(|r| !r.trim().is_empty()).map(|r| remote_from(&r)).transpose()?;
     let kdf = KdfParams::calibrate(std::time::Duration::from_secs(1));
-    let vault = sandiq_core::Vault::import_file(core.paths.clone(), settings, std::path::Path::new(&path), &password, kdf)
+    let vault = sandiq_core::Vault::import_file(core.paths(), settings, std::path::Path::new(&path), &password, kdf)
         .map_err(err)?;
     *core.vault() = Some(vault);
     core.touch();
@@ -319,9 +321,9 @@ pub fn set_remote(core: Ctx, repo: String) -> R<()> {
         core.signal(SyncSignal::Now);
         Ok(())
     } else {
-        let mut s = sandiq_core::config::Settings::load(&core.paths).map_err(err)?;
+        let mut s = sandiq_core::config::Settings::load(&core.paths()).map_err(err)?;
         s.remote = Some(remote);
-        s.save(&core.paths).map_err(err)
+        s.save(&core.paths()).map_err(err)
     }
 }
 
@@ -426,9 +428,9 @@ fn save_client_id(core: &Core, own: Option<String>) -> R<()> {
     if core.is_unlocked() {
         core.with(|v| v.update_settings(|s| s.github_client_id = own.clone()))
     } else {
-        let mut s = sandiq_core::config::Settings::load(&core.paths).unwrap_or_default();
+        let mut s = sandiq_core::config::Settings::load(&core.paths()).unwrap_or_default();
         s.github_client_id = own;
-        s.save(&core.paths).map_err(err)
+        s.save(&core.paths()).map_err(err)
     }
 }
 
@@ -491,7 +493,7 @@ fn finish_login(core: &Core, token: &str) -> R<()> {
 
 /// A new token: the old "sign-in no longer works" goes from the status.
 fn signed_in(core: &Core) {
-    sandiq_core::vault::forget_auth_error(&core.paths);
+    sandiq_core::vault::forget_auth_error(&core.paths());
     core.emit("vault://status", core.status_json());
 }
 
@@ -652,6 +654,65 @@ pub fn install_browser_host() -> R<Vec<String>> {
         return Err("Не найден ни один браузер (Chrome, Edge, Chromium, Brave)".into());
     }
     Ok(written.iter().map(|p| p.display().to_string()).collect())
+}
+
+/// The vaults on this computer (the switcher, Settings).
+#[tauri::command]
+pub fn vaults_list(core: Ctx) -> Value {
+    core.vaults_json()
+}
+
+#[tauri::command]
+pub async fn vault_switch(core: Ctx<'_>, id: String) -> R<()> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || core.switch_vault(&id)).await.map_err(err)?
+}
+
+/// A new vault, which then becomes the one in use.
+#[tauri::command]
+pub async fn vault_create(
+    core: Ctx<'_>,
+    name: String,
+    password: Zeroizing<String>,
+    repo: Option<String>,
+    local: bool,
+) -> R<Value> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        sandiq_core::generator::check_master_password(&password).map_err(err)?;
+        let kdf = KdfParams::calibrate(std::time::Duration::from_secs(1));
+        core.create_vault(&name, &password, repo.as_deref(), local, kdf).map(|i| json!(i))
+    })
+    .await
+    .map_err(err)?
+}
+
+/// The vaults in a repository (`repo`, or the current vault's).
+#[tauri::command]
+pub async fn vault_remote_list(core: Ctx<'_>, repo: Option<String>) -> R<Value> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || core.remote_vaults(repo.as_deref())).await.map_err(err)?
+}
+
+/// Connects a vault made on another computer, which then becomes the one in use.
+#[tauri::command]
+pub async fn vault_connect(core: Ctx<'_>, repo: Option<String>, id: String, password: Zeroizing<String>) -> R<Value> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || core.connect_vault(repo.as_deref(), &id, &password).map(|i| json!(i)))
+        .await
+        .map_err(err)?
+}
+
+#[tauri::command]
+pub fn vault_rename(core: Ctx, id: String, name: String) -> R<()> {
+    core.touch();
+    core.rename_vault(&id, &name)
+}
+
+#[tauri::command]
+pub async fn vault_remove(core: Ctx<'_>, id: String) -> R<()> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || core.remove_vault(&id)).await.map_err(err)?
 }
 
 /// Settings → Terminal: the `sandiq` command that comes with the app.

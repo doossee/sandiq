@@ -68,6 +68,18 @@ sandiq run --file файл.kdbx -- команда  то же на сервере
 env = ["myapp/common", "myapp/dev"]
 ```
 
+**Окружения в другой базе.** Если у вас несколько баз (`sandiq vault`), например рабочая
+отдельно от личной, `sandiq --vault rabota env link myapp/dev` запишет в `.sandiq.toml` и
+базу:
+
+```toml
+vault = "rabota"
+env = "myapp/dev"
+```
+
+Тогда `sandiq run` и `sandiq env` в этой папке работают с рабочей базой, какая бы ни была
+текущей; `--vault` в командной строке важнее.
+
 Переменные Sandiq добавляются к уже заданным в оболочке и заменяют одноимённые.
 `sandiq run` передаёт команде сигналы и её код выхода как есть (на macOS и Linux Sandiq
 заменяет себя командой).
@@ -124,7 +136,7 @@ env = ["myapp/common", "myapp/dev"]
 
 ```text
 sandiq unlock [--minutes 120]   открыть заранее (например, на рабочий день: скрипты и make не спросят пароль)
-sandiq lock                     закрыть сразу
+sandiq lock                     закрыть сразу (--all — все базы, если их несколько)
 sandiq status                   сколько ещё будет открыта
 ```
 

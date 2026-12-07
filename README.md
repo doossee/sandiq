@@ -241,6 +241,35 @@ sandiq import ~/Downloads/export.csv --remove
 и коды 2FA сохраняются, то, что уже есть в базе, пропускается. Где в каждой программе
 выгрузка и что переносится — [docs/import.md](docs/import.md).
 
+## Несколько баз
+
+Личная, рабочая, семейная — у каждой свой файл и свой мастер-пароль, открыта одна. В
+приложении: «Настройки → Основные → Базы → Добавить базу…». Потом базы переключаются
+наверху боковой панели и на экране блокировки; переключение закрывает открытую базу.
+
+Новая база по умолчанию синхронизируется через тот же репозиторий, в своей ветке (`rabota`,
+`semya`): на GitHub ничего настраивать не нужно. Базу, которой вы поделитесь с командой,
+положите в отдельный репозиторий — доступ к нему не откроет остальные. На другом компьютере
+базу подключают там же, «Добавить базу → С другого компьютера», или `sandiq vault clone`.
+
+```bash
+sandiq vault new Работа
+```
+
+```text
+sandiq vault                     базы на этом компьютере (* — текущая)
+sandiq vault use Работа          сделать текущей — для команд sandiq и приложения
+sandiq --vault rabota get github одна команда с другой базой; или SANDIQ_VAULT=rabota
+sandiq vault new Клиент --repo owner/client-vault   в отдельном репозитории
+sandiq vault clone [rabota]      подключить на другом компьютере; без имени — что есть в репозитории
+sandiq vault rename rabota "Работа ООО"
+sandiq vault rm rabota           убрать с этого компьютера (в репозитории она остаётся)
+```
+
+Папку проекта можно привязать к базе: когда баз несколько, `sandiq env link` записывает в
+`.sandiq.toml` и её (`vault = "rabota"`), и `sandiq run` в этой папке берёт переменные из
+неё, какая бы база ни была текущей.
+
 ## Секреты проектов
 
 Переменные окружения проектов — вместо файлов `.env` и своего сервера HashiCorp Vault. Они
@@ -306,7 +335,8 @@ sandiq env [show|set|unset|import|export|link|seal|key|rm]
                                  переменные окружения проектов (docs/projects.md)
 sandiq run myapp/dev -- npm start   команда с этими переменными
 sandiq run --file app.kdbx -- ./server   на сервере, ключ в SANDIQ_KEY (docs/servers.md)
-sandiq unlock / sandiq lock      открыть базу заранее / закрыть сразу
+sandiq unlock / sandiq lock      открыть базу заранее / закрыть сразу (lock --all — все базы)
+sandiq vault [ls|use|new|clone|rename|rm]   несколько баз; --vault БАЗА — одна команда с другой
 sandiq passwd                    сменить мастер-пароль
 ```
 
@@ -477,7 +507,8 @@ cd app && npm run screens:readme
 ```text
 crates/sandiq-core     ядро: store (файл), model (записи), merge, repo (git), vault (синхронизация),
                       search, generator, totp, urlmatch (автозаполнение), github, config, wipe,
-                      import (выгрузки других программ), projects (окружения), hashivault (чтение Vault)
+                      import (выгрузки других программ), projects (окружения), hashivault (чтение Vault),
+                      vaults (несколько баз: vaults.toml, у каждой своя папка и ветка git)
 crates/sandiq-cli      CLI `sandiq`; agent — база открыта между командами
 crates/sandiq-bridge   канал расширение ↔ приложение; sandiq-native-host; sandiq-bridge-dev (тестовый сервер)
 crates/sandiq-macos    Touch ID (Связка ключей), события сна и блокировки
@@ -491,8 +522,9 @@ scripts/install.sh    установка команды sandiq одной стр
 ```
 
 Данные на Mac: `~/Library/Application Support/Sandiq/` (`repo/vault.kdbx`, `config.toml`,
-`state.json`, `sandiq.log`, `browser/`, `agent.sock`, пока база открыта в CLI). Другая папка —
-переменная `SANDIQ_HOME`.
+`state.json`, `sandiq.log`, `browser/`, `agent.sock`, пока база открыта в CLI). Другие базы —
+в `vaults/<имя>/` с тем же устройством, их список — `vaults.toml`. Другая папка — переменная
+`SANDIQ_HOME`.
 
 ## Дальше
 

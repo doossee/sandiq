@@ -100,6 +100,33 @@ export interface AppInfo {
   status: Status;
   settings: { autolock_minutes: number; clipboard_seconds: number; sync_interval_minutes: number };
   db_file: string;
+  /** the vault in use (several vaults: work, family…) */
+  vault: { id: string; name: string };
+  several_vaults: boolean;
+}
+
+/** A vault on this computer. */
+export interface VaultSummary {
+  id: string;
+  name: string;
+  initialized: boolean;
+  touch_id: boolean;
+  /** owner/repo (or a git address); null: not synced */
+  repo: string | null;
+  branch: string | null;
+  /** changes exist only on this computer: removing it would lose them */
+  only_here: boolean;
+}
+
+export interface VaultsList {
+  current: string;
+  vaults: VaultSummary[];
+}
+
+/** The vaults (branches) in a repository; `connected`: its name here. */
+export interface RemoteVaults {
+  repo: string;
+  vaults: { id: string; connected: string | null }[];
 }
 
 /** What an import did (or, in a preview, would do). Counts only, no contents. */
@@ -204,6 +231,15 @@ export const api = {
   pairings: () => invoke<Pairing[]>("pairings"),
   unpair: (clientId: string) => invoke<void>("unpair", { clientId }),
   installBrowserHost: () => invoke<string[]>("install_browser_host"),
+  vaultsList: () => invoke<VaultsList>("vaults_list"),
+  vaultSwitch: (id: string) => invoke<void>("vault_switch", { id }),
+  vaultCreate: (name: string, password: string, repo: string | null, local: boolean) =>
+    invoke<{ id: string; name: string }>("vault_create", { name, password, repo, local }),
+  vaultRemoteList: (repo: string | null) => invoke<RemoteVaults>("vault_remote_list", { repo }),
+  vaultConnect: (repo: string | null, id: string, password: string) =>
+    invoke<{ id: string; name: string }>("vault_connect", { repo, id, password }),
+  vaultRename: (id: string, name: string) => invoke<void>("vault_rename", { id, name }),
+  vaultRemove: (id: string) => invoke<void>("vault_remove", { id }),
   cliStatus: () => invoke<CliStatus>("cli_status"),
   cliInstall: () => invoke<CliStatus>("cli_install"),
   cliRemove: () => invoke<CliStatus>("cli_remove"),

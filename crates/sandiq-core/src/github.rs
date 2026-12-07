@@ -290,6 +290,30 @@ pub fn list_repos(token: &str) -> Result<Vec<RepoInfo>> {
         .map_err(|e| Error::GitHub(format!("неожиданный ответ: {e}")))
 }
 
+/// Branch names of `owner/repo`: every vault in a shared repository is a branch
+/// (`vaults.rs`).
+pub fn list_branches(token: &str, slug: &str) -> Result<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Branch {
+        name: String,
+    }
+    let resp = agent()
+        .get(format!("https://api.github.com/repos/{slug}/branches?per_page=100"))
+        .header("Accept", "application/vnd.github+json")
+        .header("Authorization", format!("Bearer {token}"))
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .call();
+    let mut resp = match resp {
+        Err(ureq::Error::StatusCode(404)) => return Err(Error::RepoNotFound),
+        other => other.map_err(net_error)?,
+    };
+    let branches: Vec<Branch> = resp
+        .body_mut()
+        .read_json()
+        .map_err(|e| Error::GitHub(format!("неожиданный ответ: {e}")))?;
+    Ok(branches.into_iter().map(|b| b.name).collect())
+}
+
 // ------------------------------------------------------------------ token store
 
 /// Where the GitHub token is kept: `SANDIQ_GITHUB_TOKEN` if set (CI, tests),

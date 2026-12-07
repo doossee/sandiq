@@ -2,7 +2,9 @@
   import { onMount, tick } from "svelte";
   import { api, errorText, type AppInfo } from "../lib/api";
   import { plural } from "../lib/format";
+  import { openVaultMenu, vaultTile, vaultLetter } from "../lib/vaults";
   import Icon from "./Icon.svelte";
+  import AddVault from "./AddVault.svelte";
 
   let {
     info,
@@ -17,6 +19,12 @@
   let caps = $state(false);
   let layout = $state<"ru" | "en" | null>(null);
   let input = $state<HTMLInputElement>();
+  let vaultBtn = $state<HTMLButtonElement>();
+  let showAddVault = $state(false);
+
+  function vaultMenu() {
+    if (vaultBtn && !busy) openVaultMenu(vaultBtn, { add: () => (showAddVault = true) });
+  }
 
   const touchUsable = $derived(info.quick_unlock && info.touch_id_available && info.quick_unlock_usable);
   const touchExpired = $derived(info.quick_unlock && info.touch_id_available && !info.quick_unlock_usable);
@@ -166,6 +174,13 @@
         <svg viewBox="0 0 16 16"><circle cx="8" cy="6.6" r="2.3" /><path d="M6.9 8.3 6.2 12.4h3.6L9.1 8.3z" /></svg>
       </div>
       <h1 class="u-title">Sandiq заблокирован</h1>
+      {#if info.several_vaults}
+        <button type="button" class="u-vault" bind:this={vaultBtn} onclick={vaultMenu} aria-haspopup="menu" data-tip="Другая база">
+          <span class="tile {vaultTile(info.vault.id)}" aria-hidden="true">{vaultLetter(info.vault.name)}</span>
+          <span class="u-vault-name">{info.vault.name}</span>
+          <Icon name="chevronUpDown" />
+        </button>
+      {/if}
       <p class="u-reason secondary">{reason}</p>
 
       <label class="sr-only" for="mp">Мастер-пароль</label>
@@ -238,6 +253,10 @@
   </footer>
 </div>
 
+{#if showAddVault}
+  <AddVault {info} onClose={() => ((showAddVault = false), input?.focus())} />
+{/if}
+
 <style>
   .unlock {
     display: grid;
@@ -269,6 +288,35 @@
   }
   .u-reason {
     margin-bottom: var(--s-4);
+  }
+  .u-vault {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s-2);
+    max-width: 100%;
+    height: 30px;
+    padding: 0 var(--s-2) 0 4px;
+    border: 0;
+    border-radius: var(--r-pill);
+    background: var(--fill-1);
+    color: var(--label);
+    font-weight: var(--w-semibold);
+  }
+  .u-vault:hover {
+    background: var(--fill-2);
+  }
+  .u-vault .tile {
+    font-size: 12px;
+    font-weight: var(--w-bold);
+  }
+  .u-vault-name {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .u-vault :global(.ico) {
+    color: var(--label-2);
   }
   .u-field {
     display: flex;

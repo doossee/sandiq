@@ -20,6 +20,7 @@ mod agent;
 mod clipboard;
 mod env;
 mod prompt;
+mod vaults;
 
 use std::{
     io::{IsTerminal, Write},
@@ -48,6 +49,10 @@ struct Cli {
     /// Read the master password from the first line of stdin (for scripts and tests).
     #[arg(long, global = true)]
     password_stdin: bool,
+
+    /// Работать с другой базой (sandiq vault — список); или переменная SANDIQ_VAULT
+    #[arg(long, global = true, env = "SANDIQ_VAULT", value_name = "БАЗА")]
+    vault: Option<String>,
 
     #[command(subcommand)]
     command: Command,
@@ -247,7 +252,16 @@ enum Command {
         minutes: Option<u64>,
     },
     /// Закрыть базу сразу: следующая команда спросит мастер-пароль
-    Lock,
+    Lock {
+        /// Все базы на этом компьютере
+        #[arg(long)]
+        all: bool,
+    },
+    /// Несколько баз: список, переключение, новая база (sandiq vault --help)
+    Vault {
+        #[command(subcommand)]
+        command: Option<vaults::VaultCommand>,
+    },
     /// Сохранить копию базы (например, на флешку) и проверить, что она открывается
     Backup { dir: PathBuf },
     /// Сменить мастер-пароль
@@ -349,6 +363,10 @@ pub(crate) struct Ctx {
     stdin_used: bool,
     /// The vault may stay open between commands ([agent]).
     agent: bool,
+    /// «Работа» when there are several vaults (messages say which one).
+    vault_name: Option<String>,
+    /// What `sandiq env link` writes as `vault = …` (vaults::vault_for_link).
+    link_vault: Option<String>,
 }
 
 impl Ctx {
@@ -409,6 +427,14 @@ impl Ctx {
         prompt::secret(prompt_text)
     }
 
+    /// «Мастер-пароль: », or «Мастер-пароль («Работа»): » with several vaults.
+    fn password_prompt(&self) -> String {
+        match &self.vault_name {
+            Some(n) => format!("Мастер-пароль («{n}»): "),
+            None => "Мастер-пароль: ".into(),
+        }
+    }
+
     /// The key of an open vault, if any.
     fn agent_key(&self, paths: &Paths) -> Option<MasterKey> {
         if self.agent {
@@ -425,8 +451,9 @@ impl Ctx {
         }
         let idle = agent::idle_for(settings.autolock_minutes);
         if let Ok(true) = agent::start(paths, key, idle) {
+            let which = self.vault_name.as_ref().map(|n| format!(" «{n}»")).unwrap_or_default();
             eprintln!(
-                "База открыта, пока вы ей пользуетесь: закроется после {} без дела (sandiq lock — сразу).",
+                "База{which} открыта, пока вы ей пользуетесь: закроется после {} без дела (sandiq lock — сразу).",
                 agent::minutes_ru(idle)
             );
         }
@@ -449,7 +476,7 @@ impl Ctx {
 
     /// Always asks for the master password (to change it, say).
     fn unlock_asking(&mut self, paths: &Paths) -> Result<Vault> {
-        let pw = self.read_secret("Мастер-пароль: ")?;
+        let pw = self.read_secret(&self.password_prompt())?;
         Ok(Vault::unlock(paths.clone(), &pw)?)
     }
 
@@ -472,7 +499,7 @@ impl Ctx {
             }
         }
         let key = {
-            let pw = self.read_secret("Мастер-пароль: ")?;
+            let pw = self.read_secret(&self.password_prompt())?;
             MasterKey::from_password(&pw)
         };
         let db = store::read_file(&paths.db_file(), &key)?;
@@ -508,15 +535,26 @@ fn sealed_only(command: &Command) -> bool {
 }
 
 fn run(cli: Cli) -> Result<()> {
-    let paths = match Paths::from_env() {
-        Ok(p) => p,
-        Err(_) if sealed_only(&cli.command) => Paths::new(""),
-        Err(e) => return Err(e.into()),
+    match cli.command {
+        // started by sandiq itself, for the folder in SANDIQ_HOME
+        Command::Agent => return agent::serve(&Paths::from_env()?),
+        Command::ClipboardHelper { seconds } => return clipboard::helper_main(seconds),
+        _ => {}
+    }
+    // `sandiq vault …` names its vaults itself: a folder's .sandiq.toml does not apply
+    let in_folder = !matches!(cli.command, Command::Vault { .. });
+    let chosen = match vaults::choose(cli.vault.as_deref(), in_folder) {
+        Ok(c) => Some(c),
+        Err(_) if sealed_only(&cli.command) => None,
+        Err(e) => return Err(e),
     };
+    let paths = chosen.as_ref().map(|c| c.paths.clone()).unwrap_or_else(|| Paths::new(""));
     let mut ctx = Ctx {
         password_stdin: cli.password_stdin,
         stdin_used: false,
         agent: !cli.password_stdin && std::env::var_os("SANDIQ_NO_AGENT").is_none_or(|v| v.is_empty()),
+        vault_name: chosen.as_ref().filter(|c| c.registry.several()).map(|c| c.info.name.clone()),
+        link_vault: chosen.as_ref().and_then(|c| vaults::vault_for_link(&c.registry, &c.info)),
     };
     match cli.command {
         Command::Init {
@@ -729,6 +767,9 @@ fn run(cli: Cli) -> Result<()> {
         Command::Status => {
             let vault = ctx.unlock(&paths)?;
             let status = vault.status();
+            if let Some(c) = chosen.as_ref().filter(|c| c.registry.several()) {
+                println!("База: {} (другие: sandiq vault)", vaults::label(&c.info));
+            }
             println!("{}", status.describe(chrono::Utc::now()));
             if let Some(r) = &vault.settings().remote {
                 println!("Репозиторий: {}", r.url);
@@ -824,15 +865,30 @@ fn run(cli: Cli) -> Result<()> {
             );
             Ok(())
         }
-        Command::Lock => {
-            if agent::stop(&paths) {
+        Command::Lock { all } => {
+            let chosen = chosen.expect("data folder");
+            if all {
+                let closed: Vec<String> = chosen
+                    .registry
+                    .list()
+                    .iter()
+                    .filter(|v| agent::stop(&chosen.registry.paths(&v.id)))
+                    .map(|v| v.name.clone())
+                    .collect();
+                if closed.is_empty() {
+                    println!("Открытых баз нет.");
+                } else {
+                    println!("Закрыто: {}.", closed.join(", "));
+                }
+            } else if agent::stop(&paths) {
                 println!("База закрыта.");
             } else {
                 println!("База и так закрыта.");
             }
             Ok(())
         }
-        Command::Agent => agent::serve(&paths),
+        Command::Vault { command } => vaults::run(&mut ctx, chosen.expect("data folder"), command),
+        Command::Agent | Command::ClipboardHelper { .. } => unreachable!("handled above"),
         Command::Backup { dir } => {
             let mut vault = ctx.unlock(&paths)?;
             let path = vault.backup_to(&dir)?;
@@ -863,7 +919,6 @@ fn run(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
-        Command::ClipboardHelper { seconds } => clipboard::helper_main(seconds),
     }
 }
 
@@ -893,6 +948,16 @@ fn ask_new_master_password(ctx: &mut Ctx) -> Result<Zeroizing<String>> {
     }
 }
 
+fn kdf_for_new() -> KdfParams {
+    // tests only: a release build never creates a database with a weak KDF
+    if cfg!(debug_assertions) && std::env::var_os("SANDIQ_TEST_FAST_KDF").is_some() {
+        KdfParams::insecure_for_tests()
+    } else {
+        eprintln!("Подбираю параметры Argon2id (около секунды)...");
+        KdfParams::calibrate(std::time::Duration::from_secs(1))
+    }
+}
+
 fn print_recovery_notice() {
     eprintln!();
     eprintln!("ВАЖНО — восстановление доступа:");
@@ -909,13 +974,7 @@ fn cmd_init(ctx: &mut Ctx, paths: &Paths, repo: Option<String>, import: Option<P
         settings.device_name = d;
     }
     settings.remote = repo.as_deref().map(remote_from).transpose()?;
-    // tests only: a release build never creates a database with a weak KDF
-    let kdf = if cfg!(debug_assertions) && std::env::var_os("SANDIQ_TEST_FAST_KDF").is_some() {
-        KdfParams::insecure_for_tests()
-    } else {
-        eprintln!("Подбираю параметры Argon2id (около секунды)...");
-        KdfParams::calibrate(std::time::Duration::from_secs(1))
-    };
+    let kdf = kdf_for_new();
     let mut vault = match import {
         Some(file) => {
             let pw = ctx.read_secret("Мастер-пароль файла: ")?;

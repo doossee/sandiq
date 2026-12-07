@@ -15,12 +15,12 @@
         x: Math.max(4, Math.min(htmlMenu.x, window.innerWidth - r.width - 4)),
         y: Math.max(4, Math.min(htmlMenu.y, window.innerHeight - r.height - 4)),
       };
-      box.querySelector<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')?.focus();
+      box.querySelector<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])')?.focus();
     });
   });
 
   function items(): HTMLElement[] {
-    return Array.from(box?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])') ?? []);
+    return Array.from(box?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])') ?? []);
   }
 
   function onKey(e: KeyboardEvent) {
@@ -50,7 +50,8 @@
         <div class="cm-sep" role="separator"></div>
       {:else}
         <button
-          role="menuitem"
+          role={it.checked !== undefined ? "menuitemcheckbox" : "menuitem"}
+          aria-checked={it.checked !== undefined ? it.checked : undefined}
           class="cm-item"
           class:danger={it.danger}
           aria-disabled={it.enabled === false ? "true" : undefined}
@@ -62,6 +63,9 @@
           }}
           onpointermove={(e) => (e.currentTarget as HTMLElement).focus()}
         >
+          {#if htmlMenu.items.some((x) => "checked" in x && x.checked !== undefined)}
+            <span class="cm-check" aria-hidden="true">{it.checked ? "✓" : ""}</span>
+          {/if}
           <span class="cm-text">{it.text}</span>
           {#if it.keys}<span class="cm-keys">{it.keys}</span>{/if}
         </button>
@@ -128,6 +132,11 @@
   }
   .cm-text {
     flex: 1;
+  }
+  .cm-check {
+    width: 10px;
+    margin-right: calc(var(--s-4) * -1 + 6px);
+    font-size: var(--t-caption);
   }
   .cm-keys {
     color: var(--label-2);

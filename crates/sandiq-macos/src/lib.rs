@@ -68,13 +68,13 @@ mod imp {
     use super::{Error, QuickUnlockMode};
 
     const SERVICE: &str = "Sandiq";
-    const ACCOUNT: &str = "quick-unlock";
     const ERR_MISSING_ENTITLEMENT: i32 = -34018;
     const ERR_ITEM_NOT_FOUND: i32 = -25300;
     const ERR_USER_CANCELED: i32 = -128;
 
-    fn options(protected: bool) -> PasswordOptions {
-        let mut o = PasswordOptions::new_generic_password(SERVICE, ACCOUNT);
+    // `account`: one keychain item per vault (sandiq_core::vaults::keychain_account)
+    fn options(account: &str, protected: bool) -> PasswordOptions {
+        let mut o = PasswordOptions::new_generic_password(SERVICE, account);
         o.set_access_synchronized(Some(false));
         if protected {
             o.use_protected_keychain();
@@ -113,10 +113,10 @@ mod imp {
         }
     }
 
-    pub fn store(key: &[u8]) -> Result<QuickUnlockMode, Error> {
-        clear();
+    pub fn store(account: &str, key: &[u8]) -> Result<QuickUnlockMode, Error> {
+        clear(account);
         // 1) data-protection keychain, Touch ID enforced by the Secure Enclave
-        let mut o = options(true);
+        let mut o = options(account, true);
         let ac = SecAccessControl::create_with_protection(
             Some(ProtectionMode::AccessibleWhenPasscodeSetThisDeviceOnly),
             AccessControlOptions::BIOMETRY_CURRENT_SET.bits(),
@@ -129,14 +129,14 @@ mod imp {
             Err(e) => return Err(Error::Keychain(e.to_string())),
         }
         // 2) unsigned build: login keychain + Touch ID check before every read
-        security_framework::passwords::set_generic_password(SERVICE, ACCOUNT, key)
+        security_framework::passwords::set_generic_password(SERVICE, account, key)
             .map_err(|e| Error::Keychain(e.to_string()))?;
         Ok(QuickUnlockMode::TouchIdGate)
     }
 
-    pub fn load(mode: QuickUnlockMode, reason: &str) -> Result<Zeroizing<Vec<u8>>, Error> {
+    pub fn load(account: &str, mode: QuickUnlockMode, reason: &str) -> Result<Zeroizing<Vec<u8>>, Error> {
         match mode {
-            QuickUnlockMode::KeychainBiometry => match generic_password(options(true)) {
+            QuickUnlockMode::KeychainBiometry => match generic_password(options(account, true)) {
                 Ok(v) => Ok(Zeroizing::new(v)),
                 Err(e) if e.code() == ERR_ITEM_NOT_FOUND => Err(Error::NotSet),
                 Err(e) if e.code() == ERR_USER_CANCELED => Err(Error::Cancelled),
@@ -144,7 +144,7 @@ mod imp {
             },
             QuickUnlockMode::TouchIdGate => {
                 touch_id(reason)?;
-                match security_framework::passwords::get_generic_password(SERVICE, ACCOUNT) {
+                match security_framework::passwords::get_generic_password(SERVICE, account) {
                     Ok(v) => Ok(Zeroizing::new(v)),
                     Err(e) if e.code() == ERR_ITEM_NOT_FOUND => Err(Error::NotSet),
                     Err(e) => Err(Error::Keychain(e.to_string())),
@@ -153,9 +153,9 @@ mod imp {
         }
     }
 
-    pub fn clear() {
-        let _ = delete_generic_password_options(options(true));
-        let _ = security_framework::passwords::delete_generic_password(SERVICE, ACCOUNT);
+    pub fn clear(account: &str) {
+        let _ = delete_generic_password_options(options(account, true));
+        let _ = security_framework::passwords::delete_generic_password(SERVICE, account);
     }
 
     /// Unix time of the last boot (`sysctl kern.boottime`).
@@ -222,13 +222,13 @@ mod imp {
     pub fn touch_id(_reason: &str) -> Result<(), Error> {
         Err(Error::Unavailable)
     }
-    pub fn store(_key: &[u8]) -> Result<QuickUnlockMode, Error> {
+    pub fn store(_account: &str, _key: &[u8]) -> Result<QuickUnlockMode, Error> {
         Err(Error::Unavailable)
     }
-    pub fn load(_mode: QuickUnlockMode, _reason: &str) -> Result<Zeroizing<Vec<u8>>, Error> {
+    pub fn load(_account: &str, _mode: QuickUnlockMode, _reason: &str) -> Result<Zeroizing<Vec<u8>>, Error> {
         Err(Error::Unavailable)
     }
-    pub fn clear() {}
+    pub fn clear(_account: &str) {}
     pub fn boot_time() -> Option<u64> {
         None
     }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { api, errorText, type AppInfo, type CliStatus, type Pairing, type Status } from "../lib/api";
+  import { api, errorText, type AppInfo, type CliStatus, type Pairing, type Status, type VaultsList, type VaultSummary } from "../lib/api";
   import { toast } from "../lib/toast.svelte";
   import { dateLong, parseUtc } from "../lib/format";
   import GitHubConnect from "./GitHubConnect.svelte";
@@ -9,6 +9,8 @@
   import Dialog from "./Dialog.svelte";
   import Icon from "./Icon.svelte";
   import PasswordAids from "./PasswordAids.svelte";
+  import AddVault from "./AddVault.svelte";
+  import { vaultTile, vaultLetter, noteAfterReload, takeNoteAfterReload } from "../lib/vaults";
   import { keyState } from "../lib/keystate.svelte";
   import { updates, updateActions, checkUpdates } from "../lib/update.svelte";
 
@@ -20,7 +22,7 @@
   }: {
     info: AppInfo;
     status?: Status | null;
-    focusOn?: "github" | "repo" | "import" | null;
+    focusOn?: "github" | "repo" | "import" | "vaults" | null;
     onChanged: () => void;
   } = $props();
 
@@ -95,6 +97,62 @@
     }
   }
 
+  // several vaults: rename, remove, add
+  let vaults = $state<VaultsList | null>(null);
+  let renaming = $state<string | null>(null);
+  let newName = $state("");
+  let removing = $state<VaultSummary | null>(null);
+  let removeTyped = $state("");
+  let removeBusy = $state(false);
+  let showAddVault = $state(false);
+  const loadVaults = () => api.vaultsList().then((v) => (vaults = v), () => {});
+  $effect(() => {
+    if (tab === "general" && !vaults) loadVaults();
+  });
+  function vaultWhere(v: VaultSummary): string {
+    if (!v.initialized) return "не создана";
+    if (!v.repo) return "только на этом компьютере";
+    return v.branch && v.branch !== "main" ? `${v.repo}, ветка ${v.branch}` : v.repo;
+  }
+  async function startRename(v: VaultSummary) {
+    renaming = v.id;
+    newName = v.name;
+    await tick();
+    const el = document.getElementById("vn-" + v.id) as HTMLInputElement | null;
+    el?.focus();
+    el?.select();
+  }
+  async function finishRename(v: VaultSummary) {
+    const name = newName.trim();
+    if (renaming !== v.id) return;
+    renaming = null;
+    if (!name || name === v.name) return;
+    await run(() => api.vaultRename(v.id, name), "База переименована");
+    loadVaults();
+  }
+  async function removeVault() {
+    const v = removing;
+    if (!v || removeBusy) return;
+    removeBusy = true;
+    const text = `База «${v.name}» убрана с этого компьютера`;
+    // removing the open vault switches to the main one and the page reloads
+    if (v.id === vaults?.current) noteAfterReload(text);
+    try {
+      await api.vaultRemove(v.id);
+      removing = null;
+      sheetError = "";
+      toast(text);
+      onChanged();
+      loadVaults();
+    } catch (e) {
+      takeNoteAfterReload();
+      sheetError = errorText(e);
+      removing = null;
+    } finally {
+      removeBusy = false;
+    }
+  }
+
   onMount(async () => {
     repo = info.remote ?? "";
     autolock = info.settings.autolock_minutes;
@@ -103,6 +161,12 @@
     pairings = await api.pairings().catch(() => []);
     if (focusOn === "import") {
       tab = "import";
+    } else if (focusOn === "vaults") {
+      await loadVaults();
+      await tick();
+      const head = document.getElementById("s-vaults");
+      head?.scrollIntoView({ block: "start" });
+      document.querySelector<HTMLElement>("#s-vaults-list button")?.focus();
     } else if (focusOn) {
       tab = "sync";
       await tick();
@@ -249,6 +313,35 @@
   </Dialog>
 {/if}
 
+{#if showAddVault}
+  <AddVault {info} onClose={() => (showAddVault = false)} />
+{/if}
+
+{#if removing}
+  {@const v = removing}
+  <Dialog title="Убрать базу «{v.name}» с этого компьютера?" onClose={() => (removing = null)}>
+    {#if !v.repo}
+      <p>Эта база есть только здесь: её файл удалится вместе со всеми паролями, и вернуть их будет нельзя. Если пароли ещё нужны, сначала сохраните копию.</p>
+    {:else if v.only_here}
+      <p>Часть изменений ещё не отправлена в {v.repo} — они пропадут. Сначала синхронизируйте базу, если они нужны.</p>
+    {:else}
+      <p>Файл удалится с этого компьютера. В {v.repo} база останется: подключить её снова можно через «Добавить базу» → «С другого компьютера».</p>
+    {/if}
+    {#if v.only_here}
+      <form id="vr-form" onsubmit={(e) => (e.preventDefault(), removeTyped.trim() === v.name && removeVault())}>
+        <label for="vr-name">Чтобы подтвердить, введите «{v.name}»</label>
+        <input id="vr-name" data-autofocus bind:value={removeTyped} autocomplete="off" spellcheck="false" />
+      </form>
+    {/if}
+    {#snippet actions()}
+      <button class="btn" data-autofocus={!v.only_here || undefined} onclick={() => (removing = null)}>Оставить</button>
+      <button class="btn btn-danger" onclick={removeVault} aria-busy={removeBusy} disabled={removeBusy || (v.only_here && removeTyped.trim() !== v.name)}>
+        {v.only_here ? "Удалить" : "Убрать"}
+      </button>
+    {/snippet}
+  </Dialog>
+{/if}
+
 {#if unpairing}
   <Dialog title="Отключить «{unpairing.name}»?" onClose={() => (unpairing = null)}>
     <p>Расширение больше не сможет подставлять пароли. Подключить его снова можно в любой момент — по шестизначному коду.</p>
@@ -332,6 +425,47 @@
           может достать ключ и открыть базу без мастер-пароля. Если это важно — выключите Touch ID.
         </p>
       {/if}
+
+      <h3 class="g-head" id="s-vaults">Базы</h3>
+      <div class="group" id="s-vaults-list">
+        {#each vaults?.vaults ?? [] as v (v.id)}
+          <div class="g-row v-row">
+            <span class="tile {vaultTile(v.id)} v-tile" aria-hidden="true">{vaultLetter(v.name)}</span>
+            {#if renaming === v.id}
+              <label class="sr-only" for={"vn-" + v.id}>Название базы</label>
+              <input
+                id={"vn-" + v.id}
+                bind:value={newName}
+                maxlength="64"
+                autocomplete="off"
+                onblur={() => finishRename(v)}
+                onkeydown={(e) => {
+                  if (e.key === "Enter") (e.preventDefault(), finishRename(v));
+                  else if (e.key === "Escape") (e.preventDefault(), e.stopPropagation(), (renaming = null));
+                }}
+              />
+            {:else}
+              <span class="g-value">
+                {v.name}{#if v.id === vaults?.current}<span class="caption secondary">{" · открыта"}</span>{/if}
+                <br /><span class="caption secondary">{vaultWhere(v)}</span>
+              </span>
+              <span class="g-acts">
+                <button class="btn btn-icon" onclick={() => startRename(v)} aria-label="Переименовать «{v.name}»" data-tip="Переименовать"><Icon name="edit" /></button>
+                {#if v.id !== "main"}
+                  <button class="btn btn-icon" onclick={() => ((removeTyped = ""), (removing = v))} aria-label="Убрать «{v.name}»" data-tip="Убрать с этого компьютера"><Icon name="trash" /></button>
+                {/if}
+              </span>
+            {/if}
+          </div>
+        {/each}
+        <div class="g-row">
+          <button class="btn btn-plain" onclick={() => (showAddVault = true)}><Icon name="plus" />Добавить базу…</button>
+        </div>
+      </div>
+      <p class="g-foot">
+        Например, личная и рабочая: у каждой свой файл и свой мастер-пароль, открыта одна.
+        {#if vaults && vaults.vaults.length > 1}Переключаться — в боковой панели и на экране блокировки.{:else}Можно хранить в том же репозитории — в своей ветке.{/if}
+      </p>
 
       <h3 class="g-head">Этот Mac</h3>
       <div class="group">
@@ -680,6 +814,22 @@
   }
   .path {
     overflow-wrap: anywhere;
+  }
+  .v-row {
+    padding-left: var(--s-3);
+  }
+  .v-row + .v-row::before,
+  .v-row + .g-row::before {
+    left: 44px;
+  }
+  .v-tile {
+    font-size: 12px;
+    font-weight: var(--w-bold);
+  }
+  #vr-form {
+    display: grid;
+    gap: var(--s-1);
+    margin-top: var(--s-3);
   }
   .end {
     justify-content: flex-end;

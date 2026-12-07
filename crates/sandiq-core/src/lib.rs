@@ -12,6 +12,7 @@ pub mod key;
 pub mod merge;
 pub mod model;
 pub mod projects;
+pub mod vaults;
 pub mod repo;
 pub mod search;
 pub mod store;

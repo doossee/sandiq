@@ -4,6 +4,7 @@
   import { toasts, toast } from "./lib/toast.svelte";
   import { draft, noteDraftLost, takeDraftLost } from "./lib/draft";
   import { updatedTo } from "./lib/update.svelte";
+  import { takeNoteAfterReload } from "./lib/vaults";
   import Welcome from "./components/Welcome.svelte";
   import Unlock from "./components/Unlock.svelte";
   import Main from "./components/Main.svelte";
@@ -45,7 +46,14 @@
 
   onMount(() => {
     refresh();
+    const note = takeNoteAfterReload();
+    if (note) toast(note, "info", 8000);
     const subs = [
+      // another vault is in use now: a fresh page for it
+      on("vault://switched", () => {
+        if (draft.dirty) noteDraftLost();
+        location.reload();
+      }),
       on("vault://locked", () => {
         if (draft.dirty) noteDraftLost();
         // a fresh page: nothing the unlocked session loaded stays in this webview
@@ -54,6 +62,8 @@
       // ⌘L / menu bar: the main window asks about unsaved edits first
       on("vault://lock-request", () => (draft.requestLock ? draft.requestLock() : api.lock())),
       on("vault://unlocked", () => refresh()),
+      // a vault added, renamed or removed: the switcher follows
+      on("vault://vaults", () => refresh()),
       on("vault://unlock-request", (p: { source?: "quick" | "browser" }) => {
         unlockSource = p?.source ?? null;
         refresh();

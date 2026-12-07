@@ -390,3 +390,72 @@ fn weak_master_password_refused() {
         Err(Error::WeakPassword(_))
     ));
 }
+
+/// Several vaults in one repository, a branch each (`vaults.rs`): they sync
+/// between computers without touching each other.
+#[test]
+fn vaults_share_a_repository_in_branches_of_their_own() {
+    use sandiq_core::vaults::{self, Registry};
+    let w = World::new();
+    let (mut main1, mut main2) = w.two_macs();
+
+    // Mac 1 adds a second vault: same repository, its own branch and password
+    let root1 = w.root.join("mac1");
+    let mut reg1 = Registry::load(&root1).unwrap();
+    let work = reg1.add("Работа", None).unwrap();
+    assert_eq!(work.id, "rabota");
+    reg1.save().unwrap();
+    let remote = vaults::default_remote(main1.settings(), &work.id).unwrap();
+    assert_eq!(remote.branch, "rabota");
+    let settings = vaults::settings_for_new(main1.settings(), Some(remote));
+    let mut work1 = Vault::create(
+        reg1.paths(&work.id),
+        settings,
+        "other battery horse staple wheel",
+        KdfParams::insecure_for_tests(),
+    )
+    .unwrap();
+    work1.set_name_in_file("Работа").unwrap();
+    add(&mut work1, "Jira", "j-0");
+    work1.save().unwrap();
+    assert!(matches!(work1.sync(&Auth::none(), None).unwrap(), SyncOutcome::Pushed { .. }));
+    assert_eq!(vaults::remote_vaults(&w.remote.to_string_lossy()).unwrap(), ["main", "rabota"]);
+
+    // main goes on syncing as before, the work branch untouched by it
+    add(&mut main1, "Mail", "m-0");
+    main1.save().unwrap();
+    main1.sync(&Auth::none(), None).unwrap();
+    main2.sync(&Auth::none(), None).unwrap();
+    find(&main2, "Mail");
+    assert!(main2.db().iter_all_entries().all(|e| e.get_title() != Some("Jira")));
+
+    // Mac 2 connects the work vault: its name comes from the file
+    let mut reg2 = Registry::load(&w.root.join("mac2")).unwrap();
+    let id = vaults::remote_vaults(&w.remote.to_string_lossy()).unwrap()[1].clone();
+    let info = reg2.add(&id, Some(&id)).unwrap();
+    let settings = vaults::settings_for_new(main2.settings(), vaults::default_remote(main2.settings(), &info.id));
+    let mut work2 =
+        Vault::clone_remote(reg2.paths(&info.id), settings, &Auth::none(), "other battery horse staple wheel").unwrap();
+    assert_eq!(work2.name_in_file(), Some("Работа"));
+    find(&work2, "Jira");
+    assert!(work2.db().iter_all_entries().all(|e| e.get_title() != Some("Mail")));
+
+    // changes on either side reach the other
+    add(&mut work2, "Confluence", "c-0");
+    work2.save().unwrap();
+    work2.sync(&Auth::none(), None).unwrap();
+    work1.sync(&Auth::none(), None).unwrap();
+    find(&work1, "Confluence");
+
+    // the main password does not open the work vault, nor the other way round
+    assert!(Vault::unlock(reg2.paths(&info.id), PW).is_err());
+
+    // a branch that is not there
+    let missing = Vault::clone_remote(
+        w.paths("mac3"),
+        vaults::settings_for_new(main2.settings(), vaults::default_remote(main2.settings(), "nope")),
+        &Auth::none(),
+        PW,
+    );
+    assert!(missing.unwrap_err().to_string().contains("нет базы «nope»"));
+}

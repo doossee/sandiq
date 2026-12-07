@@ -182,7 +182,12 @@ mod imp {
         }
         let exe = std::env::current_exe()?;
         let mut cmd = Command::new(exe);
+        // the agent serves exactly this vault, whatever folder or vault the
+        // command was started with
         cmd.arg("__agent")
+            .env("SANDIQ_HOME", &paths.home)
+            .env_remove("SANDIQ_VAULT")
+            .current_dir("/")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
