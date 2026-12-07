@@ -41,7 +41,8 @@ for deb in "$bundle"/deb/*.deb; do
   [ -e "$deb" ] || continue
   # the whole listing first: grep -q stops reading early and dpkg-deb would die of SIGPIPE
   files="$(dpkg-deb -c "$deb")"
-  grep -q '/usr/bin/sandiq-cli$' <<<"$files" || { echo "$deb has no /usr/bin/sandiq-cli:" >&2; echo "$files" >&2; exit 1; }
+  # dpkg-deb lists "usr/bin/…" or "./usr/bin/…" depending on the version
+  grep -qE '(^|[ /])usr/bin/sandiq-cli$' <<<"$files" || { echo "$deb has no /usr/bin/sandiq-cli:" >&2; echo "$files" >&2; exit 1; }
 done
 
 # command line tools
