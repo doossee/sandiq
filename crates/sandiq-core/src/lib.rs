@@ -6,6 +6,7 @@ pub mod config;
 pub mod error;
 pub mod generator;
 pub mod github;
+pub mod import;
 pub mod key;
 pub mod merge;
 pub mod model;

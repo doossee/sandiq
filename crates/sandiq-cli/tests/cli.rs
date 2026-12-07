@@ -398,3 +398,52 @@ fn secrets_from_stdin_not_arguments() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("Внимание"));
     assert_eq!(ok(&home, &["get", "bank", "-f", "PIN"]), "1111");
 }
+
+#[test]
+fn import_from_other_managers() {
+    let env = Env::new();
+    let home = env.home("mac1");
+    ok(&home, &["init"]);
+    let csv = env.tmp.path().join("bitwarden_export.csv");
+    std::fs::write(
+        &csv,
+        "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n\
+         Work,,login,GitHub,,PIN: 1234,0,https://github.com,octo,gh-secret,JBSWY3DPEHPK3PXP\n\
+         ,,login,Mail,,,0,https://mail.example.org,me,mail-secret,\n",
+    )
+    .unwrap();
+    let csv_s = csv.to_str().unwrap();
+
+    let dry = ok(&home, &["import", csv_s, "--dry-run"]);
+    assert!(dry.contains("Bitwarden"), "{dry}");
+    assert!(dry.contains("Будет добавлено: 2"), "{dry}");
+    let out = vault(&home, &["get", "github"], &format!("{PW}\n"));
+    assert_eq!(out.status.code(), Some(4), "dry run adds nothing");
+
+    let first = ok(&home, &["import", csv_s]);
+    assert!(first.contains("Добавлено: 2; уже есть в базе: 0"), "{first}");
+    assert!(first.contains("не зашифрован"), "{first}");
+    assert_eq!(ok(&home, &["get", "github"]), "gh-secret");
+    assert_eq!(ok(&home, &["get", "github", "-f", "PIN"]), "1234");
+    assert_eq!(ok(&home, &["totp", "github"]).len(), 6);
+    assert!(ok(&home, &["show", "github"]).contains("Work"));
+
+    let again = ok(&home, &["import", csv_s, "--remove"]);
+    assert!(again.contains("Добавлено: 0; уже есть в базе: 2"), "{again}");
+    assert!(!csv.exists(), "--remove deletes the export");
+
+    // another Sandiq / KeePass database, with its own password on the second line
+    let other = env.home("other");
+    ok(&other, &["init"]);
+    ok(&other, &["add", "Bank", "-u", "ivan", "--group", "Финансы"]);
+    let other_db = env.db("other");
+    let out = vault(&home, &["import", other_db.to_str().unwrap()], &format!("{PW}\n{PW}\n"));
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("KeePass") && text.contains("Добавлено: 1"), "{text}");
+    assert!(!text.contains("не зашифрован"), "{text}");
+    assert!(ok(&home, &["show", "bank"]).contains("Финансы"));
+
+    let out = vault(&home, &["import", other_db.to_str().unwrap()], &format!("{PW}\nwrong\n"));
+    assert!(!out.status.success());
+}

@@ -7,6 +7,7 @@
 //! sandiq get github -c                пароль в буфер обмена на 30 с
 //! sandiq add GitHub -u me --url github.com --generate
 //! sandiq sync                         синхронизировать с GitHub
+//! sandiq import bitwarden.json        перенести пароли из другой программы
 //! ```
 
 // Freed memory is zeroed: decrypted data must not outlive its buffers.
@@ -185,6 +186,26 @@ enum Command {
     Sync,
     /// Состояние синхронизации
     Status,
+    /// Перенести пароли из другой программы: CSV, JSON, .1pux, .zip или .kdbx
+    ///
+    /// Понимает выгрузки Apple Passwords, Chrome / Edge / Brave / Opera / Яндекс,
+    /// Firefox, Bitwarden, 1Password, LastPass, Dashlane, Proton Pass, KeePassXC,
+    /// KeePass, NordPass, RoboForm, Enpass и Keeper. То, что уже есть в базе,
+    /// пропускается. С --password-stdin: первая строка — мастер-пароль, вторая —
+    /// пароль от файла .kdbx.
+    Import {
+        /// Файл выгрузки
+        file: PathBuf,
+        /// Положить всё в эту группу (папки из файла сохранятся внутри неё)
+        #[arg(long)]
+        group: Option<String>,
+        /// Только показать, что будет добавлено
+        #[arg(long)]
+        dry_run: bool,
+        /// После импорта затереть и удалить файл (выгрузка не зашифрована)
+        #[arg(long)]
+        remove: bool,
+    },
     /// Сохранить копию базы (например, на флешку) и проверить, что она открывается
     Backup { dir: PathBuf },
     /// Сменить мастер-пароль
@@ -326,6 +347,19 @@ impl Ctx {
         let s = Zeroizing::new(all.trim_end_matches(['\r', '\n']).to_string());
         all.zeroize_now();
         Ok(s)
+    }
+
+    /// A second password (e.g. of a file being imported): the next line of
+    /// stdin with --password-stdin, otherwise a hidden prompt.
+    fn read_another_secret(&mut self, prompt_text: &str) -> Result<Zeroizing<String>> {
+        if self.password_stdin {
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            let s = Zeroizing::new(line.trim_end_matches(['\r', '\n']).to_string());
+            line.zeroize_now();
+            return Ok(s);
+        }
+        prompt::secret(prompt_text)
     }
 
     fn unlock(&mut self, paths: &Paths) -> Result<Vault> {
@@ -575,6 +609,63 @@ fn run(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
+        Command::Import {
+            file,
+            group,
+            dry_run,
+            remove,
+        } => {
+            use sandiq_core::import;
+            let size = std::fs::metadata(&file)
+                .with_context(|| format!("не читается {}", file.display()))?
+                .len();
+            if size > import::MAX_FILE {
+                bail!("файл больше 256 МБ");
+            }
+            let bytes = Zeroizing::new(std::fs::read(&file).with_context(|| format!("не читается {}", file.display()))?);
+            // a broken or unknown file fails before the master password is asked
+            let parsed = if import::needs_password(&bytes) {
+                None
+            } else {
+                Some(import::read(&bytes, None)?)
+            };
+            let mut vault = ctx.unlock(&paths)?;
+            let parsed = match parsed {
+                Some(p) => p,
+                None => {
+                    let pw = ctx.read_another_secret(&format!("Пароль от {}: ", file.display()))?;
+                    import::read(&bytes, Some(&pw))?
+                }
+            };
+            let group = group.as_deref().map(str::trim).filter(|g| !g.is_empty());
+            let report = if dry_run {
+                import::preview(vault.db(), &parsed, group)
+            } else {
+                vault.modify(|db| import::apply(db, &parsed, group))?
+            };
+            print_import_report(&report, dry_run);
+            if dry_run {
+                return Ok(());
+            }
+            if report.added > 0 {
+                vault.save()?;
+            }
+            if report.plaintext {
+                if remove {
+                    import::remove_file(&file)?;
+                    println!("Файл {} затёрт и удалён.", file.display());
+                } else {
+                    println!(
+                        "Файл {} не зашифрован: когда проверите, что всё на месте, удалите его (и из корзины) — или запустите импорт с --remove.",
+                        file.display()
+                    );
+                }
+            }
+            if report.added > 0 {
+                after_change(&mut vault)?;
+            }
+            Ok(())
+        }
         Command::Backup { dir } => {
             let mut vault = ctx.unlock(&paths)?;
             let path = vault.backup_to(&dir)?;
@@ -793,6 +884,34 @@ fn print_outcome(outcome: &SyncOutcome) {
 }
 
 /// After a change: try to sync quietly, never fail the command because of the network.
+fn print_import_report(r: &sandiq_core::import::Report, dry_run: bool) {
+    println!("{}: записей в файле — {}.", r.source_name, r.total);
+    let verb = if dry_run { "Будет добавлено" } else { "Добавлено" };
+    let mut line = format!("{verb}: {}; уже есть в базе: {}", r.added, r.duplicates);
+    if r.attachments > 0 {
+        line.push_str(&format!("; вложений: {}", r.attachments));
+    }
+    println!("{line}.");
+    if !r.folders.is_empty() {
+        println!("Группы: {}.", r.folders.join(", "));
+    }
+    if r.changed > 0 {
+        println!(
+            "У {} тот же сайт и логин, что у записи в базе, но другой пароль — сохранены обе, проверьте, какой верный.",
+            records_ru(r.changed)
+        );
+    }
+    for n in &r.notices {
+        println!("{n}");
+    }
+}
+
+/// "1 записи", "5 записей" (after «у»).
+fn records_ru(n: usize) -> String {
+    let word = if n % 10 == 1 && n % 100 != 11 { "записи" } else { "записей" };
+    format!("{n} {word}")
+}
+
 fn after_change(vault: &mut Vault) -> Result<()> {
     if vault.settings().remote.is_none() {
         return Ok(());
@@ -836,16 +955,10 @@ fn apply_args(ctx: &mut Ctx, data: &mut EntryData, a: &EntryArgs, editing: bool)
             }
             o
         };
-        data.otp = if o.trim().is_empty() || o.starts_with("otpauth://") {
-            o.trim().to_string()
+        data.otp = if o.trim().is_empty() {
+            String::new()
         } else {
-            // bare secret → URI
-            totp::Totp::parse(o)?;
-            format!(
-                "otpauth://totp/{}?secret={}",
-                url_escape(&data.title),
-                o.replace(' ', "").to_uppercase()
-            )
+            totp::uri_for(o, &data.title)?
         };
     }
     for (list, protected) in [(&a.fields, false), (&a.secret_fields, true)] {
@@ -893,12 +1006,6 @@ fn apply_args(ctx: &mut Ctx, data: &mut EntryData, a: &EntryArgs, editing: bool)
         // keep the current password
     }
     Ok(())
-}
-
-fn url_escape(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_string() } else { format!("%{:02X}", c as u32 & 0xff) })
-        .collect()
 }
 
 fn title_of(vault: &Vault, id: EntryId) -> String {

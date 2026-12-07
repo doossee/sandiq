@@ -182,6 +182,24 @@ pub fn otp_uri_of(entry: &Entry) -> Option<String> {
     ))
 }
 
+/// A 2FA secret ready for the `otp` field: an `otpauth://totp/` URI stays as
+/// it is, a bare base32 secret becomes `otpauth://totp/<label>?secret=…`
+/// (30 s, 6 digits, SHA-1 — what authenticator apps assume).
+pub fn uri_for(s: &str, label: &str) -> Result<String> {
+    let s = s.trim();
+    Totp::parse(s)?;
+    if s.to_ascii_lowercase().starts_with("otpauth://") {
+        return Ok(s.to_string());
+    }
+    let secret: String = s
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-' && *c != '=')
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    let label = if label.trim().is_empty() { "Sandiq" } else { label.trim() };
+    Ok(format!("otpauth://totp/{}?secret={secret}", urlencode(label)))
+}
+
 fn urlencode(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }
