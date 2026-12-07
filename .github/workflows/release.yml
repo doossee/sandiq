@@ -1,9 +1,16 @@
-# Builds Sandiq for every supported platform and, for a version tag, publishes a
-# GitHub release with checksums and build provenance (SLSA attestations).
+# Builds Sandiq for every supported platform and publishes a GitHub release with
+# checksums and build provenance (SLSA attestations). What a run does is decided by
+# scripts/release/plan.sh:
 #
-#   git tag v0.3.0 && git push origin v0.3.0      → release
+#   push to main with a version that has no tag yet → release v<version>
+#     (the tag is made at the end, on the pushed commit; a version already
+#     released → the run stops after the plan, nothing is built)
+#   a release created on github.com (or a pushed tag v*) → release that tag
 #   push to a release/** branch, or Actions → Release → Run workflow
 #                                                 → test build, files kept as run artifacts
+#
+# Bumping the version on main therefore ships it: installed copies offer the update
+# within a day (docs/updates.md).
 #
 # Every third-party step is pinned to a commit. The only secret besides the workflow's own
 # GITHUB_TOKEN is the update key (TAURI_SIGNING_PRIVATE_KEY + _PASSWORD): it is used by the
@@ -15,7 +22,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
-    branches: ["release/**"]
+    branches: ["main", "release/**"]
   workflow_dispatch:
 
 permissions:
@@ -31,8 +38,28 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-22.04
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/release/plan.sh > plan.txt
+          cat plan.txt
+          grep -E '^(build|tag)=' plan.txt >> "$GITHUB_OUTPUT"
+
   build:
     name: ${{ matrix.name }}
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -53,8 +80,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-          # release (tag) builds start from clean caches
-          cache: ${{ !startsWith(github.ref, 'refs/tags/') && 'npm' || '' }}
+          # release builds start from clean caches
+          cache: ${{ needs.plan.outputs.tag == '' && 'npm' || '' }}
           cache-dependency-path: app/package-lock.json
 
       - name: Rust ${{ env.RUST_VERSION }}
@@ -73,8 +100,8 @@ jobs:
             libssl-dev patchelf file libfuse2
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        # cargo does not re-check cached crates: none for release (tag) builds
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        # cargo does not re-check cached crates: none for release builds
+        if: needs.plan.outputs.tag == ''
         with:
           path: |
             ~/.cargo/registry/index
@@ -129,6 +156,8 @@ jobs:
 
   extension:
     name: Browser extension
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -137,7 +166,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: ${{ !startsWith(github.ref, 'refs/tags/') && 'npm' || '' }}
+          cache: ${{ needs.plan.outputs.tag == '' && 'npm' || '' }}
           cache-dependency-path: extension/package-lock.json
       - name: Build and test
         working-directory: extension
@@ -162,7 +191,7 @@ jobs:
     # the key never shares a machine with the build's npm packages or their install
     # scripts. Without the key it signs nothing and the release has no in-app update.
     name: Sign the update
-    needs: build
+    needs: [plan, build]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -185,8 +214,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: scripts/release/sign-update.sh dist
       - name: Update manifest (latest.json)
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: scripts/release/latest-json.sh "${{ github.ref_name }}" dist
+        if: needs.plan.outputs.tag != ''
+        run: scripts/release/latest-json.sh "${{ needs.plan.outputs.tag }}" dist
       - name: Keep only the signatures and the manifest
         run: |
           mkdir update
@@ -200,8 +229,8 @@ jobs:
 
   release:
     name: Publish release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, extension, update]
+    if: needs.plan.outputs.tag != ''
+    needs: [plan, build, extension, update]
     runs-on: ubuntu-22.04
     permissions:
       contents: write # create the release
@@ -227,7 +256,7 @@ jobs:
       - name: Create or fill the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.plan.outputs.tag }}
         run: |
           notes="docs/releases/${TAG}.md"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -241,5 +270,11 @@ jobs:
             fi
           else
             if [ -f "$notes" ]; then args=(--notes-file "$notes"); else args=(--generate-notes); fi
-            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "Sandiq ${TAG#v}" --verify-tag "${args[@]}"
+            if [ "$GITHUB_REF" = "refs/tags/$TAG" ]; then
+              args+=(--verify-tag)
+            else
+              # a version bump on main: the tag is made here, on the commit that was built
+              args+=(--target "$GITHUB_SHA")
+            fi
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "Sandiq ${TAG#v}" "${args[@]}"
           fi

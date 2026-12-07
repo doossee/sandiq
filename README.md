@@ -71,14 +71,16 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 gh attestation verify Sandiq_0.3.0_macos-arm64.dmg --repo doossee/sandiq
 ```
 
-Как выпустить новую версию: поднять версию в `Cargo.toml`, `app/package.json`,
-`app/src-tauri/tauri.conf.json`, `extension/static/manifest.json`, описать изменения в
-`docs/releases/v<версия>.md`, затем `git tag v<версия> && git push origin v<версия>` —
-`.github/workflows/release.yml` соберёт все платформы, подпишет обновления ключом из секретов
-репозитория (как создать ключ — [docs/updates.md](docs/updates.md)) и опубликует релиз. Без терминала:
-на github.com «Releases → Draft a new release», новый тег `v<версия>` на `main`, «Publish release» —
-сборка запустится сама и через ~20 минут приложит к релизу все файлы (пустое описание заменит
-заметками из `docs/releases/`).
+Как выпустить новую версию: поднять версию везде, где она записана (`Cargo.toml`,
+`app/src-tauri/Cargo.toml`, `app/src-tauri/tauri.conf.json`, `app/package.json`,
+`extension/package.json`, `extension/static/manifest.json` и lock-файлы), описать изменения в
+`docs/releases/v<версия>.md` и отправить в `main`. `.github/workflows/release.yml` увидит версию
+без тега, соберёт все платформы, подпишет обновления ключом из секретов репозитория (как
+создать ключ — [docs/updates.md](docs/updates.md)), опубликует релиз и поставит тег
+`v<версия>` на этот commit — через ~25 минут установленные копии смогут обновиться. Если версии
+в файлах расходятся, сборка остановится сразу. Отправка в `main` без новой версии ничего не
+собирает. Можно и по-старому: на github.com «Releases → Draft a new release», тег `v<версия>`,
+«Publish release» — сборка приложит файлы к этому релизу.
 
 ## Восстановление доступа — прочитайте до переноса паролей
 
