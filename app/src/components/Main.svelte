@@ -40,7 +40,7 @@
   let loaded = $state(false);
   let showSettings = $state(false);
   let showGenerator = $state(false);
-  let settingsFocus = $state<"github" | "repo" | null>(null);
+  let settingsFocus = $state<"github" | "repo" | "import" | null>(null);
   let narrow = $state(false);
   let sidebarOpen = $state(true);
   let listFocused = $state(false);
@@ -497,7 +497,7 @@
     }
   }
 
-  function openSettings(focus: "github" | "repo" | null = null) {
+  function openSettings(focus: "github" | "repo" | "import" | null = null) {
     settingsFocus = focus;
     showSettings = true;
   }
@@ -988,8 +988,11 @@
             <svg viewBox="0 0 16 16"><circle cx="8" cy="6.6" r="2.3" /><path d="M6.9 8.3 6.2 12.4h3.6L9.1 8.3z" /></svg>
           </div>
           <h2>В базе пока нет записей</h2>
-          <p class="secondary">Добавьте первую вручную или войдите на сайт в браузере: расширение Sandiq предложит сохранить пароль.</p>
-          <button class="btn btn-primary btn-lg btn-pill" onclick={() => openView("new")}><Icon name="plus" />Новая запись</button>
+          <p class="secondary">Перенесите пароли из браузера или другого менеджера паролей, добавьте первую запись вручную или войдите на сайт в браузере: расширение Sandiq предложит сохранить пароль.</p>
+          <div class="d-empty-acts">
+            <button class="btn btn-primary btn-lg btn-pill" onclick={() => openView("new")}><Icon name="plus" />Новая запись</button>
+            <button class="btn btn-lg btn-pill" onclick={() => openSettings("import")}><Icon name="import" />Перенести из другой программы…</button>
+          </div>
           <p class="caption secondary">Потом любую запись можно найти из любого приложения: <span class="kbd">⌥Space</span></p>
         </div>
       {:else if current}
@@ -1501,6 +1504,12 @@
     margin: 0 auto;
     padding: var(--s-12) var(--s-6);
     text-align: center;
+  }
+  .d-empty-acts {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--s-2);
   }
   .d-empty :global(.d-empty-ico) {
     width: 36px;

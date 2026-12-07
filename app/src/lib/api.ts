@@ -102,6 +102,24 @@ export interface AppInfo {
   db_file: string;
 }
 
+/** What an import did (or, in a preview, would do). Counts only, no contents. */
+export interface ImportReport {
+  source: string;
+  source_name: string;
+  total: number;
+  added: number;
+  duplicates: number;
+  /** same site and login as an entry in the database, another password: both kept */
+  changed: number;
+  attachments: number;
+  folders: string[];
+  notices: string[];
+  /** the file is not encrypted and is worth deleting */
+  plaintext: boolean;
+}
+
+export type ImportPreview = { needs_password: true } | { needs_password: false; report: ImportReport };
+
 export interface Pairing {
   client_id: string;
   name: string;
@@ -169,6 +187,11 @@ export const api = {
   githubLogout: () => invoke<void>("github_logout"),
   githubRepos: () => invoke<string[]>("github_repos"),
   backup: (dir: string) => invoke<string>("backup", { dir }),
+  importPreview: (path: string, password: string | null, group: string | null) =>
+    invoke<ImportPreview>("import_preview", { path, password, group }),
+  importApply: (path: string, password: string | null, group: string | null) =>
+    invoke<ImportReport>("import_apply", { path, password, group }),
+  importRemoveFile: (path: string) => invoke<void>("import_remove_file", { path }),
   updateSettings: (patch: Record<string, unknown>) => invoke<void>("update_settings", { patch }),
   changeMasterPassword: (current: string, next: string) =>
     invoke<void>("change_master_password", { current, new: next }),

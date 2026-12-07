@@ -126,7 +126,7 @@ impl Notes {
             ));
         }
         if self.trashed > 0 {
-            v.push(format!("Из корзины не переносятся: {}.", records(self.trashed)));
+            v.push(format!("Записи из корзины не переносятся (их {}).", self.trashed));
         }
         if self.empty > 0 {
             v.push(format!("Пустых строк пропущено: {}.", self.empty));

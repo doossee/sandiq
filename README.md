@@ -19,8 +19,8 @@ KeePassXC (Mac, Windows, Linux), KeePassDX (Android) и KeePassium (iPhone).
 | **Быстрый поиск** (⌥Space): ввод → Enter, пароль в буфере на 30 секунд | **Блокировка**: мастер-пароль или Touch ID; видно, почему база закрыта |
 | <img alt="Изменение записи GitHub: поля в карточках, кнопки Отмена и Сохранить" src="docs/screenshots/edit.webp"> | <img alt="Контекстное меню записи Hetzner: скопировать пароль, логин, код 2FA, адрес, изменить, удалить" src="docs/screenshots/context-menu.webp"> |
 | **Изменение** прямо в карточках; новый пароль придуман заранее | **Контекстное меню** и меню приложения со всеми командами и клавишами |
-| <img alt="Настройки в тёмной теме: вкладки Основные, Синхронизация, Мастер-пароль, Браузеры, Копии" src="docs/screenshots/settings.webp"> | <img alt="Первый запуск: создать новую базу, скачать базу с GitHub, открыть файл KeePass" src="docs/screenshots/welcome.webp"> |
-| **Настройки**: блокировка, синхронизация, мастер-пароль, браузеры, копии | **Первый запуск**: новая база, база с GitHub или файл KeePass |
+| <img alt="Настройки в тёмной теме: вкладки Основные, Синхронизация, Мастер-пароль, Браузеры, Копии, Импорт" src="docs/screenshots/settings.webp"> | <img alt="Первый запуск: создать новую базу, скачать базу с GitHub, открыть файл KeePass" src="docs/screenshots/welcome.webp"> |
+| **Настройки**: блокировка, синхронизация, мастер-пароль, браузеры, копии, импорт | **Первый запуск**: новая база, база с GitHub или файл KeePass |
 
 Снимки сделаны в превью интерфейса в браузере (`cd app && npm run screens:readme`); в самом
 приложении на macOS боковая панель и окно поиска полупрозрачные, шрифт — системный SF Pro.
@@ -206,6 +206,25 @@ sandiq init --import ~/Passwords.kdbx --repo you/vault
 То же самое в приложении: экран приветствия → «Создать новую базу» / «Скачать базу с GitHub» /
 «Открыть файл KeePass».
 
+Пароли из браузера или другого менеджера паролей — Пароли Apple, Chrome, Edge, Brave, Opera,
+Яндекс, Firefox, Bitwarden, 1Password, LastPass, Dashlane, Proton Pass, KeePass(XC), NordPass,
+RoboForm, Enpass, Keeper или любой CSV — переносятся в уже созданную базу: выгрузите их там
+в файл и
+
+```bash
+sandiq import ~/Downloads/export.csv --dry-run
+```
+
+(покажет, что добавится), затем
+
+```bash
+sandiq import ~/Downloads/export.csv --remove
+```
+
+(добавит и затрёт файл — выгрузка не зашифрована). В приложении — «Настройки → Импорт». Папки
+и коды 2FA сохраняются, то, что уже есть в базе, пропускается. Где в каждой программе
+выгрузка и что переносится — [docs/import.md](docs/import.md).
+
 ## CLI
 
 ```text
@@ -225,6 +244,8 @@ sandiq rm github                 в корзину (30 дней);  sandiq restor
 sandiq gen [-l 24] [--words 5]   генератор
 sandiq sync / sandiq status       синхронизация и её состояние
 sandiq backup /Volumes/USB       копия с проверкой, что она открывается
+sandiq import export.csv [--dry-run] [--group G] [--remove]
+                                 перенести пароли из другой программы (docs/import.md)
 sandiq passwd                    сменить мастер-пароль
 ```
 

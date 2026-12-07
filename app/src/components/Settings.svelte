@@ -5,6 +5,7 @@
   import { toast } from "../lib/toast.svelte";
   import { dateLong, parseUtc } from "../lib/format";
   import GitHubConnect from "./GitHubConnect.svelte";
+  import Import from "./Import.svelte";
   import Dialog from "./Dialog.svelte";
   import Icon from "./Icon.svelte";
   import PasswordAids from "./PasswordAids.svelte";
@@ -19,17 +20,18 @@
   }: {
     info: AppInfo;
     status?: Status | null;
-    focusOn?: "github" | "repo" | null;
+    focusOn?: "github" | "repo" | "import" | null;
     onChanged: () => void;
   } = $props();
 
-  type Tab = "general" | "sync" | "master" | "browsers" | "backup";
+  type Tab = "general" | "sync" | "master" | "browsers" | "backup" | "import";
   const TABS: { id: Tab; label: string; icon: string; tile: string }[] = [
     { id: "general", label: "Основные", icon: "sliders", tile: "t-gray" },
     { id: "sync", label: "Синхронизация", icon: "sync", tile: "t-blue" },
     { id: "master", label: "Мастер-пароль", icon: "key", tile: "t-orange" },
     { id: "browsers", label: "Браузеры", icon: "globe", tile: "t-indigo" },
     { id: "backup", label: "Копии", icon: "drive", tile: "t-green" },
+    { id: "import", label: "Импорт", icon: "import", tile: "t-purple" },
   ];
   let tab = $state<Tab>("general");
 
@@ -77,7 +79,9 @@
     clipboard = info.settings.clipboard_seconds;
     device = info.device_name;
     pairings = await api.pairings().catch(() => []);
-    if (focusOn) {
+    if (focusOn === "import") {
+      tab = "import";
+    } else if (focusOn) {
       tab = "sync";
       await tick();
       if (focusOn === "repo") {
@@ -495,6 +499,8 @@
       <div class="p-actions end">
         <button class="btn" onclick={() => run(() => api.installBrowserHost(), "Готово: браузеры найдут Sandiq")}>Зарегистрировать в браузерах</button>
       </div>
+    {:else if tab === "import"}
+      <Import {onChanged} />
     {:else}
       <div class="group">
         <div class="g-row">

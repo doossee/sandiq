@@ -8,6 +8,7 @@
 //   ghinstall=1 (the app is not installed on the repository yet; installed after two checks)
 //   ghinstall=hold (never installed)   ghexp=1 (own app with expiring tokens)   ghwait=ms (time to confirm)
 //   Updates: upd=new (0.5.0 is out)   upd=source|unsigned|package (this copy cannot update itself)   updfail=1 (install fails)
+//   Import: file=kdbx (the picked file is a KeePass database; password "secret")   importfail=1 (unreadable file)
 (() => {
   window.__SANDIQ_PREVIEW__ = true; // keep opaque colours: there is no native window material here
   const params = new URLSearchParams(location.search);
@@ -66,6 +67,10 @@
     const b = base[e.id] || {};
     return { title: e.title, username: e.username, password: b.password || "Tr0ub4dor&3-" + e.id, urls: b.urls || e.urls, notes: b.notes || "", tags: e.tags, fields: b.fields || [], otp: e.has_otp ? b.otp || base.a1.otp : "" };
   };
+  const importReport = (kdbx) => kdbx
+    ? { source: "kee_pass", source_name: "KeePass", total: 41, added: 38, duplicates: 3, changed: 0, attachments: 2, folders: ["Банк", "Работа"], notices: [], plaintext: false }
+    : { source: "bitwarden", source_name: "Bitwarden", total: 312, added: 298, duplicates: 14, changed: 5, attachments: 0, folders: ["Work", "Personal", "Финансы"],
+        notices: ["Ключи входа (passkey) не переносятся: они есть у 3 записей — вход по паролю в этих записях сохранится, ключ создайте заново на сайте.", "Записи из корзины не переносятся (их 2)."], plaintext: true };
   const touch = params.get("touch");
   const match = (e, q) => (e.title + " " + e.username + " " + e.urls.join(" ") + " " + e.tags.join(" ")).toLowerCase().includes(q.toLowerCase());
 
@@ -159,7 +164,15 @@
     lock: () => { state.unlocked = false; emit("vault://locked", { reason: "manual" }); return null; },
     copy_field: () => { if (params.get("copyfail")) throw "буфер обмена занят другим приложением"; return 30; },
     copy_text: () => { if (params.get("copyfail")) throw "буфер обмена занят другим приложением"; return 30; },
-    "plugin:dialog|open": () => "/Volumes/USB",
+    "plugin:dialog|open": (a) => (a.options?.directory ? "/Volumes/USB" : params.get("file") === "kdbx" ? "/Users/me/Documents/old.kdbx" : "/Users/me/Downloads/bitwarden_export_20261207.json"),
+    import_preview: (a) => wait(400).then(() => {
+      if (params.get("importfail")) throw "файл Bitwarden зашифрован. Выгрузите заново: «Инструменты → Экспорт хранилища», формат «.json» (без «зашифрованного»)";
+      if (params.get("file") === "kdbx" && a.password == null) return { needs_password: true };
+      if (params.get("file") === "kdbx" && a.password !== "secret") throw "неверный мастер-пароль или файл повреждён";
+      return { needs_password: false, report: importReport(params.get("file") === "kdbx") };
+    }),
+    import_apply: (a) => wait(700).then(() => { const r = importReport(params.get("file") === "kdbx"); entries.push({ id: "i1", title: "Imported", username: "me", urls: [], tags: [], group: a.group ? [a.group] : [], has_password: true, has_otp: false, attachments: [], in_trash: false, trashed_at: null, modified: day(29) }); emit("vault://changed", {}); return r; }),
+    import_remove_file: () => wait(200, null),
     backup: () => wait(1200).then(() => { if (params.get("backupfail")) throw "на флешке нет места"; return "/Volumes/USB/vault-2026-11-29.kdbx"; }),
     update_settings: (a) => {
       const { device_name, ...rest } = a.patch;

@@ -515,6 +515,64 @@ pub async fn backup(core: Ctx<'_>, dir: String) -> R<String> {
     Ok(path.display().to_string())
 }
 
+// ---------------------------------------------------------------- import
+
+/// The export last imported: the only file `import_remove_file` may delete, so
+/// the page cannot ask the app to delete arbitrary files.
+static LAST_IMPORT: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+fn read_export(path: &str) -> R<Zeroizing<Vec<u8>>> {
+    use sandiq_core::import::MAX_FILE;
+    let path = std::path::Path::new(path);
+    if std::fs::metadata(path).map_err(err)?.len() > MAX_FILE {
+        return Err("Файл больше 256 МБ".into());
+    }
+    Ok(Zeroizing::new(std::fs::read(path).map_err(err)?))
+}
+
+fn read_parsed(path: &str, password: Option<&str>) -> R<sandiq_core::import::Parsed> {
+    sandiq_core::import::read(&read_export(path)?, password).map_err(err)
+}
+
+/// What importing the file would do. `{needs_password: true}` for a KeePass
+/// file opened without its password.
+#[tauri::command]
+pub async fn import_preview(core: Ctx<'_>, path: String, password: Option<Zeroizing<String>>, group: Option<String>) -> R<Value> {
+    core.touch();
+    let bytes = read_export(&path)?;
+    if password.is_none() && sandiq_core::import::needs_password(&bytes) {
+        return Ok(json!({ "needs_password": true }));
+    }
+    let parsed = sandiq_core::import::read(&bytes, password.as_deref().map(String::as_str)).map_err(err)?;
+    drop(bytes);
+    let group = group.as_deref().map(str::trim).filter(|g| !g.is_empty());
+    let report = core.with(|v| Ok(sandiq_core::import::preview(v.db(), &parsed, group)))?;
+    Ok(json!({ "needs_password": false, "report": report }))
+}
+
+#[tauri::command]
+pub async fn import_apply(core: Ctx<'_>, path: String, password: Option<Zeroizing<String>>, group: Option<String>) -> R<Value> {
+    core.touch();
+    let parsed = read_parsed(&path, password.as_deref().map(String::as_str))?;
+    let group = group.as_deref().map(str::trim).filter(|g| !g.is_empty());
+    let report = core.change(|v| v.modify(|db| sandiq_core::import::apply(db, &parsed, group)))?;
+    *LAST_IMPORT.lock().unwrap() = report.plaintext.then(|| std::path::PathBuf::from(&path));
+    serde_json::to_value(report).map_err(err)
+}
+
+/// Overwrites and deletes the export just imported (it is not encrypted).
+#[tauri::command]
+pub fn import_remove_file(core: Ctx, path: String) -> R<()> {
+    core.touch();
+    let mut last = LAST_IMPORT.lock().unwrap();
+    if last.as_deref() != Some(std::path::Path::new(&path)) {
+        return Err("Удалить можно только файл, из которого только что был импорт".into());
+    }
+    sandiq_core::import::remove_file(std::path::Path::new(&path)).map_err(err)?;
+    *last = None;
+    Ok(())
+}
+
 #[derive(Deserialize)]
 pub struct SettingsPatch {
     autolock_minutes: Option<u64>,
