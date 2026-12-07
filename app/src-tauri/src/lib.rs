@@ -1,6 +1,7 @@
 //! Sandiq desktop app: windows, menu-bar icon, global shortcut, background
 //! threads (auto-lock, sync, clipboard clearing) and the browser bridge.
 
+mod cli;
 mod commands;
 pub mod core;
 mod menubar;
@@ -222,6 +223,9 @@ pub fn run() {
                 let _ = core.set_quick_unlock(false, None);
             }
 
+            // the terminal command copied from an older AppImage follows the update
+            std::thread::spawn(cli::refresh);
+
             // sync scheduler
             let (tx, rx) = std::sync::mpsc::channel();
             core.set_sync_sender(tx);
@@ -341,6 +345,9 @@ pub fn run() {
             commands::pairings,
             commands::unpair,
             commands::install_browser_host,
+            commands::cli_status,
+            commands::cli_install,
+            commands::cli_remove,
             commands::counts,
             commands::snooze_backup,
             commands::open_in_main,

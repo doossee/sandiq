@@ -126,6 +126,11 @@ export interface Pairing {
   created: string;
 }
 
+/** The `sandiq` command bundled with the app (Settings → Terminal). */
+export type CliStatus =
+  | { supported: false }
+  | { supported: true; path: string; state: "no" | "yes" | "outdated" | "other"; on_path: boolean };
+
 export function emptyEntry(): EntryData {
   return { title: "", username: "", password: "", urls: [], notes: "", tags: [], fields: [], otp: "" };
 }
@@ -199,6 +204,9 @@ export const api = {
   pairings: () => invoke<Pairing[]>("pairings"),
   unpair: (clientId: string) => invoke<void>("unpair", { clientId }),
   installBrowserHost: () => invoke<string[]>("install_browser_host"),
+  cliStatus: () => invoke<CliStatus>("cli_status"),
+  cliInstall: () => invoke<CliStatus>("cli_install"),
+  cliRemove: () => invoke<CliStatus>("cli_remove"),
   counts: () => invoke<{ all: number; trash: number }>("counts"),
   snoozeBackup: (days = 7) => invoke<void>("snooze_backup", { days }),
   openInMain: (query: string) => invoke<void>("open_in_main", { query }),

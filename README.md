@@ -39,6 +39,22 @@ KeePassXC (Mac, Windows, Linux), KeePassDX (Android) и KeePassium (iPhone).
 | Windows ARM64 | `setup.exe` (`windows-arm64`) | `sandiq-cli_<версия>_windows-arm64.zip` |
 | Chrome / Edge | `sandiq-extension_<версия>.zip` (см. «Расширение браузера») | |
 
+**Команда `sandiq`** — для терминала, скриптов и [секретов проектов](docs/projects.md). С версии
+0.5.0 она входит в приложение для macOS и Linux: «Настройки → Терминал → Установить», и дальше
+обновляется вместе с ним (на Mac система один раз спросит пароль администратора: команда
+ставится в общую папку `/usr/local/bin`). Без приложения — на сервере, в Docker, в CI — одной
+строкой:
+
+```bash
+curl -fsSL https://github.com/doossee/sandiq/releases/latest/download/install.sh | sh
+```
+
+Скрипт ([scripts/install.sh](scripts/install.sh)) берёт сборку для вашей системы (на Linux —
+статическую: она работает в любом дистрибутиве, в Alpine и `scratch`), сверяет контрольную
+сумму с `SHA256SUMS.txt` выпуска и кладёт `sandiq` в `/usr/local/bin` (если туда можно писать,
+например под root в Docker) или в `~/.local/bin`. Версия — `SANDIQ_VERSION=0.5.0`, папка —
+`SANDIQ_INSTALL_DIR`. На Windows — архив из таблицы.
+
 **macOS.** Сборки не подписаны сертификатом Apple Developer (у проекта его нет), поэтому при
 первом запуске macOS скажет, что не может проверить разработчика. Перетащите Sandiq в «Программы»
 и снимите карантин:
@@ -465,12 +481,13 @@ crates/sandiq-core     ядро: store (файл), model (записи), merge, 
 crates/sandiq-cli      CLI `sandiq`; agent — база открыта между командами
 crates/sandiq-bridge   канал расширение ↔ приложение; sandiq-native-host; sandiq-bridge-dev (тестовый сервер)
 crates/sandiq-macos    Touch ID (Связка ключей), события сна и блокировки
-app/                  приложение: src-tauri (Rust), src (Svelte 5 + TypeScript)
+app/                  приложение: src-tauri (Rust; cli — установка команды sandiq), src (Svelte 5 + TypeScript)
 extension/            расширение Chrome / Edge (Manifest V3)
 third_party/keepass   keepass-rs 0.17.0 + правки Sandiq
 design/               визуальная система и прототипы интерфейса
 docs/                 протокол расширения, импорт, секреты проектов и серверов, снимки экранов
 action.yml            GitHub Action: переменные запечатанного окружения для шагов job (docs/servers.md)
+scripts/install.sh    установка команды sandiq одной строкой (curl … | sh)
 ```
 
 Данные на Mac: `~/Library/Application Support/Sandiq/` (`repo/vault.kdbx`, `config.toml`,

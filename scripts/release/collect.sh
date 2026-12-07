@@ -32,6 +32,16 @@ if [ -d "$bundle/macos/Sandiq.app" ]; then
   echo "  $bundle/macos/Sandiq.app -> Sandiq_${version}_${platform}.app.tar.gz"
 fi
 
+# the app carries the sandiq command (Settings → Terminal links it)
+if [ -d "$bundle/macos/Sandiq.app" ] && [ ! -x "$bundle/macos/Sandiq.app/Contents/MacOS/sandiq-cli" ]; then
+  echo "Sandiq.app has no Contents/MacOS/sandiq-cli" >&2
+  exit 1
+fi
+for deb in "$bundle"/deb/*.deb; do
+  [ -e "$deb" ] || continue
+  dpkg-deb -c "$deb" | grep -q '/usr/bin/sandiq-cli$' || { echo "$deb has no /usr/bin/sandiq-cli" >&2; exit 1; }
+done
+
 # command line tools
 ext=""
 case "$target" in *windows*) ext=".exe" ;; esac

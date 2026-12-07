@@ -24,7 +24,13 @@ sandiq env key  myapp/production    ──►    SANDIQ_KEY              (сек
 
 С версии 0.5.0. Для серверов есть статическая сборка CLI для Linux
 (`sandiq-cli_<версия>_linux-x64-musl.tar.gz`, `…linux-arm64-musl…`): один файл без
-зависимостей, работает в Alpine, distroless, `scratch` и на старых дистрибутивах.
+зависимостей, работает в Alpine, distroless, `scratch` и на старых дистрибутивах. Поставить
+её (с проверкой контрольной суммы) — одной строкой:
+
+```bash
+curl -fsSL https://github.com/doossee/sandiq/releases/latest/download/install.sh | sh
+```
+
 `sandiq run` добавляет к запуску около трети секунды (расшифровка, 64 МБ памяти на это время)
 и дальше памяти не занимает: Sandiq заменяет себя командой.
 
@@ -96,8 +102,7 @@ sandiq env export --file deploy/myapp-production.kdbx -f github -o "$GITHUB_ENV"
 ```dockerfile
 FROM alpine:3.21
 ARG SANDIQ_VERSION=0.5.0
-RUN wget -qO- "https://github.com/doossee/sandiq/releases/download/v${SANDIQ_VERSION}/sandiq-cli_${SANDIQ_VERSION}_linux-x64-musl.tar.gz" \
-    | tar -xz -C /tmp && mv /tmp/sandiq-cli_*/sandiq /usr/local/bin/ && rm -rf /tmp/sandiq-cli_*
+RUN wget -qO- "https://github.com/doossee/sandiq/releases/download/v${SANDIQ_VERSION}/install.sh" | sh
 COPY deploy/myapp-production.kdbx /app/secrets.kdbx
 ENV SANDIQ_FILE=/app/secrets.kdbx
 ENTRYPOINT ["sandiq", "run", "--"]

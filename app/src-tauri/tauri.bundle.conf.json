@@ -1,5 +1,5 @@
 {
   "bundle": {
-    "externalBin": ["binaries/sandiq-native-host"]
+    "externalBin": ["binaries/sandiq-native-host", "binaries/sandiq-cli"]
   }
 }

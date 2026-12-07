@@ -654,6 +654,24 @@ pub fn install_browser_host() -> R<Vec<String>> {
     Ok(written.iter().map(|p| p.display().to_string()).collect())
 }
 
+/// Settings → Terminal: the `sandiq` command that comes with the app.
+#[tauri::command]
+pub fn cli_status() -> Value {
+    crate::cli::status()
+}
+
+#[tauri::command]
+pub async fn cli_install() -> R<Value> {
+    tauri::async_runtime::spawn_blocking(crate::cli::install).await.map_err(err)??;
+    Ok(crate::cli::status())
+}
+
+#[tauri::command]
+pub async fn cli_remove() -> R<Value> {
+    tauri::async_runtime::spawn_blocking(crate::cli::remove).await.map_err(err)??;
+    Ok(crate::cli::status())
+}
+
 /// Number of entries in "All" and in the bin.
 #[tauri::command]
 pub fn counts(core: Ctx) -> Value {

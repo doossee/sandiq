@@ -1093,7 +1093,7 @@
 {/if}
 
 {#if showSettings}
-  <Dialog title="Настройки" kind="sheet" width={640} onClose={() => ((showSettings = false), focusList())}>
+  <Dialog title="Настройки" kind="sheet" width={680} onClose={() => ((showSettings = false), focusList())}>
     <Settings {info} {status} focusOn={settingsFocus} {onChanged} />
     {#snippet actions()}
       <button class="btn btn-primary" onclick={() => ((showSettings = false), focusList())}>Готово</button>

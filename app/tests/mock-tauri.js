@@ -213,6 +213,9 @@
     history_version: () => ({ ...dataOf(entries[0]), password: "", otp: "" }),
     pairings: () => [{ client_id: "c1", name: "Chrome на MacBook", created: "1764400000" }],
     github_repos: () => ["owner/vault", "owner/dotfiles"],
+    cli_status: () => ({ supported: true, path: "/usr/local/bin/sandiq", state: state.cli || params.get("cli") || "no", on_path: true }),
+    cli_install: () => wait(400).then(() => { state.cli = "yes"; return handlers.cli_status(); }),
+    cli_remove: () => { state.cli = "no"; return handlers.cli_status(); },
     "plugin:event|listen": (a) => { (listeners[a.event] ||= []).push(a.handler); return a.handler; },
     "plugin:event|unlisten": () => null,
   };

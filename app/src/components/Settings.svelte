@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { api, errorText, type AppInfo, type Pairing, type Status } from "../lib/api";
+  import { api, errorText, type AppInfo, type CliStatus, type Pairing, type Status } from "../lib/api";
   import { toast } from "../lib/toast.svelte";
   import { dateLong, parseUtc } from "../lib/format";
   import GitHubConnect from "./GitHubConnect.svelte";
@@ -24,12 +24,13 @@
     onChanged: () => void;
   } = $props();
 
-  type Tab = "general" | "sync" | "master" | "browsers" | "backup" | "import";
+  type Tab = "general" | "sync" | "master" | "browsers" | "terminal" | "backup" | "import";
   const TABS: { id: Tab; label: string; icon: string; tile: string }[] = [
     { id: "general", label: "Основные", icon: "sliders", tile: "t-gray" },
     { id: "sync", label: "Синхронизация", icon: "sync", tile: "t-blue" },
     { id: "master", label: "Мастер-пароль", icon: "key", tile: "t-orange" },
     { id: "browsers", label: "Браузеры", icon: "globe", tile: "t-indigo" },
+    { id: "terminal", label: "Терминал", icon: "terminal", tile: "t-gray" },
     { id: "backup", label: "Копии", icon: "drive", tile: "t-green" },
     { id: "import", label: "Импорт", icon: "import", tile: "t-purple" },
   ];
@@ -72,6 +73,27 @@
   const saveRepo = () => run(() => api.setRemote(repo.trim()), "Репозиторий сохранён");
   let pwBusy = $state(false);
   let unpairing = $state<Pairing | null>(null);
+
+  // the `sandiq` command that comes with the app
+  let cli = $state<CliStatus | null>(null);
+  let cliBusy = $state(false);
+  $effect(() => {
+    if (tab === "terminal" && !cli) api.cliStatus().then((c) => (cli = c), () => {});
+  });
+  async function cliChange(install: boolean) {
+    if (cliBusy) return;
+    cliBusy = true;
+    try {
+      cli = install ? await api.cliInstall() : await api.cliRemove();
+      sheetError = "";
+      toast(install ? "Команда sandiq установлена" : "Команда sandiq убрана");
+    } catch (e) {
+      const text = errorText(e);
+      if (text !== "Отменено") sheetError = text;
+    } finally {
+      cliBusy = false;
+    }
+  }
 
   onMount(async () => {
     repo = info.remote ?? "";
@@ -499,6 +521,43 @@
       <div class="p-actions end">
         <button class="btn" onclick={() => run(() => api.installBrowserHost(), "Готово: браузеры найдут Sandiq")}>Зарегистрировать в браузерах</button>
       </div>
+    {:else if tab === "terminal"}
+      <div class="group">
+        <div class="g-row">
+          <span class="tile t-gray"><Icon name="terminal" /></span>
+          <span class="g-value">
+            Команда <span class="mono">sandiq</span>
+            {#if cli?.supported}
+              <span class="caption secondary"
+                ><br />{#if cli.state === "yes"}Установлена: <span class="mono path selectable">{cli.path}</span>{#if !cli.on_path} — откройте новое окно терминала{/if}{:else if cli.state === "outdated"}Установлена копия от прошлой версии приложения{:else if cli.state === "other"}В <span class="mono path selectable">{cli.path}</span> уже есть другая программа sandiq — например, поставленная вручную{:else}Не установлена{/if}</span
+              >
+            {:else if cli}
+              <span class="caption secondary"><br />{isMac ? "В этой сборке Sandiq её нет" : "На Windows она скачивается отдельно"}</span>
+            {/if}
+          </span>
+          {#if cli?.supported}
+            {#if cli.state === "yes"}
+              <button class="btn btn-plain btn-danger" onclick={() => cliChange(false)} disabled={cliBusy}>Убрать</button>
+            {:else}
+              <button class="btn" onclick={() => cliChange(true)} aria-busy={cliBusy} disabled={cliBusy}>
+                {#if cliBusy}<Icon name="spinner" cls="spin" />Устанавливаю…{:else}{cli.state === "other" ? "Заменить" : cli.state === "outdated" ? "Обновить" : "Установить"}{/if}
+              </button>
+            {/if}
+          {:else if cli}
+            <button class="btn" onclick={() => run(() => api.githubOpen("releases"), "Открываю страницу выпусков")}>Скачать…</button>
+          {/if}
+        </div>
+      </div>
+      <p class="g-foot">
+        {#if cli?.supported && isMac}Команда — ссылка на приложение и обновляется вместе с ним. macOS один раз спросит пароль администратора: папка /usr/local/bin общая для всех программ.{:else if cli?.supported}Команда обновляется вместе с приложением.{:else}Архив <span class="mono">sandiq-cli_…_windows-x64.zip</span> — на странице выпусков Sandiq.{/if}
+        База та же, что в приложении, и открывается тем же мастер-паролем.
+      </p>
+      <div class="group examples">
+        <div class="g-row"><span class="mono selectable">sandiq run -- npm start</span><span class="caption secondary">запустить проект с его секретами</span></div>
+        <div class="g-row"><span class="mono selectable">sandiq env import .env myapp/dev</span><span class="caption secondary">перенести .env в базу</span></div>
+        <div class="g-row"><span class="mono selectable">sandiq get github.com -c</span><span class="caption secondary">скопировать пароль</span></div>
+        <div class="g-row"><span class="mono selectable">sandiq --help</span><span class="caption secondary">все команды</span></div>
+      </div>
     {:else if tab === "import"}
       <Import {onChanged} />
     {:else}
@@ -555,7 +614,7 @@
     display: grid;
     justify-items: center;
     gap: 4px;
-    min-width: 92px;
+    min-width: 84px;
     padding: 6px var(--s-2);
     border: 0;
     border-radius: var(--r-m);
@@ -571,6 +630,18 @@
   .tabs button[aria-selected="true"] {
     background: var(--fill-2);
     color: var(--label);
+  }
+  .examples {
+    margin-top: var(--s-3);
+  }
+  .examples .g-row {
+    justify-content: space-between;
+    flex-wrap: wrap;
+    column-gap: var(--s-4);
+    row-gap: 0;
+  }
+  .examples .mono {
+    font-size: var(--t-caption);
   }
   .tabs .tile {
     width: 26px;
