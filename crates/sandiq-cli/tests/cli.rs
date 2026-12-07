@@ -447,3 +447,172 @@ fn import_from_other_managers() {
     let out = vault(&home, &["import", other_db.to_str().unwrap()], &format!("{PW}\nwrong\n"));
     assert!(!out.status.success());
 }
+
+/// `sandiq` with --password-stdin, run in `dir` (where .sandiq.toml is looked up).
+fn vault_in(home: &Path, dir: &Path, args: &[&str], stdin: &str) -> Output {
+    let mut cmd = Command::cargo_bin("sandiq").unwrap();
+    cmd.current_dir(dir)
+        .env("SANDIQ_HOME", home)
+        .env("SANDIQ_TEST_FAST_KDF", "1")
+        .arg("--password-stdin")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn text(out: &Output) -> String {
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout.clone()).unwrap()
+}
+
+#[test]
+fn project_environments() {
+    let env = Env::new();
+    let home = env.home("dev");
+    ok(&home, &["init"]);
+    let proj = env.tmp.path().join("proj");
+    std::fs::create_dir(&proj).unwrap();
+    let dotenv = proj.join(".env");
+    std::fs::write(
+        &dotenv,
+        "# local\nDATABASE_URL=postgres://localhost/db\nexport API_KEY=\"a b\"\nURL=https://x\n",
+    )
+    .unwrap();
+    let dotenv = dotenv.to_str().unwrap();
+
+    let out = ok(&home, &["env", "import", dotenv, "myapp/dev", "--dry-run"]);
+    assert!(out.contains("Будет создано окружение myapp/dev"), "{out}");
+    assert!(ok(&home, &["env"]).contains("Окружений пока нет"));
+
+    let out = ok(&home, &["env", "import", dotenv, "myapp/dev"]);
+    assert!(out.contains("добавлены API_KEY, DATABASE_URL, URL"), "{out}");
+    assert!(ok(&home, &["env"]).contains("myapp/dev  3 переменные"));
+    assert!(ok(&home, &["env", "import", dotenv, "myapp/dev"]).contains("без изменений"));
+    // an ordinary entry in the group Проекты/myapp; URL is not the entry's address
+    let shown = ok(&home, &["show", "dev", "--reveal"]);
+    assert!(shown.contains("Группа:    Проекты/myapp"), "{shown}");
+    assert!(shown.contains("env:URL: https://x"), "{shown}");
+
+    assert_eq!(
+        ok(&home, &["env", "export", "myapp/dev"]),
+        "API_KEY='a b'\nDATABASE_URL=postgres://localhost/db\nURL=https://x\n"
+    );
+    let shown = ok(&home, &["env", "show", "myapp/dev"]);
+    assert!(shown.contains("DATABASE_URL=••••••") && !shown.contains("postgres"), "{shown}");
+    assert!(ok(&home, &["env", "show", "myapp/dev", "--reveal"]).contains("DATABASE_URL=postgres://localhost/db"));
+
+    // KEY=- reads the value from the next stdin line
+    let out = ok_with(&home, &["env", "set", "myapp/dev", "TOKEN=-", "PORT=3000"], &format!("{PW}\ns3cr3t\n"));
+    assert!(out.contains("добавлены PORT, TOKEN"), "{out}");
+    ok(&home, &["env", "unset", "myapp/dev", "URL"]);
+    assert!(vault(&home, &["env", "set", "myapp/dev", "BAD-NAME=1"], &format!("{PW}\n")).status.code() != Some(0));
+
+    // a second environment on top of the first; the later one wins
+    ok(&home, &["env", "set", "myapp/local", "PORT=4000", "DEBUG=1"]);
+    let json = ok(&home, &["env", "export", "myapp/dev", "-f", "json"]);
+    assert!(json.contains("\"TOKEN\": \"s3cr3t\""), "{json}");
+
+    #[cfg(unix)]
+    {
+        let out = vault(
+            &home,
+            &["run", "myapp/dev", "myapp/local", "--", "sh", "-c", "echo \"$API_KEY|$PORT|$TOKEN|$DEBUG|${URL:-none}\""],
+            &format!("{PW}\n"),
+        );
+        assert_eq!(text(&out), "a b|4000|s3cr3t|1|none\n");
+        let out = vault(&home, &["run", "myapp/dev", "--", "sh", "-c", "exit 7"], &format!("{PW}\n"));
+        assert_eq!(out.status.code(), Some(7));
+    }
+    let out = vault(&home, &["run", "myapp/dev", "--", "no-such-command-here"], &format!("{PW}\n"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("не найдена"));
+    let out = vault(&home, &["run", "myapp/none", "--", "true"], &format!("{PW}\n"));
+    assert_eq!(out.status.code(), Some(4));
+
+    // the folder link
+    let out = vault_in(&home, &proj, &["env", "show"], &format!("{PW}\n"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("sandiq env link"));
+    text(&vault_in(&home, &proj, &["env", "link", "myapp/dev"], ""));
+    let sub = proj.join("src");
+    std::fs::create_dir(&sub).unwrap();
+    let out = vault_in(&home, &sub, &["env", "export", "-f", "shell"], &format!("{PW}\n"));
+    assert!(text(&out).contains("export TOKEN='s3cr3t'"));
+    text(&vault_in(&home, &sub, &["env", "set", "LOG=debug"], &format!("{PW}\n")));
+    assert!(ok(&home, &["env", "export", "myapp/dev"]).contains("LOG=debug"));
+
+    // --replace leaves exactly the file's variables
+    let out = ok(&home, &["env", "import", dotenv, "myapp/dev", "--replace"]);
+    assert!(out.contains("удалены LOG, PORT, TOKEN"), "{out}");
+
+    // to a file, mode 600
+    let file = env.tmp.path().join("out.env");
+    ok(&home, &["env", "export", "myapp/dev", "-o", file.to_str().unwrap()]);
+    assert!(std::fs::read_to_string(&file).unwrap().contains("API_KEY='a b'"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    ok(&home, &["env", "rm", "myapp/local", "--yes"]);
+    assert!(!ok(&home, &["env"]).contains("myapp/local"));
+}
+
+fn ok_with(home: &Path, args: &[&str], stdin: &str) -> String {
+    text(&vault(home, args, stdin))
+}
+
+/// After `unlock`, commands work without the password until `lock`.
+#[cfg(unix)]
+#[test]
+fn unlock_keeps_the_vault_open() {
+    use std::os::unix::process::CommandExt;
+    let env = Env::new();
+    let home = env.home("u");
+    ok(&home, &["init"]);
+    ok(&home, &["env", "set", "app/dev", "A=1"]);
+
+    // no terminal to ask on (a new session without a controlling terminal)
+    let plain = |args: &[&str]| -> Output {
+        let mut cmd = Command::cargo_bin("sandiq").unwrap();
+        cmd.env("SANDIQ_HOME", &home)
+            .env("SANDIQ_TEST_FAST_KDF", "1")
+            .env_remove("SANDIQ_NO_AGENT")
+            .args(args)
+            .stdin(Stdio::null());
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+        cmd.output().unwrap()
+    };
+
+    let out = plain(&["env", "export", "app/dev"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("нет терминала"));
+
+    let out = vault(&home, &["unlock", "--minutes", "5"], &format!("{PW}\n"));
+    assert!(text(&out).contains("закроется после 5 мин"));
+    assert_eq!(text(&plain(&["env", "export", "app/dev"])), "A=1\n");
+    assert!(text(&plain(&["status"])).contains("Открыта без пароля ещё 5 мин"));
+    text(&plain(&["env", "set", "app/dev", "B=2"]));
+    assert!(text(&plain(&["run", "app/dev", "--", "sh", "-c", "echo $A$B"])) == "12\n");
+
+    // a wrong password does not open it
+    text(&plain(&["lock"]));
+    let out = vault(&home, &["unlock"], "wrong\n");
+    assert!(!out.status.success());
+    assert!(text(&plain(&["lock"])).contains("и так закрыта"));
+    assert!(!plain(&["env"]).status.success());
+
+    // the password change closes it
+    ok(&home, &["unlock"]);
+    assert!(plain(&["env"]).status.success());
+    let out = vault(&home, &["passwd"], &format!("{PW}\nnew horse battery staple tavern\nnew horse battery staple tavern\n"));
+    text(&out);
+    assert!(!plain(&["env"]).status.success());
+}

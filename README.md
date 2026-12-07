@@ -225,6 +225,31 @@ sandiq import ~/Downloads/export.csv --remove
 и коды 2FA сохраняются, то, что уже есть в базе, пропускается. Где в каждой программе
 выгрузка и что переносится — [docs/import.md](docs/import.md).
 
+## Секреты проектов
+
+Переменные окружения проектов — вместо файлов `.env` и своего сервера HashiCorp Vault. Они
+лежат в той же зашифрованной базе, синхронизируются с ней и попадают только в окружение
+запущенной команды:
+
+```bash
+sandiq env import .env myapp/dev
+```
+
+```bash
+sandiq run myapp/dev -- npm start
+```
+
+Из HashiCorp Vault — один секрет или целая папка (адрес и токен берутся из `VAULT_ADDR` и
+`VAULT_TOKEN`, как у программы `vault`):
+
+```bash
+sandiq env import vault:secret/myapp/ myapp
+```
+
+`sandiq env link myapp/dev` запоминает окружение для папки проекта — дальше просто
+`sandiq run -- npm start`. Выгрузка для shell, Docker, GitHub Actions, несколько окружений
+сразу, сравнение с `.env` и Vault — [docs/projects.md](docs/projects.md).
+
 ## CLI
 
 ```text
@@ -246,10 +271,17 @@ sandiq sync / sandiq status       синхронизация и её состо�
 sandiq backup /Volumes/USB       копия с проверкой, что она открывается
 sandiq import export.csv [--dry-run] [--group G] [--remove]
                                  перенести пароли из другой программы (docs/import.md)
+sandiq env [show|set|unset|import|export|link|rm]
+                                 переменные окружения проектов (docs/projects.md)
+sandiq run myapp/dev -- npm start   команда с этими переменными
+sandiq unlock / sandiq lock      открыть базу заранее / закрыть сразу
 sandiq passwd                    сменить мастер-пароль
 ```
 
-Мастер-пароль спрашивается каждый раз (без эха); для автоматизации — `--password-stdin`.
+Мастер-пароль вводится без эха. После этого база остаётся открытой, пока ей пользуются
+(закрывается через «Блокировать после бездействия», по умолчанию 10 минут без дела, и не
+позже чем через 12 часов; `sandiq lock` — сразу); `SANDIQ_NO_AGENT=1` — спрашивать каждый
+раз. Для автоматизации — `--password-stdin`.
 
 ## Приложение
 
@@ -354,6 +386,10 @@ cd extension && npm ci && npm run build
 * Версии зависимостей закреплены (`Cargo.lock`, `package-lock.json`).
 * Мастер-пароль при создании: не меньше 5 случайных слов или 16 символов, без повторов и
   последовательностей.
+* CLI держит базу открытой между командами в отдельном процессе: ключ (не пароль) отдаётся
+  через Unix-сокет только процессам того же пользователя, отладчик и дампы памяти к этому
+  процессу не подключаются, он завершается по таймеру, `sandiq lock` и смене пароля
+  ([docs/projects.md](docs/projects.md#мастер-пароль-не-на-каждую-команду)).
 * Не защищает (как и любой менеджер паролей): вредоносная программа под вашим же пользователем,
   пока база открыта; кейлоггер.
 * Аудит безопасности 0.3.0 — что проверено, что найдено и исправлено, что остаётся:
@@ -408,8 +444,9 @@ cd app && npm run screens:readme
 
 ```text
 crates/sandiq-core     ядро: store (файл), model (записи), merge, repo (git), vault (синхронизация),
-                      search, generator, totp, urlmatch (автозаполнение), github, config, wipe
-crates/sandiq-cli      CLI `sandiq`
+                      search, generator, totp, urlmatch (автозаполнение), github, config, wipe,
+                      import (выгрузки других программ), projects (окружения), hashivault (чтение Vault)
+crates/sandiq-cli      CLI `sandiq`; agent — база открыта между командами
 crates/sandiq-bridge   канал расширение ↔ приложение; sandiq-native-host; sandiq-bridge-dev (тестовый сервер)
 crates/sandiq-macos    Touch ID (Связка ключей), события сна и блокировки
 app/                  приложение: src-tauri (Rust), src (Svelte 5 + TypeScript)
@@ -420,7 +457,8 @@ docs/                 протокол расширения, снимки экр
 ```
 
 Данные на Mac: `~/Library/Application Support/Sandiq/` (`repo/vault.kdbx`, `config.toml`,
-`state.json`, `sandiq.log`, `browser/`). Другая папка — переменная `SANDIQ_HOME`.
+`state.json`, `sandiq.log`, `browser/`, `agent.sock`, пока база открыта в CLI). Другая папка —
+переменная `SANDIQ_HOME`.
 
 ## Дальше
 

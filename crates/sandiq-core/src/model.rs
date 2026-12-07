@@ -123,7 +123,7 @@ fn extra_url_index(key: &str) -> Option<u32> {
     rest.strip_prefix('_')?.parse().ok()
 }
 
-fn is_reserved_field(key: &str) -> bool {
+pub fn is_reserved_field(key: &str) -> bool {
     STANDARD_FIELDS.contains(&key) || key == FIELD_OTP || extra_url_index(key).is_some()
 }
 

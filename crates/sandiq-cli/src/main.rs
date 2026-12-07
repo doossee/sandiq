@@ -8,18 +8,23 @@
 //! sandiq add GitHub -u me --url github.com --generate
 //! sandiq sync                         синхронизировать с GitHub
 //! sandiq import bitwarden.json        перенести пароли из другой программы
+//! sandiq env import .env myapp/dev    переменные проекта вместо .env
+//! sandiq run myapp/dev -- npm start   запустить команду с ними
 //! ```
 
 // Freed memory is zeroed: decrypted data must not outlive its buffers.
 #[global_allocator]
 static ALLOC: sandiq_core::alloc::WipingAllocator = sandiq_core::alloc::WipingAllocator;
 
+mod agent;
 mod clipboard;
+mod env;
 mod prompt;
 
 use std::{
     io::{IsTerminal, Write},
     path::PathBuf,
+    time::Duration,
 };
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -29,10 +34,10 @@ use sandiq_core::{
     config::{Paths, RemoteConfig, Settings},
     generator::{self, PassphraseSpec, PasswordSpec},
     github::{self, TokenStore},
-    keepass,
+    keepass::{self, Database},
     model::{self, CustomField, EntryData},
     search,
-    store::KdfParams,
+    store::{self, KdfParams},
     totp, Error, MasterKey, SyncOutcome, Vault,
 };
 use zeroize::Zeroizing;
@@ -206,6 +211,39 @@ enum Command {
         #[arg(long)]
         remove: bool,
     },
+    /// Переменные окружения проектов — вместо .env и HashiCorp Vault
+    ///
+    /// Без подкоманды — список окружений. ОКРУЖЕНИЕ пишется как
+    /// «проект/окружение», например myapp/production. В папке проекта его можно
+    /// не указывать, если один раз выполнить `sandiq env link myapp/dev`.
+    Env {
+        #[command(subcommand)]
+        command: Option<env::EnvCommand>,
+    },
+    /// Запустить команду с переменными проекта: sandiq run myapp/dev -- npm start
+    ///
+    /// Переменные добавляются к текущим (и заменяют одноимённые); файлов на
+    /// диске не остаётся. Без ОКРУЖЕНИЯ — то, что записано в .sandiq.toml.
+    Run {
+        /// Окружения; если их несколько, следующее дополняет предыдущее
+        #[arg(value_name = "ОКРУЖЕНИЕ")]
+        envs: Vec<String>,
+        /// Команда и её аргументы — после --
+        #[arg(last = true, value_name = "КОМАНДА")]
+        command: Vec<String>,
+    },
+    /// Открыть базу на время, чтобы команды не спрашивали мастер-пароль
+    ///
+    /// База и так остаётся открытой после ввода пароля — на время из настройки
+    /// «Блокировать после бездействия» (по умолчанию 10 минут без использования,
+    /// не дольше 12 часов). SANDIQ_NO_AGENT=1 — спрашивать пароль каждый раз.
+    Unlock {
+        /// Сколько минут без использования держать открытой
+        #[arg(long)]
+        minutes: Option<u64>,
+    },
+    /// Закрыть базу сразу: следующая команда спросит мастер-пароль
+    Lock,
     /// Сохранить копию базы (например, на флешку) и проверить, что она открывается
     Backup { dir: PathBuf },
     /// Сменить мастер-пароль
@@ -222,6 +260,9 @@ enum Command {
     /// Служебная: держит буфер обмена и очищает его (запускается самим vault)
     #[command(name = "__clipboard", hide = true)]
     ClipboardHelper { seconds: u64 },
+    /// Служебная: держит базу открытой (запускается самим sandiq)
+    #[command(name = "__agent", hide = true)]
+    Agent,
 }
 
 #[derive(Args, Default)]
@@ -299,9 +340,11 @@ fn main() {
     }
 }
 
-struct Ctx {
+pub(crate) struct Ctx {
     password_stdin: bool,
     stdin_used: bool,
+    /// The vault may stay open between commands ([agent]).
+    agent: bool,
 }
 
 impl Ctx {
@@ -362,9 +405,75 @@ impl Ctx {
         prompt::secret(prompt_text)
     }
 
+    /// The key of an open vault, if any.
+    fn agent_key(&self, paths: &Paths) -> Option<MasterKey> {
+        if self.agent {
+            agent::key(paths)
+        } else {
+            None
+        }
+    }
+
+    /// Keeps the vault open for the next commands.
+    fn remember(&self, paths: &Paths, key: &MasterKey, settings: &Settings) {
+        if !self.agent {
+            return;
+        }
+        let idle = agent::idle_for(settings.autolock_minutes);
+        if let Ok(true) = agent::start(paths, key, idle) {
+            eprintln!(
+                "База открыта, пока вы ей пользуетесь: закроется после {} без дела (sandiq lock — сразу).",
+                agent::minutes_ru(idle)
+            );
+        }
+    }
+
     fn unlock(&mut self, paths: &Paths) -> Result<Vault> {
+        if let Some(key) = self.agent_key(paths) {
+            match Vault::open(paths.clone(), key) {
+                Err(Error::WrongKeyOrCorrupt) => {
+                    // the password was changed elsewhere
+                    agent::stop(paths);
+                }
+                r => return Ok(r?),
+            }
+        }
+        let vault = self.unlock_asking(paths)?;
+        self.remember(paths, vault.key(), vault.settings());
+        Ok(vault)
+    }
+
+    /// Always asks for the master password (to change it, say).
+    fn unlock_asking(&mut self, paths: &Paths) -> Result<Vault> {
         let pw = self.read_secret("Мастер-пароль: ")?;
         Ok(Vault::unlock(paths.clone(), &pw)?)
+    }
+
+    /// The database for reading only: no lock, no git, one key derivation —
+    /// what `sandiq run` needs to start quickly.
+    fn read_db(&mut self, paths: &Paths) -> Result<Database> {
+        if !paths.is_initialized() {
+            return Err(Error::NotFound(format!(
+                "база не найдена в {} — выполните init или clone",
+                paths.home.display()
+            ))
+            .into());
+        }
+        if let Some(key) = self.agent_key(paths) {
+            match store::read_file(&paths.db_file(), &key) {
+                Err(Error::WrongKeyOrCorrupt) => {
+                    agent::stop(paths);
+                }
+                r => return Ok(r?),
+            }
+        }
+        let key = {
+            let pw = self.read_secret("Мастер-пароль: ")?;
+            MasterKey::from_password(&pw)
+        };
+        let db = store::read_file(&paths.db_file(), &key)?;
+        self.remember(paths, &key, &Settings::load(paths)?);
+        Ok(db)
     }
 }
 
@@ -387,6 +496,7 @@ fn run(cli: Cli) -> Result<()> {
     let mut ctx = Ctx {
         password_stdin: cli.password_stdin,
         stdin_used: false,
+        agent: !cli.password_stdin && std::env::var_os("SANDIQ_NO_AGENT").is_none_or(|v| v.is_empty()),
     };
     match cli.command {
         Command::Init {
@@ -604,6 +714,9 @@ fn run(cli: Cli) -> Result<()> {
                 println!("Репозиторий: {}", r.url);
             }
             println!("Файл: {}", paths.db_file().display());
+            if let Some(left) = agent::status(&paths) {
+                println!("Открыта без пароля ещё {} (sandiq lock — закрыть).", agent::minutes_ru(left));
+            }
             if vault.backup_due() {
                 println!("Пора сделать резервную копию: sandiq backup /Volumes/<флешка>");
             }
@@ -666,6 +779,40 @@ fn run(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
+        Command::Env { command } => env::run_env(&mut ctx, &paths, command),
+        Command::Run { envs, command } => env::run_command(&mut ctx, &paths, &envs, &command),
+        Command::Unlock { minutes } => {
+            let key = match ctx.agent_key(&paths) {
+                Some(k) => k,
+                None => {
+                    let pw = ctx.read_secret("Мастер-пароль: ")?;
+                    MasterKey::from_password(&pw)
+                }
+            };
+            store::read_file(&paths.db_file(), &key)?;
+            let idle = match minutes {
+                Some(0) => bail!("укажите больше 0 минут"),
+                Some(m) => Duration::from_secs(m.saturating_mul(60)).min(agent::MAX_LIFETIME),
+                None => agent::idle_for(Settings::load(&paths)?.autolock_minutes),
+            };
+            if !agent::start(&paths, &key, idle)? {
+                bail!("не получилось оставить базу открытой на этой системе");
+            }
+            println!(
+                "База открыта: закроется после {} без дела (не позже чем через 12 ч). Закрыть сразу: sandiq lock",
+                agent::minutes_ru(idle)
+            );
+            Ok(())
+        }
+        Command::Lock => {
+            if agent::stop(&paths) {
+                println!("База закрыта.");
+            } else {
+                println!("База и так закрыта.");
+            }
+            Ok(())
+        }
+        Command::Agent => agent::serve(&paths),
         Command::Backup { dir } => {
             let mut vault = ctx.unlock(&paths)?;
             let path = vault.backup_to(&dir)?;
@@ -673,9 +820,10 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Passwd => {
-            let mut vault = ctx.unlock(&paths)?;
+            let mut vault = ctx.unlock_asking(&paths)?;
             let new = ask_new_master_password(&mut ctx)?;
             vault.change_master_password(&new)?;
+            agent::stop(&paths);
             println!("Мастер-пароль изменён. На других компьютерах при синхронизации спросит новый.");
             after_change(&mut vault)
         }
@@ -912,7 +1060,7 @@ fn records_ru(n: usize) -> String {
     format!("{n} {word}")
 }
 
-fn after_change(vault: &mut Vault) -> Result<()> {
+pub(crate) fn after_change(vault: &mut Vault) -> Result<()> {
     if vault.settings().remote.is_none() {
         return Ok(());
     }

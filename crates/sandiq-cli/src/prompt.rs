@@ -6,7 +6,15 @@ use anyhow::Result;
 use zeroize::Zeroizing;
 
 pub fn secret(prompt: &str) -> Result<Zeroizing<String>> {
-    Ok(Zeroizing::new(rpassword::prompt_password(prompt)?))
+    match rpassword::prompt_password(prompt) {
+        Ok(s) => Ok(Zeroizing::new(s)),
+        // no terminal to ask on (ENXIO): a script, cron, CI
+        Err(e) if e.raw_os_error() == Some(6) || e.kind() == std::io::ErrorKind::NotFound => anyhow::bail!(
+            "некому ввести пароль: нет терминала. Откройте базу заранее (sandiq unlock) \
+             или передайте мастер-пароль через --password-stdin"
+        ),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// Yes/no question; "no" when there is no terminal.

@@ -4109,12 +4109,14 @@ dependencies = [
  "clap",
  "git2",
  "hex",
+ "libc",
  "rpassword",
  "sandiq-bridge",
  "sandiq-core",
  "serde_json",
  "sha2 0.11.2",
  "tempfile",
+ "toml 1.2.3+spec-1.1.0",
  "zeroize",
 ]
 
