@@ -39,7 +39,9 @@ if [ -d "$bundle/macos/Sandiq.app" ] && [ ! -x "$bundle/macos/Sandiq.app/Content
 fi
 for deb in "$bundle"/deb/*.deb; do
   [ -e "$deb" ] || continue
-  dpkg-deb -c "$deb" | grep -q '/usr/bin/sandiq-cli$' || { echo "$deb has no /usr/bin/sandiq-cli" >&2; exit 1; }
+  # the whole listing first: grep -q stops reading early and dpkg-deb would die of SIGPIPE
+  files="$(dpkg-deb -c "$deb")"
+  grep -q '/usr/bin/sandiq-cli$' <<<"$files" || { echo "$deb has no /usr/bin/sandiq-cli:" >&2; echo "$files" >&2; exit 1; }
 done
 
 # command line tools
