@@ -310,6 +310,18 @@ myapp/production` делает отдельный зашифрованный ф�
 статическая сборка в один файл. Docker, Compose, Kubernetes, systemd —
 [docs/servers.md](docs/servers.md).
 
+**Свой сервер по SSH** — переменные можно менять у себя, а на сервер они придут сами:
+
+```bash
+sandiq server add myapp/production deploy@203.0.113.10
+```
+
+Sandiq поставит на сервер CLI и положит туда окружение. После этого каждое `sandiq env set`
+и каждая правка записи в приложении отправляются на сервер, а программа, запущенная через
+`sandiq run --watch`, перезапускается с новыми значениями. Для Compose — `--compose /srv/myapp`:
+после изменения выполнится `docker compose up -d`. Подробнее —
+[docs/servers.md](docs/servers.md#сразу-на-серверы-sandiq-server).
+
 ## CLI
 
 ```text
@@ -335,6 +347,8 @@ sandiq env [show|set|unset|import|export|link|seal|key|rm]
                                  переменные окружения проектов (docs/projects.md)
 sandiq run myapp/dev -- npm start   команда с этими переменными
 sandiq run --file app.kdbx -- ./server   на сервере, ключ в SANDIQ_KEY (docs/servers.md)
+sandiq server [add|ls|push|rm]   свои серверы по SSH: изменения окружения уходят туда сами
+sandiq run --watch --file … -- ./server  перезапускать команду, когда пришли новые переменные
 sandiq unlock / sandiq lock      открыть базу заранее / закрыть сразу (lock --all — все базы)
 sandiq vault [ls|use|new|clone|rename|rm]   несколько баз; --vault БАЗА — одна команда с другой
 sandiq passwd                    сменить мастер-пароль

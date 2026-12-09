@@ -40,6 +40,7 @@ export const ICON_PATHS: Record<string, string> = {
   note: '<path d="M4 2.5h6l2.5 2.5v8.5H4z"/><path d="M6 7h4.5M6 9.5h4.5M6 12h2.5"/>',
   list: '<path d="M6 4h7.5M6 8h7.5M6 12h7.5"/><circle class="ico-fill" cx="3" cy="4" r=".9"/><circle class="ico-fill" cx="3" cy="8" r=".9"/><circle class="ico-fill" cx="3" cy="12" r=".9"/>',
   keyhole: '<circle cx="8" cy="6.5" r="2.5"/><path d="M7 8.5 6.3 13h3.4L9 8.5"/>',
+  server: '<rect x="2.5" y="2.5" width="11" height="4.5" rx="1.2"/><rect x="2.5" y="9" width="11" height="4.5" rx="1.2"/><path d="M5 4.75h.1M5 11.25h.1"/>',
   terminal: '<rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M4.5 6.2 6.6 8.2 4.5 10.2"/><path d="M8.3 10.5h3.2"/>'
 };
 

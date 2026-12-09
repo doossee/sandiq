@@ -15,6 +15,7 @@ pub mod projects;
 pub mod vaults;
 pub mod repo;
 pub mod search;
+pub mod servers;
 pub mod store;
 pub mod totp;
 pub mod urlmatch;

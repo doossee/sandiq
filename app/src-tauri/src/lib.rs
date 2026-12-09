@@ -352,6 +352,8 @@ pub fn run() {
             commands::vault_connect,
             commands::vault_rename,
             commands::vault_remove,
+            commands::env_servers,
+            commands::env_push,
             commands::cli_status,
             commands::cli_install,
             commands::cli_remove,

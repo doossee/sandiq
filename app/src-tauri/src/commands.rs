@@ -150,7 +150,31 @@ pub fn reveal_field(core: Ctx, id: String, field: String) -> R<Zeroizing<String>
 #[tauri::command]
 pub fn save_entry(core: Ctx, id: Option<String>, data: EntryData, group: Option<String>) -> R<String> {
     core.touch();
-    core.save_entry(id.as_deref(), &data, group.as_deref())
+    let id = core.save_entry(id.as_deref(), &data, group.as_deref())?;
+    // an environment with servers: they get the new variables right away
+    if core.has_servers(&id) {
+        let core = core.inner().clone();
+        let id = id.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = core.push_env(&id) {
+                core.emit("servers://pushed", serde_json::json!({ "id": id, "error": e }));
+            }
+        });
+    }
+    Ok(id)
+}
+
+/// The servers of an environment entry (null: not an environment).
+#[tauri::command]
+pub fn env_servers(core: Ctx, id: String) -> R<Value> {
+    core.env_servers(&id)
+}
+
+/// «Отправить сейчас»: the environment to its servers.
+#[tauri::command]
+pub async fn env_push(core: Ctx<'_>, id: String) -> R<Value> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || core.push_env(&id)).await.map_err(err)?
 }
 
 #[tauri::command]

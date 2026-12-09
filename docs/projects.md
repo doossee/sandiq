@@ -56,6 +56,7 @@ sandiq env seal myapp/production        файл для сервера или CI
 sandiq env key myapp/production [-c]    этот ключ
 sandiq run [окружение…] -- команда      запустить команду с переменными
 sandiq run --file файл.kdbx -- команда  то же на сервере: из запечатанного файла, ключ в SANDIQ_KEY
+sandiq server add myapp/production user@host   свой сервер: изменения уходят туда сами (docs/servers.md)
 ```
 
 В папке с `.sandiq.toml` (или в любой вложенной) окружение можно не указывать:
@@ -174,6 +175,11 @@ sandiq status                   сколько ещё будет открыта
 ```bash
 SANDIQ_KEY=sandiq_… sandiq run --file myapp-production.kdbx -- ./server
 ```
+
+Свой сервер по SSH можно подключить к окружению: `sandiq server add myapp/production
+deploy@203.0.113.10`. Тогда каждое изменение переменных уходит на сервер само, а программа,
+запущенная через `sandiq run --watch`, перезапускается с новыми значениями (для Compose —
+`--compose папка`, Sandiq выполнит `docker compose up -d`).
 
 GitHub Actions (готовое действие), Docker и Compose, Kubernetes, systemd, другие CI —
 [docs/servers.md](servers.md).

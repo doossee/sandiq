@@ -21,6 +21,9 @@ pub enum Error {
     WeakPassword(String),
     #[error("неверные данные: {0}")]
     Invalid(String),
+    /// a server reached over SSH: the message says which and what happened
+    #[error("{0}")]
+    Server(String),
     #[error("TOTP: {0}")]
     Totp(String),
     #[error("git: {0}")]

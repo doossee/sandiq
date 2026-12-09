@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { open, save } from "@tauri-apps/plugin-dialog";
-  import { api, errorText, type EntryData, type EntrySummary, type HistoryItem } from "../lib/api";
+  import { api, errorText, on, type EntryData, type EntrySummary, type EnvServers, type HistoryItem, type PushResult } from "../lib/api";
   import { breakable, dateLong, dateTime, parseUtc, plural, purgeText, sizeText, splitUrl, esc } from "../lib/format";
   import Icon from "./Icon.svelte";
   import Avatar from "./Avatar.svelte";
@@ -38,7 +38,12 @@
   let showHistory = $state(false);
   let version = $state<{ index: number; data: EntryData } | null>(null);
   let confirmPurge = $state(false);
+  // an environment under «Проекты»: the servers its variables go to
+  let servers = $state<EnvServers | null>(null);
+  let pushing = $state(false);
   let loadedFor = "";
+
+  const SERVERS_FIELD = "Серверы";
 
   async function load(id: string) {
     error = "";
@@ -46,6 +51,7 @@
       const r = await api.entry(id);
       data = r.data;
       history = await api.history(id);
+      await loadServers(id);
       await refreshOtp();
     } catch (e) {
       error = errorText(e);
@@ -65,6 +71,27 @@
     }
     load(entry.id);
   });
+
+  async function loadServers(id: string) {
+    servers = entry.group[0] === "Проекты" && !entry.in_trash ? await api.envServers(id).catch(() => null) : null;
+  }
+
+  // a server list that reads is shown as its own section, not as a text field
+  let shownFields = $derived(
+    data ? data.fields.filter((f) => !(f.name === SERVERS_FIELD && servers?.servers.length && !servers.problem)) : [],
+  );
+
+  async function pushNow() {
+    pushing = true;
+    try {
+      await api.envPush(entry.id); // the result comes as a toast, for this and every other push
+    } catch (e) {
+      onToast(errorText(e), "alert", undefined, true);
+    } finally {
+      pushing = false;
+      await loadServers(entry.id);
+    }
+  }
 
   // the code is asked from the vault only while it is shown; copying works without it
   async function refreshOtp() {
@@ -117,7 +144,12 @@
     const onVisibility = () => document.hidden && hideAll();
     window.addEventListener("blur", onHide);
     document.addEventListener("visibilitychange", onVisibility);
+    // a save sends the environment in the background; its marks change when that ends
+    const pushed = on("servers://pushed", (p: PushResult) => {
+      if (servers && p.id === entry.id) loadServers(entry.id);
+    });
     return () => {
+      pushed.then((u) => u());
       window.removeEventListener("blur", onHide);
       document.removeEventListener("visibilitychange", onVisibility);
       clearTimeout(hideTimer);
@@ -376,17 +408,48 @@
       </div>
     {/if}
 
-    {#if data.fields.length}
+    {#if servers && (servers.servers.length || servers.problem)}
+      <h2 class="g-head">Серверы</h2>
+      <div class="group">
+        {#each servers.servers as s (s.label + s.dir)}
+          {@const when = parseUtc(s.at ?? "")}
+          <div class="g-row tall">
+            <Icon name="server" cls="row-ico" />
+            <span class="g-value srv">
+              <span class="mono selectable">{@html breakable(s.label + ":" + s.dir)}</span>
+              <span class="caption" class:is-danger={!!s.error} class:secondary={!s.error}>
+                {#if s.error}Не отправлено{when ? " " + dateTime(when) : ""}: {s.error}{:else if when}Отправлено {dateTime(when)}{:else}С этого компьютера ещё не отправлялось{/if}{#if s.compose}&nbsp;· docker compose{/if}
+              </span>
+            </span>
+          </div>
+        {/each}
+        {#if servers.problem}
+          <div class="g-row"><Icon name="alert" cls="is-danger" /><span class="g-value is-danger">Поле «{SERVERS_FIELD}» не читается: {servers.problem}</span></div>
+        {/if}
+        {#if servers.servers.length && !entry.in_trash}
+          <button class="g-row add" onclick={pushNow} disabled={pushing}>
+            {#if pushing}<Icon name="spinner" cls="spin" />Отправляю…{:else}<Icon name="arrowUp" />Отправить сейчас{/if}
+          </button>
+        {/if}
+      </div>
+      {#if servers.problem}
+        <p class="g-foot">Пока поле не исправлено, изменения на серверы не уходят. В поле — по строке на сервер: <span class="mono">хост:/папка</span>.</p>
+      {:else}
+        <p class="g-foot">Переменные уходят на эти серверы сами, когда вы сохраняете запись. Добавить сервер: <span class="mono">sandiq server add {servers.env} хост</span></p>
+      {/if}
+    {/if}
+
+    {#if shownFields.length}
       <h2 class="g-head">Другие поля</h2>
       <div class="group">
-        {#each data.fields as f (f.name)}
+        {#each shownFields as f (f.name)}
           <div class="g-row">
             <span class="g-label">{f.name}</span>
             <span class="g-value">
               {#if f.protected && !reveal["f:" + f.name]}
                 <span class="secret masked" role="img" aria-label="скрыто">{DOTS}</span>
               {:else}
-                <span class="selectable" class:mono={f.protected}>{@html breakable(f.protected ? (secrets["f:" + f.name] ?? "") : f.value)}</span>
+                <span class="selectable lines" class:mono={f.protected}>{@html breakable(f.protected ? (secrets["f:" + f.name] ?? "") : f.value)}</span>
               {/if}
             </span>
             <span class="g-acts">
@@ -639,6 +702,20 @@
   }
   .spaced {
     margin-top: var(--s-6);
+  }
+  .srv {
+    display: grid;
+    gap: 1px;
+    padding: 2px 0;
+  }
+  .srv .mono {
+    font-size: 13px;
+  }
+  .lines {
+    white-space: pre-line;
+  }
+  .add:disabled {
+    opacity: 0.6;
   }
   .group :global(.chev) {
     color: var(--label-2);

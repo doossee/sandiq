@@ -107,6 +107,18 @@ pub fn find(db: &Database, r: &EnvRef) -> Option<EntryId> {
         .map(|e| e.id())
 }
 
+/// The environment an entry is: an entry under `Проекты/<project>/`.
+pub fn ref_of(db: &Database, id: EntryId) -> Option<EnvRef> {
+    let e = db.entry(id)?;
+    let parent = e.parent().id();
+    let path = model::group_path(db, parent);
+    if path.len() < 2 || path[0] != PROJECTS_GROUP || model::is_in_trash(db, parent) {
+        return None;
+    }
+    let r = EnvRef::new(&path[1..].join("/"), e.get_title()?).ok()?;
+    (find(db, &r) == Some(id)).then_some(r)
+}
+
 /// One environment in [list].
 #[derive(Debug, Clone, Serialize)]
 pub struct EnvSummary {

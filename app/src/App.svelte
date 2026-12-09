@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, on, errorText, type AppInfo } from "./lib/api";
+  import { api, on, errorText, type AppInfo, type PushResult } from "./lib/api";
   import { toasts, toast } from "./lib/toast.svelte";
   import { draft, noteDraftLost, takeDraftLost } from "./lib/draft";
   import { updatedTo } from "./lib/update.svelte";
@@ -69,6 +69,13 @@
         refresh();
       }),
       on("vault://warning", (p: { message: string }) => toast(p.message, "error", 8000)),
+      // an environment saved here went to its servers
+      on("servers://pushed", (p: PushResult) => {
+        const failed = (p.results ?? []).filter((r) => !r.ok);
+        if (p.error) toast(`На серверы не отправлено: ${p.error}`, "error", 10000);
+        else if (failed.length) toast(`Не отправлено на ${failed.map((r) => `${r.label} (${r.error})`).join(", ")}`, "error", 10000);
+        else if (p.results?.length) toast(`Переменные ${p.env} отправлены: ${p.results.map((r) => r.label).join(", ")}`);
+      }),
       on("vault://pairing", (p: { request: number; name: string; code: string }) => {
         pairings = [...pairings, p];
       }),

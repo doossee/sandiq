@@ -20,7 +20,9 @@ use sandiq_core::{
     vaults::{self, Registry, VaultInfo, MAIN},
     keepass::db::EntryId,
     model::{self, EntryData, EntrySummary},
+    projects::{self, EnvRef},
     search,
+    servers::{self, Server, Ssh},
     store::KdfParams,
     totp,
     vault::{record_sync_result, PushResult},
@@ -30,6 +32,9 @@ use zeroize::{Zeroize, Zeroizing};
 
 /// Sends events to the UI ("vault://locked", ...).
 pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
+
+/// An environment, its servers, its variables and its server key.
+type PushJob = (EnvRef, Vec<Server>, Vec<(String, String)>, Zeroizing<String>);
 
 #[derive(Debug)]
 pub enum SyncSignal {
@@ -690,6 +695,87 @@ impl Core {
         self.touch();
         self.emit("vault://unlocked", json!({}));
         Ok(())
+    }
+
+    // ------------------------------------------------------------ servers of environments
+
+    /// An environment entry and its servers, if it has any.
+    pub fn env_servers(&self, id: &str) -> Result<Value, String> {
+        let entry_id = parse(id)?;
+        let paths = self.paths();
+        self.with(|v| {
+            let Some(r) = projects::ref_of(v.db(), entry_id) else {
+                return Ok(Value::Null);
+            };
+            let record = servers::record(&paths);
+            let pushed = record.get(&r.to_string());
+            let (list, problem) = match servers::servers(v.db(), &r) {
+                Ok(l) => (l, None),
+                Err(e) => (Vec::new(), Some(e.to_string())),
+            };
+            let list: Vec<Value> = list
+                .iter()
+                .map(|s| {
+                    let p = pushed.and_then(|m| m.get(&s.label()));
+                    json!({
+                        "label": s.label(),
+                        "dir": s.dir,
+                        "compose": s.compose,
+                        "at": p.map(|p| p.at.clone()),
+                        "error": p.and_then(|p| p.error.clone()),
+                    })
+                })
+                .collect();
+            Ok(json!({ "env": r.to_string(), "servers": list, "problem": problem }))
+        })
+    }
+
+    /// What a push needs, copied out of the vault: sealing and SSH run
+    /// without holding it.
+    fn push_job(&self, entry_id: EntryId) -> Result<Option<PushJob>, String> {
+        self.with(|v| {
+            let db = v.db();
+            let Some(r) = projects::ref_of(db, entry_id) else { return Ok(None) };
+            let list = servers::servers(db, &r)?;
+            if list.is_empty() {
+                return Ok(None);
+            }
+            let key = projects::server_key(db, &r)
+                .ok_or_else(|| Error::Invalid(format!("у {r} нет ключа для серверов — подключите сервер заново: sandiq server add")))?;
+            Ok(Some((r.clone(), list, projects::vars(db, &r)?, key)))
+        })
+    }
+
+    pub fn has_servers(&self, id: &str) -> bool {
+        parse(id).ok().and_then(|e| self.push_job(e).ok().flatten()).is_some()
+    }
+
+    /// Sends an environment to its servers (blocks: SSH). Never asks anything:
+    /// a server that wants a password or is new to this Mac says so.
+    pub fn push_env(&self, id: &str) -> Result<Value, String> {
+        // one push at a time, each reading the variables when its turn comes:
+        // two quick saves never leave the older values on a server
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+        let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let entry_id = parse(id)?;
+        let paths = self.paths();
+        let Some((r, list, vars, key)) = self.push_job(entry_id)? else {
+            return Ok(json!({ "env": null, "results": [] }));
+        };
+        let sealed = projects::seal(&r, &vars, &key).map_err(err)?;
+        drop((vars, key));
+        let ssh = Ssh { batch: true };
+        let results: Vec<Value> = list
+            .iter()
+            .map(|s| {
+                let res = ssh.push(s, &sealed);
+                servers::note_push(&paths, &r, s, &res);
+                json!({ "label": s.label(), "ok": res.is_ok(), "error": res.err().map(|e| e.to_string()) })
+            })
+            .collect();
+        let out = json!({ "env": r.to_string(), "id": id, "results": results });
+        self.emit("servers://pushed", out.clone());
+        Ok(out)
     }
 
     // ------------------------------------------------------------ several vaults

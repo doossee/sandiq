@@ -154,6 +154,21 @@ export interface Pairing {
 }
 
 /** The `sandiq` command bundled with the app (Settings → Terminal). */
+/** An environment's servers (sandiq server add) and the last push from this computer. */
+export interface EnvServers {
+  env: string;
+  servers: { label: string; dir: string; compose: string | null; at: string | null; error: string | null }[];
+  /** the list in the entry does not read */
+  problem: string | null;
+}
+
+export interface PushResult {
+  env: string | null;
+  id?: string;
+  results: { label: string; ok: boolean; error: string | null }[];
+  error?: string;
+}
+
 export type CliStatus =
   | { supported: false }
   | { supported: true; path: string; state: "no" | "yes" | "outdated" | "other"; on_path: boolean };
@@ -243,6 +258,8 @@ export const api = {
   cliStatus: () => invoke<CliStatus>("cli_status"),
   cliInstall: () => invoke<CliStatus>("cli_install"),
   cliRemove: () => invoke<CliStatus>("cli_remove"),
+  envServers: (id: string) => invoke<EnvServers | null>("env_servers", { id }),
+  envPush: (id: string) => invoke<PushResult>("env_push", { id }),
   counts: () => invoke<{ all: number; trash: number }>("counts"),
   snoozeBackup: (days = 7) => invoke<void>("snooze_backup", { days }),
   openInMain: (query: string) => invoke<void>("open_in_main", { query }),

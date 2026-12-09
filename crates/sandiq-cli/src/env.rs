@@ -197,7 +197,7 @@ fn no_env_hint() -> anyhow::Error {
 }
 
 /// The environments to read: those given, else the folder's link.
-fn refs_to_read(given: &[String]) -> Result<Vec<EnvRef>> {
+pub(crate) fn refs_to_read(given: &[String]) -> Result<Vec<EnvRef>> {
     if !given.is_empty() {
         return Ok(given.iter().map(|g| EnvRef::parse(g)).collect::<Result<_, _>>()?);
     }
@@ -206,7 +206,7 @@ fn refs_to_read(given: &[String]) -> Result<Vec<EnvRef>> {
 
 /// The one environment to change: the one given, else the folder's link
 /// (which must name exactly one).
-fn ref_to_change(given: Option<&str>) -> Result<EnvRef> {
+pub(crate) fn ref_to_change(given: Option<&str>) -> Result<EnvRef> {
     if let Some(g) = given {
         return Ok(EnvRef::parse(g)?);
     }
@@ -266,7 +266,7 @@ fn sealed_key() -> Result<Zeroizing<String>> {
     bail!("нет ключа: задайте {KEY_VAR} (или {KEY_FILE_VAR} — путь к файлу с ключом)")
 }
 
-fn open_file(file: &Path) -> Result<(Vec<String>, BTreeMap<String, String>)> {
+pub(crate) fn open_file(file: &Path) -> Result<(Vec<String>, BTreeMap<String, String>)> {
     let meta = std::fs::metadata(file).with_context(|| file.display().to_string())?;
     if meta.len() > 16 << 20 {
         bail!("{}: больше 16 МБ — это не запечатанное окружение", file.display());
@@ -487,7 +487,8 @@ fn commit(vault: &mut Vault, r: &EnvRef, change: impl FnOnce(&mut Database) -> s
         return Ok(());
     }
     vault.save()?;
-    after_change(vault)
+    after_change(vault)?;
+    crate::servers::push_after_change(vault, std::slice::from_ref(r))
 }
 
 fn import(ctx: &mut Ctx, paths: &Paths, source: &str, env: Option<&str>, replace: bool, dry_run: bool) -> Result<()> {
@@ -579,7 +580,14 @@ fn import_many(ctx: &mut Ctx, paths: &Paths, targets: &[(EnvRef, Vec<(String, St
         return Ok(());
     }
     vault.save()?;
-    after_change(&mut vault)
+    after_change(&mut vault)?;
+    let changed: Vec<EnvRef> = targets
+        .iter()
+        .zip(&changes)
+        .filter(|(_, c)| !c.is_empty())
+        .map(|((r, _), _)| r.clone())
+        .collect();
+    crate::servers::push_after_change(&vault, &changed)
 }
 
 fn seal(ctx: &mut Ctx, paths: &Paths, envs: &[String], output: Option<PathBuf>, new_key: bool) -> Result<()> {
@@ -603,11 +611,18 @@ fn seal(ctx: &mut Ctx, paths: &Paths, envs: &[String], output: Option<PathBuf>, 
     println!("{}: {} из {}.", file.display(), vars_ru(vars.len()), names.join(" + "));
     println!("Файл зашифрован ключом {last} — без ключа он бесполезен, его можно хранить в git проекта.");
     if created {
-        if new_key {
+        let servers = sandiq_core::servers::servers(vault.db(), &last)?;
+        if new_key && servers.is_empty() {
             println!("Ключ сменён: прежний не откроет этот файл. Замените SANDIQ_KEY на серверах и в CI.");
+        } else if new_key {
+            println!("Ключ сменён: прежний не откроет этот файл. Серверы из sandiq server получат новый сами;");
+            println!("в CI и на остальных серверах замените SANDIQ_KEY.");
         }
         println!("Ключ для сервера: sandiq env key {last} --copy — передайте его как SANDIQ_KEY.");
         after_change(&mut vault)?;
+        if new_key {
+            crate::servers::rekey(&vault, &last)?;
+        }
     } else {
         println!("Ключ прежний: на серверах ничего менять не нужно.");
     }
@@ -679,10 +694,16 @@ pub fn vars_ru(n: usize) -> String {
 
 /// `sandiq run [ОКРУЖЕНИЕ…] -- команда`: the command with the variables added
 /// to the current environment (they win over variables already set).
-pub fn run_command(ctx: &mut Ctx, paths: &Paths, envs: &[String], file: Option<PathBuf>, command: &[String]) -> Result<()> {
+pub fn run_command(ctx: &mut Ctx, paths: &Paths, envs: &[String], file: Option<PathBuf>, watch: bool, command: &[String]) -> Result<()> {
     let Some((program, args)) = command.split_first() else {
         bail!("укажите команду после --: sandiq run myapp/dev -- npm start");
     };
+    if watch {
+        return match source(envs, file) {
+            Source::File(f) => crate::watch::supervise(&f, program, args),
+            Source::Vault(_) => bail!("--watch следит за запечатанным файлом: sandiq run --watch --file env.kdbx -- <команда>"),
+        };
+    }
     let (_, vars) = load(ctx, paths, source(envs, file))?;
     let mut cmd = std::process::Command::new(program);
     // the key opens the file, the command does not need it

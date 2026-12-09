@@ -10,6 +10,8 @@
 //   Updates: upd=new (0.5.0 is out)   upd=source|unsigned|package (this copy cannot update itself)   updfail=1 (install fails)
 //   Import: file=kdbx (the picked file is a KeePass database; password "secret")   importfail=1 (unreadable file)
 //   Vaults: vaults=3 (Основная, Работа, Семья; the one in use survives the reload a switch makes)
+//   Servers: servers=1 (environment myapp/production sent to two servers)   servers=fail (the second one is down)
+//            servers=new (not sent from this computer yet)   servers=bad (the list in the entry does not read)
 (() => {
   window.__SANDIQ_PREVIEW__ = true; // keep opaque colours: there is no native window material here
   const params = new URLSearchParams(location.search);
@@ -55,6 +57,14 @@
     for (let i = 0; i < 40; i++) entries.push({ id: "g" + i, title: "Сервис " + (i + 1), username: "user" + i + "@example.com", urls: ["https://service" + i + ".example.com"], tags: [], group: [], has_password: true, has_otp: i % 5 === 0, attachments: [], in_trash: false, trashed_at: null, modified: "2026-10-01T10:00:00" });
   }
   if (params.get("data") === "empty") entries.length = 0;
+  const serversParam = params.get("servers");
+  if (serversParam) entries.unshift({ id: "p1", title: "production", username: "", urls: [], tags: [], group: ["Проекты", "myapp"], has_password: false, has_otp: false, attachments: [], in_trash: false, trashed_at: null, modified: "2026-12-08T16:20:00" });
+  const pushedAt = serversParam === "new" ? null : "2026-12-08T16:20:04Z";
+  const serverList = [
+    { label: "deploy@203.0.113.10", dir: "/home/deploy/.sandiq/myapp-production", compose: "/srv/myapp", at: pushedAt, error: null },
+    { label: "root@app.example.uz:2222", dir: "/etc/sandiq/myapp-production", compose: null, at: pushedAt,
+      error: serversParam === "fail" ? "не удалось подключиться к root@app.example.uz:2222: Connection timed out" : null },
+  ];
 
   const statusParam = params.get("status");
   const status =
@@ -73,6 +83,13 @@
   };
 
   const base = {
+    p1: { password: "", fields: [
+      { name: "DATABASE_URL", value: "postgres://app:s3cret@db:5432/app", protected: true },
+      { name: "REDIS_URL", value: "redis://redis:6379/0", protected: true },
+      { name: "PORT", value: "3000", protected: false },
+      { name: "Ключ для серверов", value: "sandiq_k7Rq", protected: true },
+      { name: "Серверы", value: serverList.map((s) => s.label + ":" + s.dir + (s.compose ? " compose=" + s.compose : "")).join("\n"), protected: false },
+    ] },
     a1: { password: "x$$9%[r_?[rHa#Q8@[%w", urls: ["https://github.com/login", "api.github.com"], notes: "Аккаунт для работы.\nКоды восстановления — во вложении.", fields: [{ name: "Recovery", value: "1111 2222", protected: true }, { name: "Account id", value: "42", protected: false }], otp: "otpauth://totp/GitHub:octo?secret=JBSWY3DPEHPK3PXP" },
   };
   const dataOf = (e) => {
@@ -229,6 +246,17 @@
     cli_status: () => ({ supported: true, path: "/usr/local/bin/sandiq", state: state.cli || params.get("cli") || "no", on_path: true }),
     cli_install: () => wait(400).then(() => { state.cli = "yes"; return handlers.cli_status(); }),
     cli_remove: () => { state.cli = "no"; return handlers.cli_status(); },
+    env_servers: (a) => a.id !== "p1" ? null
+      : serversParam === "bad" ? { env: "myapp/production", servers: [], problem: "строка 2: «root@app.example.uz» — нет папки, нужно хост:/папка" }
+      : { env: "myapp/production", servers: serverList, problem: null },
+    env_push: (a) => wait(1500).then(() => {
+      const at = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+      serverList.forEach((s) => (s.at = at));
+      const results = serverList.map((s) => ({ label: s.label, ok: !s.error, error: s.error }));
+      const out = { env: "myapp/production", id: a.id, results };
+      emit("servers://pushed", out);
+      return out;
+    }),
     vaults_list: () => ({ current: currentVault().id, vaults }),
     vault_switch: (a) => { sessionStorage.setItem("mock-vault", a.id); state.unlocked = false; emit("vault://switched", { id: a.id }); return null; },
     vault_create: (a) => wait(1200).then(() => {

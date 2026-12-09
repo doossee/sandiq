@@ -773,3 +773,210 @@ fn several_vaults() {
         .collect();
     assert_eq!(branches, ["main", "rabota"]);
 }
+
+/// A stand-in for ssh: runs the command on this computer. `FAKE_SSH_DOWN`
+/// names a host that does not answer.
+#[cfg(unix)]
+fn fake_tools(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let ssh = r#"#!/bin/sh
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o|-p|-i|-F|-l) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+host="$1"; shift
+if [ "$host" = "$FAKE_SSH_DOWN" ]; then echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; fi
+exec sh -c "$*"
+"#;
+    let docker = "#!/bin/sh\necho \"docker $* A=$A\" >> \"$DOCKER_LOG\"\necho 'Container shop-web-1  Recreated'\n";
+    for (name, text) in [("ssh", ssh), ("docker", docker)] {
+        std::fs::write(bin.join(name), text).unwrap();
+        std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    bin
+}
+
+/// `sandiq server`: an environment goes to its servers over SSH whenever it
+/// changes; the server opens it with its own key.
+#[cfg(unix)]
+#[test]
+fn servers_get_changes_over_ssh() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = Env::new();
+    let home = env.home("dev");
+    let bin = fake_tools(env.tmp.path());
+    let sandiq_dir = assert_cmd::cargo::cargo_bin("sandiq").parent().unwrap().to_path_buf();
+    let path = std::env::join_paths([bin.clone(), sandiq_dir].into_iter().chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
+    let docker_log = env.tmp.path().join("docker.log");
+    let run = |args: &[&str], down: &str| -> Output {
+        let mut cmd = Command::cargo_bin("sandiq").unwrap();
+        cmd.env("SANDIQ_HOME", &home)
+            .env("SANDIQ_TEST_FAST_KDF", "1")
+            .env("SANDIQ_NO_AGENT", "1")
+            .env("SANDIQ_SSH", bin.join("ssh"))
+            .env("FAKE_SSH_DOWN", down)
+            .env("DOCKER_LOG", &docker_log)
+            .env("PATH", &path)
+            .env_remove("SANDIQ_VAULT")
+            .env_remove("SANDIQ_KEY")
+            .env_remove("SANDIQ_KEY_FILE")
+            .arg("--password-stdin")
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        child.stdin.take().unwrap().write_all(format!("{PW}\n{PW}\n").as_bytes()).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let both = |out: &Output| format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let opened = |dir: &Path| -> String {
+        let out = Command::cargo_bin("sandiq")
+            .unwrap()
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("SANDIQ_KEY_FILE", dir.join("key"))
+            .args(["env", "export", "--file", dir.join("env.kdbx").to_str().unwrap()])
+            .output()
+            .unwrap();
+        text(&out)
+    };
+
+    ok(&home, &["init"]);
+    ok(&home, &["env", "set", "shop/production", "A=1", "B=two"]);
+    let srv = env.tmp.path().join("server").join("shop");
+    let out = run(&["server", "add", "shop/production", "root@vps", "--dir", srv.to_str().unwrap(), "--no-install"], "");
+    let said = both(&out);
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains("root@vps получает shop/production — 2 переменные на сервере, проверено"), "{said}");
+    assert!(said.contains("run --watch --file"), "{said}");
+    for f in ["key", "env.kdbx"] {
+        assert_eq!(std::fs::metadata(srv.join(f)).unwrap().permissions().mode() & 0o777, 0o600, "{f}");
+    }
+    assert_eq!(opened(&srv), "A=1\nB=two\n");
+    // the list lives in the entry, not among the variables
+    assert_eq!(ok(&home, &["env", "export", "shop/production"]), "A=1\nB=two\n");
+    let again = run(&["server", "add", "shop/production", "root@vps", "--dir", "/x", "--no-install"], "");
+    assert!(both(&again).contains("уже получает"), "{}", both(&again));
+
+    // a change goes to the server by itself
+    let out = run(&["env", "set", "shop/production", "A=2"], "");
+    assert!(out.status.success() && both(&out).contains("→ root@vps: shop/production отправлено"), "{}", both(&out));
+    assert_eq!(opened(&srv), "A=2\nB=two\n");
+
+    // Compose: the containers are recreated with the variables
+    let app = env.tmp.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    let srv2 = env.tmp.path().join("server").join("shop2");
+    let out = run(
+        &["server", "add", "shop/production", "web", "--dir", srv2.to_str().unwrap(), "--compose", app.to_str().unwrap(), "--no-install"],
+        "",
+    );
+    assert!(out.status.success() && both(&out).contains("      - A\n      - B"), "{}", both(&out));
+    let dotenv = env.tmp.path().join("prod.env");
+    std::fs::write(&dotenv, "A=3\n").unwrap();
+    let out = run(&["env", "import", dotenv.to_str().unwrap(), "shop/production"], "");
+    let said = both(&out);
+    assert!(said.contains("→ web: shop/production отправлено, docker compose up -d") && said.contains("Recreated"), "{said}");
+    assert_eq!(std::fs::read_to_string(&docker_log).unwrap(), "docker compose up -d A=3\n");
+
+    // a server that does not answer: saved here, the failure said, exit code 1
+    let out = run(&["env", "set", "shop/production", "A=4"], "web");
+    let said = both(&out);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains("→ root@vps: shop/production отправлено"), "{said}");
+    assert!(said.contains("→ web: shop/production не отправлено — не удалось подключиться к web"), "{said}");
+    assert!(said.contains("sandiq server push shop/production"), "{said}");
+    let ls = text(&run(&["server", "ls"], ""));
+    assert!(ls.contains("root@vps") && ls.contains("отправлено") && ls.contains("web") && ls.contains("не отправлено"), "{ls}");
+    let out = run(&["server", "push"], "");
+    assert!(out.status.success(), "{}", both(&out));
+    assert_eq!(std::fs::read_to_string(&docker_log).unwrap().lines().last(), Some("docker compose up -d A=4"));
+
+    // a new key reaches the servers before the file it opens
+    let old_key = std::fs::read_to_string(srv.join("key")).unwrap();
+    let out = run(&["env", "seal", "shop/production", "--new-key", "-o", env.tmp.path().join("p.kdbx").to_str().unwrap()], "");
+    assert!(out.status.success() && both(&out).contains("новый ключ на месте"), "{}", both(&out));
+    assert_ne!(std::fs::read_to_string(srv.join("key")).unwrap(), old_key);
+    assert_eq!(opened(&srv), "A=4\nB=two\n");
+
+    let out = run(&["server", "rm", "shop/production", "web"], "");
+    assert!(both(&out).contains("web больше не получает shop/production"), "{}", both(&out));
+    let ls = text(&run(&["server", "ls", "shop/production"], ""));
+    assert!(ls.contains("root@vps") && !ls.contains("web"), "{ls}");
+}
+
+/// `sandiq run --watch`: new variables in the file restart the command; a
+/// file the key does not open changes nothing; signals reach the command.
+#[cfg(unix)]
+#[test]
+fn run_watch_restarts_with_new_variables() {
+    use sandiq_core::projects::{self, EnvRef};
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("env.kdbx");
+    let r = EnvRef::parse("shop/production").unwrap();
+    let key = projects::new_server_key();
+    let put = |vars: &[(&str, &str)], key: &str| {
+        let vars: Vec<(String, String)> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let tmp = dir.path().join(".env.kdbx.new");
+        std::fs::write(&tmp, projects::seal(&r, &vars, key).unwrap()).unwrap();
+        std::fs::rename(&tmp, &file).unwrap();
+    };
+    put(&[("A", "1")], &key);
+    let log = dir.path().join("out.log");
+    let mut child = Command::cargo_bin("sandiq")
+        .unwrap()
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("SANDIQ_KEY", key.as_str())
+        .args(["run", "--watch", "--file", file.to_str().unwrap(), "--"])
+        .args(["sh", "-c", "echo \"start A=$A key=${SANDIQ_KEY:-none}\"; trap 'echo stopping; exit 0' TERM; while true; do sleep 0.1; done"])
+        .stdout(std::fs::File::create(&log).unwrap())
+        .stderr(std::fs::File::create(dir.path().join("err.log")).unwrap())
+        .spawn()
+        .unwrap();
+    let wait_for = |what: &str| {
+        for _ in 0..100 {
+            let out = std::fs::read_to_string(&log).unwrap() + &std::fs::read_to_string(dir.path().join("err.log")).unwrap();
+            if out.contains(what) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        panic!(
+            "no «{what}» in:\n{}{}",
+            std::fs::read_to_string(&log).unwrap(),
+            std::fs::read_to_string(dir.path().join("err.log")).unwrap()
+        );
+    };
+    wait_for("start A=1 key=none");
+    std::thread::sleep(Duration::from_millis(300));
+    put(&[("A", "2"), ("B", "secret")], &key);
+    wait_for("переменные изменились (добавлены B; изменены A)");
+    wait_for("start A=2");
+    // a file sealed with another key: the command keeps running as it was
+    put(&[("A", "3")], &projects::new_server_key());
+    wait_for("новый файл не открылся");
+    let err = std::fs::read_to_string(dir.path().join("err.log")).unwrap();
+    assert!(!err.contains("secret"), "values never reach the log: {err}");
+    // SAFETY: plain kill(2) of the child we started
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    let mut status = None;
+    for _ in 0..50 {
+        if let Some(s) = child.try_wait().unwrap() {
+            status = Some(s);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let status = status.expect("sandiq stops with its command");
+    assert!(status.success(), "{status:?}");
+    let out = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(out.matches("start").count(), 2, "{out}");
+    assert!(out.ends_with("stopping\n"), "{out}");
+}

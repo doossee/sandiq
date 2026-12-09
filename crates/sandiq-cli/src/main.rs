@@ -21,6 +21,8 @@ mod clipboard;
 mod env;
 mod prompt;
 mod vaults;
+mod watch;
+mod servers;
 
 use std::{
     io::{IsTerminal, Write},
@@ -237,6 +239,10 @@ enum Command {
         /// Можно задать и переменной SANDIQ_FILE
         #[arg(long, value_name = "ФАЙЛ", conflicts_with = "envs")]
         file: Option<PathBuf>,
+        /// Следить за файлом и перезапускать команду, когда переменные в нём
+        /// меняются (их присылает sandiq server с вашего компьютера)
+        #[arg(long)]
+        watch: bool,
         /// Команда и её аргументы — после --
         #[arg(last = true, value_name = "КОМАНДА")]
         command: Vec<String>,
@@ -256,6 +262,11 @@ enum Command {
         /// Все базы на этом компьютере
         #[arg(long)]
         all: bool,
+    },
+    /// Серверы: переменные окружения уходят на них сами, при каждом изменении
+    Server {
+        #[command(subcommand)]
+        command: Option<servers::ServerCommand>,
     },
     /// Несколько баз: список, переключение, новая база (sandiq vault --help)
     Vault {
@@ -459,7 +470,7 @@ impl Ctx {
         }
     }
 
-    fn unlock(&mut self, paths: &Paths) -> Result<Vault> {
+    pub(crate) fn unlock(&mut self, paths: &Paths) -> Result<Vault> {
         if let Some(key) = self.agent_key(paths) {
             match Vault::open(paths.clone(), key) {
                 Err(Error::WrongKeyOrCorrupt) => {
@@ -482,7 +493,7 @@ impl Ctx {
 
     /// The database for reading only: no lock, no git, one key derivation —
     /// what `sandiq run` needs to start quickly.
-    fn read_db(&mut self, paths: &Paths) -> Result<Database> {
+    pub(crate) fn read_db(&mut self, paths: &Paths) -> Result<Database> {
         if !paths.is_initialized() {
             return Err(Error::NotFound(format!(
                 "база не найдена в {} — выполните init или clone",
@@ -841,7 +852,7 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Env { command } => env::run_env(&mut ctx, &paths, command),
-        Command::Run { envs, file, command } => env::run_command(&mut ctx, &paths, &envs, file, &command),
+        Command::Run { envs, file, watch, command } => env::run_command(&mut ctx, &paths, &envs, file, watch, &command),
         Command::Unlock { minutes } => {
             let key = match ctx.agent_key(&paths) {
                 Some(k) => k,
@@ -888,6 +899,7 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Vault { command } => vaults::run(&mut ctx, chosen.expect("data folder"), command),
+        Command::Server { command } => servers::run(&mut ctx, &paths, command),
         Command::Agent | Command::ClipboardHelper { .. } => unreachable!("handled above"),
         Command::Backup { dir } => {
             let mut vault = ctx.unlock(&paths)?;
