@@ -4,6 +4,9 @@
 //! Sandiq exits with its code, so systemd, pm2 and Docker restart policies
 //! work as usual. As PID 1 in a container it also reaps orphaned processes.
 
+// on Windows only the stub below is built
+#![cfg_attr(not(unix), allow(dead_code))]
+
 use std::collections::BTreeMap;
 use std::path::Path;
 
