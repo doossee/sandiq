@@ -1045,6 +1045,9 @@
           <Icon name="key" cls="d-empty-ico" />
           <p class="secondary">{searching ? "Здесь откроется запись, которую вы найдёте." : "Выберите запись в списке."}</p>
           <p class="caption secondary">Быстрый поиск из любого приложения: <span class="kbd">⌥Space</span></p>
+          {#if info.can_type}
+            <p class="caption secondary">Ввести логин и пароль в другое приложение: <span class="kbd">⇧⌥Space</span></p>
+          {/if}
         </div>
       {/if}
     </div>

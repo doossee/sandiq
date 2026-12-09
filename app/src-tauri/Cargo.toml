@@ -19,6 +19,7 @@ path = "src/main.rs"
 sandiq-core = { path = "../../crates/sandiq-core" }
 sandiq-bridge = { path = "../../crates/sandiq-bridge" }
 sandiq-macos = { path = "../../crates/sandiq-macos" }
+sandiq-autotype = { path = "../../crates/sandiq-autotype" }
 tauri = { version = "=2.12.5", features = ["tray-icon", "image-png"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"

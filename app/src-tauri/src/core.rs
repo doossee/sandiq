@@ -24,11 +24,29 @@ use sandiq_core::{
     search,
     servers::{self, Server, Ssh},
     store::KdfParams,
-    totp,
+    totp, urlmatch,
     vault::{record_sync_result, PushResult},
     Error, MasterKey, SyncOutcome, Vault,
 };
 use zeroize::{Zeroize, Zeroizing};
+
+/// One step of what «Ввести» types.
+pub enum TypePart {
+    Text(Zeroizing<String>),
+    Tab,
+    Enter,
+}
+
+/// Never prints what is typed.
+impl std::fmt::Debug for TypePart {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            TypePart::Text(_) => "Text(…)",
+            TypePart::Tab => "Tab",
+            TypePart::Enter => "Enter",
+        })
+    }
+}
 
 /// Sends events to the UI ("vault://locked", ...).
 pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
@@ -559,6 +577,67 @@ impl Core {
         })?;
         self.remember(id);
         self.copy(&value)
+    }
+
+    /// What «Ввести» types for an entry, read here so that no secret passes
+    /// through a page: "login" — логин, Tab, пароль, Enter (без логина —
+    /// пароль и Enter); "username", "password", "totp" — только это поле.
+    pub fn typing_parts(&self, id: &str, what: &str) -> Result<Vec<TypePart>, String> {
+        let entry_id = model::parse_entry_id(id).ok_or("неверный id")?;
+        let parts = self.with(|v| {
+            let e = v.db().entry(entry_id).ok_or_else(|| Error::NotFound(id.to_string()))?;
+            let data = model::read_entry(&e);
+            let text = |s: &str| TypePart::Text(Zeroizing::new(s.to_string()));
+            Ok(match what {
+                "login" if data.username.is_empty() => vec![text(&data.password), TypePart::Enter],
+                "login" => vec![text(&data.username), TypePart::Tab, text(&data.password), TypePart::Enter],
+                "username" => vec![text(&data.username)],
+                "password" => vec![text(&data.password)],
+                "totp" => vec![TypePart::Text(Zeroizing::new(totp::totp_of(&e)?.code_now().code))],
+                other => return Err(Error::Invalid(format!("неизвестное поле {other}"))),
+            })
+        })?;
+        if parts.iter().any(|p| matches!(p, TypePart::Text(t) if t.is_empty())) {
+            return Err(match what {
+                "username" => "в записи нет логина — ничего не введено".into(),
+                _ => "в записи нет пароля — ничего не введено".into(),
+            });
+        }
+        self.remember(id);
+        Ok(parts)
+    }
+
+    /// Entries that fit the window a login is typed into: by the page address
+    /// when the app tells it, otherwise by the site or name in the window title.
+    pub fn entries_for_window(&self, title: Option<&str>, url: Option<&str>) -> Vec<EntrySummary> {
+        self.with(|v| {
+            let db = v.db();
+            if let Some(url) = url {
+                let mut ids: Vec<EntryId> = Vec::new();
+                for m in urlmatch::entries_for_page(db, url) {
+                    if !ids.contains(&m.id) {
+                        ids.push(m.id);
+                    }
+                }
+                if !ids.is_empty() {
+                    return Ok(ids.into_iter().filter_map(|id| model::summarize(db, id)).take(8).collect());
+                }
+            }
+            let Some(title) = title.map(str::to_lowercase).filter(|t| !t.trim().is_empty()) else {
+                return Ok(Vec::new());
+            };
+            let fits = |e: &EntrySummary| {
+                let name = e.title.trim().to_lowercase();
+                (name.chars().count() >= 4 && title.contains(&name))
+                    || e.urls.iter().filter_map(|u| urlmatch::parse_entry_url(u)).any(|o| {
+                        let site = o.site.unwrap_or(o.host);
+                        let label = site.split('.').next().unwrap_or("").to_string();
+                        title.contains(&site) || (label.chars().count() >= 4 && title.contains(&label))
+                    })
+            };
+            Ok(model::list_entries(db, false).into_iter().filter(|e| !e.in_trash && fits(e)).take(8).collect())
+        })
+        .unwrap_or_default()
     }
 
     fn remember(&self, id: &str) {
@@ -1116,6 +1195,67 @@ mod tests {
         d.title = title.into();
         d.password = pw.into();
         c.save_entry(None, &d, None).unwrap()
+    }
+
+    fn texts(parts: &[TypePart]) -> Vec<String> {
+        parts
+            .iter()
+            .map(|p| match p {
+                TypePart::Text(t) => t.to_string(),
+                TypePart::Tab => "⇥".into(),
+                TypePart::Enter => "↵".into(),
+            })
+            .collect()
+    }
+
+    /// ⇧⌥Space: what is typed for each choice, and nothing for a missing field.
+    #[test]
+    fn typing_parts_for_each_choice() {
+        let (_t, c, _) = core();
+        let mut d = EntryData::default();
+        d.title = "GitHub".into();
+        d.username = "octo".into();
+        d.password = "s3cret".into();
+        let id = c.save_entry(None, &d, None).unwrap();
+        assert_eq!(texts(&c.typing_parts(&id, "login").unwrap()), ["octo", "⇥", "s3cret", "↵"]);
+        assert_eq!(texts(&c.typing_parts(&id, "username").unwrap()), ["octo"]);
+        assert_eq!(texts(&c.typing_parts(&id, "password").unwrap()), ["s3cret"]);
+        assert!(c.typing_parts(&id, "totp").is_err());
+        assert!(c.typing_parts(&id, "notes").is_err());
+        // typed counts as used: first among the recent ones
+        assert_eq!(c.recent()[0].id, id);
+
+        let only_pw = add(&c, "Wi-Fi", "pa55");
+        assert_eq!(texts(&c.typing_parts(&only_pw, "login").unwrap()), ["pa55", "↵"]);
+        assert!(c.typing_parts(&only_pw, "username").unwrap_err().contains("нет логина"));
+        let nothing = add(&c, "Пустая", "");
+        assert!(c.typing_parts(&nothing, "login").unwrap_err().contains("нет пароля"));
+        // nothing is copied on the way
+        assert_eq!(get_clipboard().unwrap(), "");
+    }
+
+    #[test]
+    fn entries_for_the_window_typed_into() {
+        let (_t, c, _) = core();
+        let save = |title: &str, url: &str| {
+            let mut d = EntryData::default();
+            d.title = title.into();
+            d.password = "x".into();
+            d.urls = vec![url.into()];
+            c.save_entry(None, &d, None).unwrap()
+        };
+        let gh = save("GitHub", "https://github.com/login");
+        let gl = save("GitLab", "gitlab.com");
+        let bank = save("Мой банк", "online.example-bank.uz");
+        let titles = |v: Vec<EntrySummary>| v.into_iter().map(|e| e.id).collect::<Vec<_>>();
+        // the page address decides when the app tells it
+        assert_eq!(titles(c.entries_for_window(Some("Claude"), Some("https://github.com/session"))), [gh.clone()]);
+        // otherwise the site or the name in the title
+        assert_eq!(titles(c.entries_for_window(Some("Sign in to GitLab · GitLab — Mozilla Firefox"), None)), [gl]);
+        assert_eq!(titles(c.entries_for_window(Some("example-bank.uz — Вход"), None)), [bank]);
+        assert_eq!(titles(c.entries_for_window(Some("GitHub Desktop"), None)), [gh]);
+        assert!(c.entries_for_window(Some("Claude"), None).is_empty());
+        assert!(c.entries_for_window(None, None).is_empty());
     }
 
     #[test]

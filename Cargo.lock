@@ -4063,6 +4063,7 @@ dependencies = [
  "arboard",
  "base64 0.22.1",
  "chrono",
+ "sandiq-autotype",
  "sandiq-bridge",
  "sandiq-core",
  "sandiq-macos",
@@ -4077,6 +4078,17 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "zeroize",
+]
+
+[[package]]
+name = "sandiq-autotype"
+version = "0.4.1"
+dependencies = [
+ "core-foundation 0.10.1",
+ "core-foundation-sys",
+ "objc2-app-kit",
+ "thiserror 2.0.21",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

@@ -1,6 +1,7 @@
 //! Sandiq desktop app: windows, menu-bar icon, global shortcut, background
 //! threads (auto-lock, sync, clipboard clearing) and the browser bridge.
 
+mod autotype;
 mod cli;
 mod commands;
 pub mod core;
@@ -54,6 +55,12 @@ fn toggle_quick(app: &AppHandle) {
 
 /// Shows the quick search window (the vault must be unlocked).
 pub fn show_quick(app: &AppHandle) {
+    show_quick_mode(app, "copy");
+}
+
+/// The quick search window to copy ("copy") or to type into the app that was
+/// in front ("type", ⇧⌥Space).
+pub fn show_quick_mode(app: &AppHandle, mode: &str) {
     let Some(w) = app.get_webview_window("quick") else { return };
     if !app.state::<Arc<Core>>().is_unlocked() {
         return;
@@ -61,7 +68,7 @@ pub fn show_quick(app: &AppHandle) {
     let _ = w.center();
     let _ = w.show();
     let _ = w.set_focus();
-    let _ = app.emit_to("quick", "vault://quick-open", json!({}));
+    let _ = app.emit_to("quick", "vault://quick-open", json!({ "mode": mode }));
 }
 
 /// The browser bridge talks to the vault through this.
@@ -192,8 +199,13 @@ pub fn run() {
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
-                    if shortcut == &QUICK_SHORTCUT && event.state() == ShortcutState::Pressed {
+                    if event.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    if shortcut == &QUICK_SHORTCUT {
                         toggle_quick(app);
+                    } else if shortcut == &autotype::shortcut() {
+                        autotype::start(app);
                     }
                 })
                 .build(),
@@ -273,6 +285,12 @@ pub fn run() {
             app.set_menu(menubar::build(&handle)?)?;
             if let Err(e) = app.global_shortcut().register(QUICK_SHORTCUT) {
                 sandiq_core::config::log_event(&paths, &format!("shortcut not registered: {e}"));
+            }
+            app.manage(autotype::TypeState::default());
+            if sandiq_autotype::supported() {
+                if let Err(e) = app.global_shortcut().register(autotype::shortcut()) {
+                    sandiq_core::config::log_event(&paths, &format!("typing shortcut not registered: {e}"));
+                }
             }
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Regular);
@@ -363,6 +381,9 @@ pub fn run() {
             commands::hide_quick,
             commands::show_main,
             commands::show_quick,
+            autotype::type_target,
+            autotype::type_permission,
+            autotype::type_entry,
             commands::data_dir,
         ])
         .build(tauri::generate_context!())

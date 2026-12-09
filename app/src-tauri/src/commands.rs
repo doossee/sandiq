@@ -34,6 +34,8 @@ pub fn app_info(app: tauri::AppHandle, core: Ctx) -> Value {
         "initialized": core.paths().is_initialized(),
         "unlocked": core.is_unlocked(),
         "touch_id_available": sandiq_macos::biometry_available(),
+        // ⇧⌥Space types a login into another app (macOS, Windows)
+        "can_type": sandiq_autotype::supported(),
         "quick_unlock": core.quick_unlock_state().is_some(),
         "quick_unlock_usable": core.quick_unlock_usable(),
         // "keychain-biometry" (signed build) or "touch-id-gate" (weaker: the
@@ -794,9 +796,10 @@ pub fn show_main(app: tauri::AppHandle) {
     crate::show_main(&app);
 }
 
+/// The quick window again, after unlocking: "copy" (⌥Space) or "type" (⇧⌥Space).
 #[tauri::command]
-pub fn show_quick(app: tauri::AppHandle) {
-    crate::show_quick(&app);
+pub fn show_quick(app: tauri::AppHandle, mode: Option<String>) {
+    crate::show_quick_mode(&app, if mode.as_deref() == Some("type") { "type" } else { "copy" });
 }
 
 #[tauri::command]

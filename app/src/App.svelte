@@ -21,7 +21,7 @@
   const pairing = $derived(pairings[0] ?? null);
   let askNewPassword = $state(false);
   // why the unlock screen was brought up from outside (⌥Space, the browser)
-  let unlockSource = $state<"quick" | "browser" | null>(null);
+  let unlockSource = $state<"quick" | "type" | "browser" | null>(null);
 
   let versionNoted = false;
 
@@ -64,7 +64,7 @@
       on("vault://unlocked", () => refresh()),
       // a vault added, renamed or removed: the switcher follows
       on("vault://vaults", () => refresh()),
-      on("vault://unlock-request", (p: { source?: "quick" | "browser" }) => {
+      on("vault://unlock-request", (p: { source?: "quick" | "type" | "browser" }) => {
         unlockSource = p?.source ?? null;
         refresh();
       }),

@@ -10,7 +10,7 @@
     info,
     source = null,
     onDone,
-  }: { info: AppInfo; source?: "quick" | "browser" | null; onDone: () => void } = $props();
+  }: { info: AppInfo; source?: "quick" | "type" | "browser" | null; onDone: () => void } = $props();
 
   let password = $state("");
   let error = $state<"wrong" | "empty" | string | null>(null);
@@ -31,6 +31,7 @@
 
   const reason = $derived.by(() => {
     if (source === "quick") return "Вы нажали ⌥Space. Откройте базу — окно поиска откроется само";
+    if (source === "type") return "Вы нажали ⇧⌥Space. Откройте базу — окно ввода откроется само";
     if (source === "browser") return "Браузер просит пароль. Откройте базу — расширение продолжит само";
     const m = info.settings.autolock_minutes;
     switch (info.lock_reason) {
@@ -60,9 +61,9 @@
 
   async function finish() {
     password = "";
-    const reopenQuick = source === "quick";
+    const reopen = source === "quick" || source === "type" ? source : null;
     onDone();
-    if (reopenQuick) api.showQuick().catch(() => {});
+    if (reopen) api.showQuick(reopen === "type" ? "type" : "copy").catch(() => {});
   }
 
   async function unlock(e?: Event) {

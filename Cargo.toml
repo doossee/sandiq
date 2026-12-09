@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/sandiq-core", "crates/sandiq-cli", "crates/sandiq-bridge", "crates/sandiq-macos", "app/src-tauri"]
+members = ["crates/sandiq-core", "crates/sandiq-cli", "crates/sandiq-bridge", "crates/sandiq-macos", "crates/sandiq-autotype", "app/src-tauri"]
 # Vendored dependency, not part of the workspace (its own tests need fixture files we do not ship).
 exclude = ["third_party/keepass"]
 

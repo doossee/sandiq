@@ -12,6 +12,9 @@
 //   Vaults: vaults=3 (Основная, Работа, Семья; the one in use survives the reload a switch makes)
 //   Servers: servers=1 (environment myapp/production sent to two servers)   servers=fail (the second one is down)
 //            servers=new (not sent from this computer yet)   servers=bad (the list in the entry does not read)
+//   Typing (quick window opened by ⇧⌥Space): type=1 (into Claude, page github.com)   type=title (no page address,
+//            the window title fits nothing)   type=perm (no Accessibility permission)   type=noapp (Sandiq was in front)
+//            type=unsupported (Linux)   type=fail (focus moved away while typing)
 (() => {
   window.__SANDIQ_PREVIEW__ = true; // keep opaque colours: there is no native window material here
   const params = new URLSearchParams(location.search);
@@ -112,7 +115,7 @@
       version: "0.4.1", check_updates: state.settings.check_updates ?? true,
       updates_unsupported: ["source", "unsigned", "package"].includes(params.get("upd")) ? params.get("upd") : null,
       initialized: state.initialized, unlocked: state.unlocked,
-      touch_id_available: touch !== "none", quick_unlock: touch !== "none", quick_unlock_usable: touch !== "expired" && touch !== "none",
+      touch_id_available: touch !== "none", can_type: true, quick_unlock: touch !== "none", quick_unlock_usable: touch !== "expired" && touch !== "none",
       quick_unlock_mode: touch === "none" ? null : touch === "weak" ? "touch-id-gate" : "keychain-biometry",
       device_name: state.device, remote: state.remote, github_connected: state.github, github_client_id: params.get("ghown") ? "Iv23liExample" : null,
       github_app: params.get("gh") === "none" ? null : { slug: "sandiq-sync", name: "Sandiq Sync" },
@@ -288,7 +291,26 @@
       else emit("vault://vaults", {});
       return null;
     },
-    "plugin:event|listen": (a) => { (listeners[a.event] ||= []).push(a.handler); return a.handler; },
+    type_target: async () => {
+      await wait(Number(params.get("typedelay") || 0));
+      const t = params.get("type");
+      if (t === "unsupported") return { supported: false, permitted: false, app: null, site: null, suggestions: [] };
+      if (t === "noapp") return { supported: true, permitted: true, app: null, site: null, suggestions: [] };
+      const github = entries.filter((e) => e.id === "a1");
+      return { supported: true, permitted: t !== "perm", app: "Claude", site: t === "title" ? null : "github.com", suggestions: t === "title" ? [] : github };
+    },
+    type_permission: () => false,
+    type_entry: (a) => wait(600).then(() => {
+      if (params.get("type") === "fail") throw "на переднем плане уже не Claude — ничего не введено";
+      state.typed = (state.typed || []).concat([a.id + ":" + a.what]);
+      return null;
+    }),
+    "plugin:event|listen": (a) => {
+      (listeners[a.event] ||= []).push(a.handler);
+      // the quick window opened by ⇧⌥Space
+      if (a.event === "vault://quick-open" && params.get("type")) setTimeout(() => emit("vault://quick-open", { mode: "type" }), 50);
+      return a.handler;
+    },
     "plugin:event|unlisten": () => null,
   };
   window.__TAURI_INTERNALS__ = {
@@ -303,4 +325,5 @@
   };
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
   window.__mockEmit = emit;
+  window.__mockState = state;
 })();

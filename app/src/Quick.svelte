@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { api, on, errorText, type EntrySummary } from "./lib/api";
+  import { api, on, errorText, type EntrySummary, type TypeTarget, type TypeWhat } from "./lib/api";
   import { highlight, layoutFix, splitUrl } from "./lib/format";
   import Icon from "./components/Icon.svelte";
   import Avatar from "./components/Avatar.svelte";
@@ -18,7 +18,16 @@
   // older list).
   let seq = 0;
   let shownSeq = 0;
-  let waiting: "password" | "username" | "totp" | null = null;
+  type Field = "password" | "username" | "totp" | "login";
+  let waiting: Field | null = null;
+
+  // ⇧⌥Space: the chosen entry is typed into the app that was in front
+  let mode = $state<"copy" | "type">("copy");
+  let target = $state<TypeTarget | null>(null);
+  let typeNote = $state<string | null>(null);
+  const typing = $derived(mode === "type" && !!target?.supported && !!target.app && target.permitted);
+  const needsPermission = $derived(mode === "type" && !!target?.supported && !!target.app && !target.permitted);
+  const suggested = $derived(typing && !query.trim() && (target?.suggestions.length ?? 0) > 0);
 
   const recent = $derived(!query.trim());
   const fixed = $derived(layoutFix(query, list));
@@ -28,7 +37,11 @@
   async function load() {
     const my = ++seq;
     try {
-      const found = query.trim() ? await api.entries(query) : await api.recent();
+      const found = query.trim()
+        ? await api.entries(query)
+        : typing && target?.suggestions.length
+          ? target.suggestions
+          : await api.recent();
       if (my !== seq) return; // a newer search is on its way
       list = found;
       message = null;
@@ -59,18 +72,36 @@
 
   const WHAT: Record<string, string> = { password: "Пароль", username: "Логин", totp: "Код 2FA" };
 
-  async function act(field: "password" | "username" | "totp") {
+  async function act(field: Field) {
     if (shownSeq !== seq) {
       // the list on screen is not the answer to what was typed yet
+      waiting = field;
+      return;
+    }
+    if (mode === "type" && !target) {
+      // ⇧⌥Space: where to type is still being found out — Enter waits for it
       waiting = field;
       return;
     }
     const e = selected;
     if (!e) return;
     if (field === "totp" && !e.has_otp) {
-      message = { text: "Нет кода 2FA — ↵ скопирует пароль", kind: "warning" };
+      message = { text: typing ? "Нет кода 2FA — ↵ введёт логин и пароль" : "Нет кода 2FA — ↵ скопирует пароль", kind: "warning" };
       return;
     }
+    if (typing) {
+      try {
+        // the window hides while Sandiq types; on failure it comes back with the reason
+        await api.typeEntry(e.id, field as TypeWhat);
+        query = "";
+        message = null;
+      } catch (err) {
+        message = { text: errorText(err), kind: "error" };
+        input?.focus();
+      }
+      return;
+    }
+    if (field === "login") field = "password";
     try {
       await api.copyField(e.id, field);
       message = null;
@@ -108,7 +139,7 @@
       keepVisible();
     } else if (e.key === "Enter") {
       e.preventDefault();
-      act(mod ? "username" : "password");
+      act(mod ? "username" : e.shiftKey ? "password" : mode === "type" ? "login" : "password");
     } else if (mod && e.code === "KeyT") {
       e.preventDefault();
       act("totp");
@@ -133,13 +164,22 @@
   onMount(() => {
     api.info().then((i) => (clipboardSeconds = i.settings.clipboard_seconds)).catch(() => {});
     const locked = on("vault://locked", () => location.reload());
-    const sub = on("vault://quick-open", () => {
+    const sub = on("vault://quick-open", async (p: { mode?: "copy" | "type" }) => {
       query = "";
       index = 0;
       done = null;
       message = null;
-      load();
+      mode = p?.mode === "type" ? "type" : "copy";
+      target = null;
+      waiting = null;
+      typeNote = null;
       input?.focus();
+      if (mode === "type") {
+        target = await api.typeTarget().catch(() => ({ supported: false, permitted: false, app: null, site: null, suggestions: [] }));
+        if (!target.supported) typeNote = "На этой системе ввод в другие приложения пока не работает — ↵ скопирует пароль";
+        else if (!target.app) typeNote = "Не знаю, куда вводить: поставьте курсор в поле входа другого приложения и нажмите ⇧⌥Space. Сейчас ↵ скопирует пароль";
+      }
+      load();
     });
     input?.focus();
     return () => {
@@ -149,11 +189,25 @@
   });
 
   const keysFor = (e: EntrySummary) => {
-    const k: [string, string, "password" | "username" | "totp"][] = [["↵", "Пароль", "password"]];
+    if (typing) {
+      const k: [string, string, Field][] = e.username
+        ? [["↵", "Войти", "login"], ["⌘↵", "Логин", "username"], ["⇧↵", "Пароль", "password"]]
+        : [["↵", "Пароль и ↵", "login"], ["⇧↵", "Пароль", "password"]];
+      if (e.has_otp) k.push(["⌘T", "Код 2FA", "totp"]);
+      return k;
+    }
+    const k: [string, string, Field][] = [["↵", "Пароль", "password"]];
     if (e.username) k.push(["⌘↵", "Логин", "username"]);
     if (e.has_otp) k.push(["⌘T", "Код 2FA", "totp"]);
     return k;
   };
+
+  async function askPermission() {
+    if (await api.typePermission().catch(() => false)) {
+      target = await api.typeTarget().catch(() => target);
+      load();
+    }
+  }
 </script>
 
 <div class="quick">
@@ -167,8 +221,8 @@
         aria-controls="qlist"
         aria-autocomplete="list"
         aria-activedescendant={selected ? "qo-" + selected.id : undefined}
-        aria-label="Найти запись: название, логин, сайт или метка"
-        placeholder="Найти пароль"
+        aria-label={typing ? `Найти запись, чтобы ввести её в ${target?.app}` : "Найти запись: название, логин, сайт или метка"}
+        placeholder={typing ? "Что ввести?" : "Найти пароль"}
         autocomplete="off"
         spellcheck="false"
         bind:value={query}
@@ -177,15 +231,37 @@
         onblur={() => setTimeout(() => document.hasFocus() && input?.focus())}
       />
     </label>
+    {#if typing}
+      <span class="q-to" title="Sandiq введёт выбранное в это приложение, как с клавиатуры"><Icon name="arrowRight" />{target?.app}</span>
+    {/if}
     <span class="kbd" aria-hidden="true">Esc</span>
   </div>
 
   <div class="q-body">
+    {#if typeNote}
+      <p class="q-note caption" role="status">{typeNote}</p>
+    {/if}
+    {#if needsPermission}
+      <div class="q-empty" role="alert">
+        <p class="q-empty-title">Разрешите Sandiq вводить текст</p>
+        <p class="caption secondary">
+          Чтобы печатать в {target?.app}, macOS просит один раз разрешить: Системные настройки → Конфиденциальность и
+          безопасность → Универсальный доступ → включите Sandiq. Потом снова нажмите ⇧⌥Space в поле входа.
+        </p>
+        <button class="btn btn-pill" onclick={askPermission}>Открыть настройки</button>
+        <p class="caption secondary">
+          Sandiq уже в списке, но не вводит? После обновления macOS иногда забывает разрешение — уберите Sandiq из
+          списка кнопкой «−» и добавьте снова.
+        </p>
+      </div>
+    {:else}
     {#if fixed}
       <p class="q-note caption" role="status">Похоже на другую раскладку — ищу «{fixed}» вместо «{query.trim()}»</p>
     {/if}
     {#if list.length}
-      <p class="q-section caption" id="q-section">{recent ? "Недавние" : "Найдено: " + list.length}</p>
+      <p class="q-section caption" id="q-section">
+        {suggested ? (target?.site ? "Для " + target.site : "Подходят к этому окну") : recent ? "Недавние" : "Найдено: " + list.length}
+      </p>
       <ul class="q-list" id="qlist" role="listbox" aria-labelledby="q-section">
         {#each list as e, i (e.id)}
           {@const host = e.urls[0] ? splitUrl(e.urls[0]).host : ""}
@@ -197,7 +273,7 @@
             onmousemove={(ev) => pointerMove(ev, i)}
             onclick={() => {
               index = i;
-              act("password");
+              act(mode === "type" ? "login" : "password");
               input?.focus();
             }}
             onkeydown={() => {}}
@@ -220,19 +296,24 @@
     {:else}
       <div class="q-empty"><p class="secondary">Начните вводить название, сайт или логин.</p></div>
     {/if}
+    {/if}
   </div>
 
   <div class="q-foot" role="status">
-    {#if done}
+    {#if needsPermission}
+      <span class="secondary">После разрешения: ↵ — ввести логин и пароль</span>
+    {:else if done}
       <span class="q-msg ok"><Icon name="checkCircle" />{done} скопирован — исчезнет из буфера через {clipboardSeconds} с</span>
     {:else if message && selected}
-      <span class="q-msg" class:bad={message.kind === "error"}><Icon name="alert" />{message.kind === "error" ? "Не скопировано: " + message.text : message.text}</span>
+      <span class="q-msg" class:bad={message.kind === "error"} title={message.text}><Icon name="alert" />{message.kind === "error" ? (typing ? message.text.charAt(0).toUpperCase() + message.text.slice(1) : "Не скопировано: " + message.text) : message.text}</span>
     {:else if selected}
       {#each keysFor(selected) as k (k[0])}
         <button class="q-act" tabindex="-1" onclick={() => (act(k[2]), input?.focus())}>{k[1]} <span class="kbd">{k[0]}</span></button>
       {/each}
       <!-- last in the markup (a screen reader hears the copy keys first), first on screen -->
       <button class="q-act q-open" tabindex="-1" onclick={() => api.openInMain(query.trim())}>Открыть в Sandiq <span class="kbd">⌘O</span></button>
+    {:else if typing}
+      <span class="secondary">Выбранное Sandiq введёт в {target?.app}, как с клавиатуры</span>
     {:else}
       <span class="secondary">Скопированное исчезнет из буфера через {clipboardSeconds} с</span>
     {/if}
@@ -289,6 +370,28 @@
   }
   .q-field input:focus-visible {
     outline: none;
+  }
+  .q-to {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 180px;
+    height: 24px;
+    padding: 0 var(--s-2);
+    border-radius: 12px;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-size: var(--t-caption);
+    font-weight: var(--w-semibold);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .q-to :global(.ico) {
+    flex: none;
+    width: 12px;
+    height: 12px;
   }
   .q-body {
     overflow: auto;

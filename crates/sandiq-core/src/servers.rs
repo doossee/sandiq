@@ -254,7 +254,7 @@ impl Ssh {
             return Ok(stdout);
         }
         let err = String::from_utf8_lossy(&out.stderr);
-        let said = err.lines().map(str::trim).filter(|l| !l.is_empty()).next_back().unwrap_or("").to_string();
+        let said = err.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("").to_string();
         let shown = match port {
             Some(p) => format!("{host}:{p}"),
             None => host.to_string(),

@@ -75,6 +75,8 @@ export interface UpdateCheck {
 }
 
 export interface AppInfo {
+  /** ⇧⌥Space types a login into another app (macOS, Windows) */
+  can_type?: boolean;
   /** the running version, e.g. "0.4.0" */
   version: string;
   check_updates: boolean;
@@ -168,6 +170,18 @@ export interface PushResult {
   results: { label: string; ok: boolean; error: string | null }[];
   error?: string;
 }
+
+/** Where ⇧⌥Space types: the app that was in front, and the entries that fit it. */
+export interface TypeTarget {
+  supported: boolean;
+  /** macOS: the Accessibility permission */
+  permitted: boolean;
+  app: string | null;
+  site: string | null;
+  suggestions: EntrySummary[];
+}
+
+export type TypeWhat = "login" | "username" | "password" | "totp";
 
 export type CliStatus =
   | { supported: false }
@@ -264,7 +278,10 @@ export const api = {
   snoozeBackup: (days = 7) => invoke<void>("snooze_backup", { days }),
   openInMain: (query: string) => invoke<void>("open_in_main", { query }),
   hideQuick: () => invoke<void>("hide_quick"),
-  showQuick: () => invoke<void>("show_quick"),
+  showQuick: (mode: "copy" | "type" = "copy") => invoke<void>("show_quick", { mode }),
+  typeTarget: () => invoke<TypeTarget>("type_target"),
+  typePermission: () => invoke<boolean>("type_permission"),
+  typeEntry: (id: string, what: TypeWhat) => invoke<void>("type_entry", { id, what }),
   showMain: () => invoke<void>("show_main"),
 };
 
