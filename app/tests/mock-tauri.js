@@ -112,7 +112,7 @@
   const emit = (event, payload) => (listeners[event] || []).forEach((id) => callbacks[id] && callbacks[id]({ event, payload, id }));
   const handlers = {
     app_info: () => ({
-      version: "0.5.2", check_updates: state.settings.check_updates ?? true,
+      version: "0.5.3", check_updates: state.settings.check_updates ?? true,
       updates_unsupported: ["source", "unsigned", "package"].includes(params.get("upd")) ? params.get("upd") : null,
       initialized: state.initialized, unlocked: state.unlocked,
       touch_id_available: touch !== "none", can_type: true, quick_unlock: touch !== "none", quick_unlock_usable: touch !== "expired" && touch !== "none",
