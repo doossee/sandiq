@@ -109,3 +109,12 @@ jobs:
               if "artition" in s or "cdhash" in s or "teamid" in s:
                   print(re.sub(r"\s+", " ", s)[:600])
           PY
+      - name: "Handoff: the old build passes its items to the new one"
+        env:
+          KC_SVC: SandiqHandoff
+        run: |
+          cd "$RUNNER_TEMP"
+          ./Aadhoc add
+          ./Aadhoc handoff:./Badhoc
+          ./Badhoc kr-get sf-get
+          ./Aadhoc kr-get sf-get

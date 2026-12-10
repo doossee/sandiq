@@ -38,6 +38,35 @@ fn main() {
             "sf-del" => sf::delete_generic_password(SVC, "quick")
                 .map(|_| "deleted".into())
                 .map_err(|e| format!("{} {e}", e.code())),
+            // read our own items, delete them, let the other build re-create them
+            o if o.starts_with("handoff:") => (|| -> Result<String, String> {
+                let other = &o["handoff:".len()..];
+                let tok = kr().get_password().map_err(|e| format!("read token {e:?}"))?;
+                let key = sf::get_generic_password(SVC, "quick").map_err(|e| format!("read key {}", e.code()))?;
+                sf::delete_generic_password(SVC, "quick").map_err(|e| format!("del key {}", e.code()))?;
+                kr().delete_credential().map_err(|e| format!("del token {e:?}"))?;
+                use std::io::Write;
+                let mut child = std::process::Command::new(other)
+                    .arg("adopt")
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+                let mut stdin = child.stdin.take().unwrap();
+                writeln!(stdin, "{tok}").unwrap();
+                writeln!(stdin, "{}", String::from_utf8_lossy(&key)).unwrap();
+                drop(stdin);
+                let out = child.wait_with_output().map_err(|e| e.to_string())?;
+                Ok(format!("child said: {}", String::from_utf8_lossy(&out.stdout).trim()))
+            })(),
+            "adopt" => (|| -> Result<String, String> {
+                let mut lines = std::io::stdin().lines();
+                let tok = lines.next().unwrap().unwrap();
+                let key = lines.next().unwrap().unwrap();
+                kr().set_password(&tok).map_err(|e| format!("token {e:?}"))?;
+                sf::set_generic_password(SVC, "quick", key.as_bytes()).map_err(|e| format!("key {}", e.code()))?;
+                Ok("adopted".into())
+            })(),
             _ => Err("unknown op".into()),
         };
         let mark = if r.is_ok() { "OK  " } else { "FAIL" };
