@@ -12,6 +12,9 @@ fn kr() -> keyring::Entry {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some(sandiq_macos::ADOPT_ARG) {
+        std::process::exit(sandiq_macos::adopt());
+    }
     let variant = env!("VARIANT");
     #[allow(non_snake_case)]
     let SVC = svc();
@@ -66,6 +69,24 @@ fn main() {
                 kr().set_password(&tok).map_err(|e| format!("token {e:?}"))?;
                 sf::set_generic_password(SVC, "quick", key.as_bytes()).map_err(|e| format!("key {}", e.code()))?;
                 Ok("adopted".into())
+            })(),
+            // the real thing: Sandiq's own items and sandiq_macos::hand_over
+            "real-add" => (|| -> Result<String, String> {
+                let _ = sf::delete_generic_password("Sandiq", "github-token");
+                let _ = sf::delete_generic_password("Sandiq", "quick-unlock");
+                keyring::Entry::new("Sandiq", "github-token").unwrap().set_password("ghu_real").map_err(|e| format!("{e:?}"))?;
+                sf::set_generic_password("Sandiq", "quick-unlock", &(0u8..32).collect::<Vec<u8>>()).map_err(|e| format!("{}", e.code()))?;
+                Ok("added".into())
+            })(),
+            o if o.starts_with("real-handoff:") => {
+                let other = std::path::Path::new(&o["real-handoff:".len()..]);
+                let accounts = ["github-token", "quick-unlock", "quick-unlock:work"].map(String::from);
+                sandiq_macos::hand_over(other, &accounts).map(|n| format!("{n} handed over")).map_err(|e| e.to_string())
+            }
+            "real-get" => (|| -> Result<String, String> {
+                let t = keyring::Entry::new("Sandiq", "github-token").unwrap().get_password().map_err(|e| format!("token {e:?}"))?;
+                let k = sf::get_generic_password("Sandiq", "quick-unlock").map_err(|e| format!("key {}", e.code()))?;
+                Ok(format!("token {t}, key {} bytes, intact {}", k.len(), k == (0u8..32).collect::<Vec<u8>>()))
             })(),
             _ => Err("unknown op".into()),
         };

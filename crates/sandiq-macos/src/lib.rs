@@ -13,6 +13,15 @@
 //!   The caller enforces "after a restart and every 7 days: master password"
 //!   with [`quick_unlock_expired`].
 //! * **Sleep / screen lock** notifications so the app can lock itself.
+//! * **Handing the keychain items over on an in-app update** ([`hand_over`],
+//!   [`adopt`]). A login-keychain item belongs to the build that wrote it:
+//!   macOS keeps the writer's code hash in the item (its partition list; with
+//!   no Apple Team ID that is the `cdhash`), and any other build may read it
+//!   only after the user types the login password into a system dialog -- so
+//!   after every update. Before restarting into the new version, the old one
+//!   reads its own items, deletes them and runs the new binary with
+//!   [`ADOPT_ARG`]; that writes them again, as its own. Checked on a macOS CI
+//!   runner: the new build then reads them without a dialog.
 //!
 //! Everything compiles to stubs on other platforms.
 
@@ -50,6 +59,69 @@ pub fn quick_unlock_expired(set_at_unix: u64, now_unix: u64, boot_time_unix: Opt
     }
 }
 
+use zeroize::Zeroizing;
+
+/// The keychain service of every Sandiq item (`github-token`, `quick-unlock…`).
+pub const SERVICE: &str = "Sandiq";
+
+/// Run the app binary with this argument to take keychain items over from
+/// the build that is updating itself; see [`adopt`].
+pub const ADOPT_ARG: &str = "--adopt-keychain-items";
+
+/// One item per line, `account<TAB>secret as hex`.
+pub fn encode_items(items: &[(String, Zeroizing<Vec<u8>>)]) -> Zeroizing<Vec<u8>> {
+    let mut out = Zeroizing::new(Vec::with_capacity(items.len() * 160));
+    for (account, secret) in items {
+        out.extend_from_slice(account.as_bytes());
+        out.push(b'\t');
+        for b in secret.iter() {
+            out.push(HEX[(b >> 4) as usize]);
+            out.push(HEX[(b & 15) as usize]);
+        }
+        out.push(b'\n');
+    }
+    out
+}
+
+const HEX: &[u8; 16] = b"0123456789abcdef";
+
+/// The other end of [`encode_items`]; `None` if anything is off.
+pub fn decode_items(bytes: &[u8]) -> Option<Vec<(String, Zeroizing<Vec<u8>>)>> {
+    fn nibble(c: u8) -> Option<u8> {
+        match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            _ => None,
+        }
+    }
+    let mut items = Vec::new();
+    for line in bytes.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
+        let tab = line.iter().position(|&b| b == b'\t')?;
+        let account = std::str::from_utf8(&line[..tab]).ok()?;
+        if !account_ok(account) {
+            return None;
+        }
+        let hex = &line[tab + 1..];
+        if hex.len() % 2 != 0 {
+            return None;
+        }
+        let mut secret = Zeroizing::new(Vec::with_capacity(hex.len() / 2));
+        for pair in hex.chunks(2) {
+            secret.push(nibble(pair[0])? << 4 | nibble(pair[1])?);
+        }
+        items.push((account.to_string(), secret));
+    }
+    Some(items)
+}
+
+/// Only Sandiq's own item names travel: `github-token`, `quick-unlock`,
+/// `quick-unlock:<vault id>`.
+fn account_ok(account: &str) -> bool {
+    !account.is_empty()
+        && account.len() <= 64
+        && account.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b':')
+}
+
 #[cfg(target_os = "macos")]
 mod imp {
     use std::{ptr::NonNull, sync::mpsc, time::Duration};
@@ -65,9 +137,8 @@ mod imp {
     };
     use zeroize::Zeroizing;
 
-    use super::{Error, QuickUnlockMode};
+    use super::{Error, QuickUnlockMode, ADOPT_ARG, SERVICE};
 
-    const SERVICE: &str = "Sandiq";
     const ERR_MISSING_ENTITLEMENT: i32 = -34018;
     const ERR_ITEM_NOT_FOUND: i32 = -25300;
     const ERR_USER_CANCELED: i32 = -128;
@@ -158,6 +229,126 @@ mod imp {
         let _ = security_framework::passwords::delete_generic_password(SERVICE, account);
     }
 
+    // ------------------------------------------------------------ update handoff
+
+    fn kc_err(e: security_framework::base::Error) -> Error {
+        Error::Keychain(format!("{} ({})", e, e.code()))
+    }
+
+    fn add_item(account: &str, secret: &[u8]) -> Result<(), Error> {
+        use security_framework::os::macos::keychain::SecKeychain;
+        // add, never update: an item that is already there stays as it is
+        SecKeychain::default()
+            .and_then(|k| k.add_generic_password(SERVICE, account, secret))
+            .map_err(kc_err)
+    }
+
+    /// Hands this build's items among `accounts` over to the binary at `exe`
+    /// (the new version, just installed in place of this one). Only items this
+    /// build can read and delete without a dialog move; if the new binary does
+    /// not take them, they are put back. Returns how many moved.
+    pub fn hand_over(exe: &std::path::Path, accounts: &[String]) -> Result<usize, Error> {
+        use security_framework::os::macos::keychain::SecKeychain;
+        use security_framework::passwords::{delete_generic_password, get_generic_password};
+
+        // never a dialog in the middle of an update: an item we cannot read
+        // quietly is left where it is
+        let _quiet = SecKeychain::disable_user_interaction().map_err(kc_err)?;
+        let mut items = Vec::new();
+        for account in accounts.iter().filter(|a| super::account_ok(a)) {
+            let Ok(secret) = get_generic_password(SERVICE, account) else {
+                continue;
+            };
+            let secret = Zeroizing::new(secret);
+            if delete_generic_password(SERVICE, account).is_err() {
+                continue;
+            }
+            items.push((account.clone(), secret));
+        }
+        if items.is_empty() {
+            return Ok(0);
+        }
+        let payload = super::encode_items(&items);
+        match run_adopt(exe, &payload) {
+            Ok(()) => Ok(items.len()),
+            Err(e) => {
+                for (account, secret) in &items {
+                    let _ = add_item(account, secret);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    fn run_adopt(exe: &std::path::Path, payload: &[u8]) -> Result<(), Error> {
+        use std::io::{Read, Write};
+        use std::process::{Command, Stdio};
+        use std::time::Instant;
+
+        let fail = |what: &str| Error::Keychain(format!("новая версия не приняла записи: {what}"));
+        let mut child = Command::new(exe)
+            .arg(ADOPT_ARG)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| fail(&e.to_string()))?;
+        {
+            let mut stdin = child.stdin.take().ok_or_else(|| fail("нет stdin"))?;
+            stdin.write_all(payload).map_err(|e| fail(&e.to_string()))?;
+        } // closed: the child reads to the end
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let status = loop {
+            match child.try_wait().map_err(|e| fail(&e.to_string()))? {
+                Some(status) => break status,
+                None if Instant::now() > deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(fail("не ответила"));
+                }
+                None => std::thread::sleep(Duration::from_millis(50)),
+            }
+        };
+        let mut said = String::new();
+        if let Some(mut out) = child.stdout.take() {
+            let _ = out.read_to_string(&mut said);
+        }
+        if status.success() && said.trim() == "ok" {
+            Ok(())
+        } else {
+            Err(fail(&format!("код {:?}", status.code())))
+        }
+    }
+
+    /// The new binary's side, run with [`ADOPT_ARG`]: writes the items read
+    /// from stdin as its own. Returns the exit code; prints `ok` when every
+    /// item was written.
+    pub fn adopt() -> i32 {
+        use security_framework::os::macos::keychain::SecKeychain;
+        use std::io::Read;
+
+        let Ok(_quiet) = SecKeychain::disable_user_interaction() else {
+            return 2;
+        };
+        let mut buf = Zeroizing::new(Vec::with_capacity(16 * 1024));
+        if std::io::stdin().take(1 << 20).read_to_end(&mut buf).is_err() {
+            return 2;
+        }
+        let Some(items) = super::decode_items(&buf) else {
+            return 2;
+        };
+        let mut all = true;
+        for (account, secret) in &items {
+            all &= add_item(account, secret).is_ok();
+        }
+        if all {
+            println!("ok");
+            0
+        } else {
+            1
+        }
+    }
+
     /// Unix time of the last boot (`sysctl kern.boottime`).
     pub fn boot_time() -> Option<u64> {
         let out = std::process::Command::new("/usr/sbin/sysctl")
@@ -229,6 +420,12 @@ mod imp {
         Err(Error::Unavailable)
     }
     pub fn clear(_account: &str) {}
+    pub fn hand_over(_exe: &std::path::Path, _accounts: &[String]) -> Result<usize, Error> {
+        Ok(0)
+    }
+    pub fn adopt() -> i32 {
+        2
+    }
     pub fn boot_time() -> Option<u64> {
         None
     }
@@ -246,6 +443,29 @@ pub use imp::*;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn items_travel_intact() {
+        let items = vec![
+            ("github-token".to_string(), Zeroizing::new(b"ghu_abc123".to_vec())),
+            ("quick-unlock".to_string(), Zeroizing::new((0u8..=255).collect::<Vec<u8>>())),
+            ("quick-unlock:work".to_string(), Zeroizing::new(Vec::new())),
+        ];
+        let wire = encode_items(&items);
+        let back = decode_items(&wire).unwrap();
+        assert_eq!(back.len(), 3);
+        for ((a, s), (b, t)) in items.iter().zip(&back) {
+            assert_eq!(a, b);
+            assert_eq!(s.as_slice(), t.as_slice());
+        }
+        assert!(decode_items(b"").unwrap().is_empty());
+        // anything off: nothing at all
+        assert!(decode_items(b"github-token\tabc\n").is_none(), "odd hex");
+        assert!(decode_items(b"github-token\tzz\n").is_none(), "not hex");
+        assert!(decode_items(b"github-token abcd\n").is_none(), "no tab");
+        assert!(decode_items(b"../evil\tab\n").is_none(), "not one of ours");
+        assert!(decode_items(b"a b\tab\n").is_none());
+    }
 
     #[test]
     fn quick_unlock_expiry() {

@@ -118,3 +118,14 @@ jobs:
           ./Aadhoc handoff:./Badhoc
           ./Badhoc kr-get sf-get
           ./Aadhoc kr-get sf-get
+      - name: "The real handoff (sandiq_macos::hand_over / adopt)"
+        run: |
+          cd "$RUNNER_TEMP"
+          ./Aadhoc real-add real-get
+          ./Badhoc real-get
+          ./Aadhoc real-handoff:$RUNNER_TEMP/Badhoc
+          ./Badhoc real-get
+          ./Aadhoc real-get
+          echo "--- handing over to a binary that does not answer: items stay"
+          ./Badhoc real-handoff:/usr/bin/true
+          ./Badhoc real-get
