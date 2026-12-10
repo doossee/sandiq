@@ -863,6 +863,11 @@ impl Core {
         Registry::load(&self.root).map_err(err)
     }
 
+    /// Every vault on this computer.
+    pub fn vault_ids(&self) -> Vec<String> {
+        self.registry().map(|r| r.list().iter().map(|v| v.id.clone()).collect()).unwrap_or_default()
+    }
+
     pub fn several_vaults(&self) -> bool {
         self.registry().is_ok_and(|r| r.several())
     }

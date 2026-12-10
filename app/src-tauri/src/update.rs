@@ -69,6 +69,11 @@ mod tests {
     use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 
     #[test]
+    fn keychain_items_are_handed_over_under_the_tokens_service() {
+        assert_eq!(sandiq_core::github::KEYRING_SERVICE, sandiq_macos::SERVICE);
+    }
+
+    #[test]
     fn updater_config_is_strict() {
         let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let u = &conf["plugins"]["updater"];
@@ -88,6 +93,23 @@ mod tests {
         for e in endpoints {
             assert!(e.as_str().unwrap().starts_with("https://github.com/doossee/sandiq/releases/"), "{e}");
         }
+    }
+}
+
+/// The Keychain lets only the build that wrote an item read it without asking
+/// for the login password. The new version is on disk now: give it this
+/// version's items (the GitHub token, each vault's Touch ID key), so the update
+/// brings no Keychain dialogs. Whatever cannot move stays as it was.
+#[cfg(target_os = "macos")]
+fn hand_keychain_over(core: &Core) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let mut accounts = vec![sandiq_core::github::KEYRING_ACCOUNT.to_string()];
+    accounts.extend(core.vault_ids().iter().map(|id| sandiq_core::vaults::keychain_account(id)));
+    match sandiq_macos::hand_over(&exe, &accounts) {
+        Ok(n) => sandiq_core::config::log_event(&core.paths(), &format!("update: {n} keychain item(s) handed to the new version")),
+        Err(e) => sandiq_core::config::log_event(&core.paths(), &format!("update: keychain items stay with this version: {e}")),
     }
 }
 
@@ -141,6 +163,8 @@ pub async fn update_install(app: AppHandle, core: State<'_, Arc<Core>>) -> Resul
         update.install(bytes).map_err(explain)?;
         core.lock("update");
     }
+    #[cfg(target_os = "macos")]
+    hand_keychain_over(&core);
     #[cfg(target_os = "windows")]
     {
         core.lock("update");

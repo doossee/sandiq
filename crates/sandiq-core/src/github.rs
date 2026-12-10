@@ -24,8 +24,9 @@ use zeroize::Zeroizing;
 
 use crate::error::{Error, Result};
 
-const KEYRING_SERVICE: &str = "Sandiq";
-const KEYRING_ACCOUNT: &str = "github-token";
+/// The token's item in the OS credential store.
+pub const KEYRING_SERVICE: &str = "Sandiq";
+pub const KEYRING_ACCOUNT: &str = "github-token";
 const USER_AGENT: &str = "Sandiq-password-manager";
 
 fn agent() -> ureq::Agent {
