@@ -29,14 +29,13 @@ jobs:
           security list-keychains -d user -s kc.keychain sign.keychain $(security list-keychains -d user | tr -d '"')
           security default-keychain -d user -s kc.keychain
           security list-keychains -d user
-          openssl version
-          leg=""; openssl version | grep -q "^OpenSSL 3" && leg="-legacy"
-          openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 30 \
+          /usr/bin/openssl version
+          /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 30 \
             -subj "/CN=Sandiq Test Signing" \
             -addext "basicConstraints=critical,CA:false" \
             -addext "keyUsage=critical,digitalSignature" \
             -addext "extendedKeyUsage=critical,codeSigning"
-          openssl pkcs12 -export $leg -inkey key.pem -in cert.pem -out id.p12 -passout pass:pw
+          /usr/bin/openssl pkcs12 -export -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -inkey key.pem -in cert.pem -out id.p12 -passout pass:pw
           security import id.p12 -k sign.keychain -P pw -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k pw sign.keychain >/dev/null
           sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain cert.pem
