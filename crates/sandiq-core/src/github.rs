@@ -17,7 +17,7 @@
 //! The token is kept in the OS credential store (macOS Keychain). Only
 //! `github.com` and `api.github.com` are ever contacted.
 
-use std::time::Duration;
+use std::{sync::Mutex, time::Duration};
 
 use serde::Deserialize;
 use zeroize::Zeroizing;
@@ -318,7 +318,49 @@ pub fn list_branches(token: &str, slug: &str) -> Result<Vec<String>> {
 
 /// Where the GitHub token is kept: `SANDIQ_GITHUB_TOKEN` if set (CI, tests),
 /// otherwise the OS credential store (Keychain on macOS).
+///
+/// The token is read from the store once per process and then kept in memory.
+/// On macOS an item written by another build of Sandiq (every update, as the
+/// builds have no Apple certificate) can only be read after the user types the
+/// login password into a system dialog, and the app needs the token in several
+/// places: reading it every time meant a dialog for each.
 pub struct TokenStore;
+
+/// What one read of the credential store found.
+enum Stored {
+    Token(Zeroizing<String>),
+    /// No token: not remembered, so a sign-in from the terminal shows up.
+    Missing,
+    /// The user denied access, or the store is broken: not asked again.
+    Unreadable,
+}
+
+/// `None`: not read yet; `Some(None)`: read, nothing usable.
+type Cache = Mutex<Option<Option<Zeroizing<String>>>>;
+
+static CACHE: Cache = Mutex::new(None);
+
+/// The cached token, reading the store on the first call. The lock is held
+/// while reading, so threads that need the token at the same moment wait for
+/// the one dialog instead of each opening their own.
+fn remembered(cache: &Cache, read: impl FnOnce() -> Stored) -> Option<Zeroizing<String>> {
+    let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(known) = c.as_ref() {
+        return known.clone();
+    }
+    let found = match read() {
+        Stored::Token(t) => Some(t),
+        Stored::Missing => return None,
+        Stored::Unreadable => None,
+    };
+    *c = Some(found.clone());
+    found
+}
+
+fn remember(cache: &Cache, token: Option<&str>) {
+    let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
+    *c = token.map(|t| Some(Zeroizing::new(t.to_string())));
+}
 
 impl TokenStore {
     fn entry() -> Result<keyring::Entry> {
@@ -332,20 +374,33 @@ impl TokenStore {
                 return Some(Zeroizing::new(t));
             }
         }
-        Self::entry().ok()?.get_password().ok().map(Zeroizing::new)
+        remembered(&CACHE, || match Self::entry().map(|e| e.get_password()) {
+            Ok(Ok(t)) => Stored::Token(Zeroizing::new(t)),
+            Ok(Err(keyring::Error::NoEntry)) => Stored::Missing,
+            Ok(Err(_)) | Err(_) => Stored::Unreadable,
+        })
     }
 
     pub fn save(token: &str) -> Result<()> {
         Self::entry()?
             .set_password(token)
-            .map_err(|e| Error::Config(format!("не удалось сохранить токен: {e}")))
+            .map_err(|e| Error::Config(format!("не удалось сохранить токен: {e}")))?;
+        remember(&CACHE, Some(token));
+        Ok(())
     }
 
     pub fn delete() -> Result<()> {
+        remember(&CACHE, None);
         match Self::entry()?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(Error::Config(e.to_string())),
         }
+    }
+
+    /// GitHub refused the token: read it from the store again next time, in
+    /// case it was replaced (`sandiq login` in the terminal) since.
+    pub fn forget() {
+        remember(&CACHE, None);
     }
 }
 
@@ -359,6 +414,35 @@ pub fn git_auth() -> crate::repo::Auth {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn token_is_read_from_the_store_once() {
+        let cache: Cache = Mutex::new(None);
+        let t = remembered(&cache, || Stored::Token(Zeroizing::new("gho_1".into())));
+        assert_eq!(t.as_deref().map(String::as_str), Some("gho_1"));
+        let again = remembered(&cache, || panic!("read the store twice"));
+        assert_eq!(again.as_deref().map(String::as_str), Some("gho_1"));
+
+        // denied: not asked again
+        let cache: Cache = Mutex::new(None);
+        assert!(remembered(&cache, || Stored::Unreadable).is_none());
+        assert!(remembered(&cache, || panic!("asked again after a refusal")).is_none());
+
+        // none yet: looked up again, so a sign-in elsewhere shows up
+        let cache: Cache = Mutex::new(None);
+        assert!(remembered(&cache, || Stored::Missing).is_none());
+        let t = remembered(&cache, || Stored::Token(Zeroizing::new("gho_2".into())));
+        assert_eq!(t.as_deref().map(String::as_str), Some("gho_2"));
+
+        // saved here: no read needed; forgotten: read afresh
+        let cache: Cache = Mutex::new(None);
+        remember(&cache, Some("gho_3"));
+        let t = remembered(&cache, || panic!("read after save"));
+        assert_eq!(t.as_deref().map(String::as_str), Some("gho_3"));
+        remember(&cache, None);
+        let t = remembered(&cache, || Stored::Token(Zeroizing::new("gho_4".into())));
+        assert_eq!(t.as_deref().map(String::as_str), Some("gho_4"));
+    }
 
     #[test]
     fn app_needs_a_plain_client_id_and_slug() {

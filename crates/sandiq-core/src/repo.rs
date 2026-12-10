@@ -95,6 +95,11 @@ fn map_net_error(e: git2::Error, tried_auth: bool) -> Error {
         || tried_auth && (msg.contains("authentication") || msg.contains("401") || msg.contains("403"))
         || msg.contains("authentication required")
     {
+        // a token was sent and refused (not "there is none": after the user
+        // denied Keychain access, looking again would ask again)
+        if !msg.contains("authentication required") {
+            crate::github::TokenStore::forget();
+        }
         return Error::GitHub("нет доступа к репозиторию: войдите в GitHub заново".into());
     }
     if msg.contains("not found") && msg.contains("repository") || msg.contains("404") {
