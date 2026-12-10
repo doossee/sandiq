@@ -4,19 +4,17 @@ import { api, errorText } from "./api";
 import { showMenu, type MenuEntry } from "./contextmenu.svelte";
 import { toast } from "./toast.svelte";
 
-/** The vault menu under `anchor`: every vault (the one in use ticked), then «Добавить базу…». */
-export async function openVaultMenu(
-  anchor: HTMLElement,
-  actions: { add: () => void; manage?: () => void; canSwitch?: () => boolean },
-): Promise<void> {
+type VaultActions = { add: () => void; manage?: () => void; canSwitch?: () => boolean };
+
+/** The vaults (the one in use ticked), «Добавить базу…» and «Настроить базы…»; null if the list failed. */
+export async function vaultMenuItems(actions: VaultActions): Promise<MenuEntry[] | null> {
   let list;
   try {
     list = await api.vaultsList();
   } catch (e) {
     toast(errorText(e), "error");
-    return;
+    return null;
   }
-  const r = anchor.getBoundingClientRect();
   const items: MenuEntry[] = list.vaults.map((v) => ({
     text: v.name,
     checked: v.id === list.current,
@@ -28,6 +26,14 @@ export async function openVaultMenu(
   }));
   items.push({ separator: true }, { text: "Добавить базу…", action: actions.add });
   if (actions.manage) items.push({ text: "Настроить базы…", action: actions.manage });
+  return items;
+}
+
+/** The vault menu under `anchor`: every vault (the one in use ticked), then «Добавить базу…». */
+export async function openVaultMenu(anchor: HTMLElement, actions: VaultActions): Promise<void> {
+  const items = await vaultMenuItems(actions);
+  if (!items) return;
+  const r = anchor.getBoundingClientRect();
   await showMenu(r.left, r.bottom + 4, items);
 }
 

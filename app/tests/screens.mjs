@@ -19,6 +19,11 @@ const server = createServer((req, res) => {
 const base = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch();
 const errors = [];
+// the sidebar's bottom row opens the app menu (settings, generator, lock…)
+async function openAppMenu(page, item) {
+  await page.locator(".acct-btn").click();
+  await page.getByRole("menuitem", { name: item }).click();
+}
 
 async function shot(name, url, { scheme = "light", size = [980, 640], act } = {}) {
   const page = await browser.newPage({ viewport: { width: size[0], height: size[1] }, colorScheme: scheme, deviceScaleFactor: Number(process.env.DSF || 1) });
@@ -42,7 +47,7 @@ for (const scheme of ["light", "dark"]) {
   await shot("main" + d, "/index.html?state=main", { scheme, act: (p) => p.getByRole("option", { name: /GitHub/ }).click() });
   await shot("main-1280" + d, "/index.html?state=main", { scheme, size: [1280, 800], act: (p) => p.getByRole("option", { name: /GitHub/ }).click() });
   await shot("quick" + d, "/quick.html?state=quick&window=quick", { scheme, size: [640, 420], act: (p) => p.keyboard.type("git") });
-  await shot("settings" + d, "/index.html?state=main", { scheme, act: (p) => p.getByRole("button", { name: "Настройки" }).click() });
+  await shot("settings" + d, "/index.html?state=main", { scheme, act: (p) => openAppMenu(p, "Настройки") });
   await shot("quick-recent" + d, "/quick.html?state=quick&window=quick", { scheme, size: [640, 420] });
   await shot("unlock-quick" + d, "/index.html?state=locked", { scheme, act: (p) => p.evaluate(() => window.__mockEmit("vault://unlock-request", { source: "quick" })) });
   await shot("edit" + d, "/index.html?state=main", { scheme, act: async (p) => { await p.getByRole("option", { name: /GitHub/ }).click(); await p.getByRole("button", { name: "Изменить" }).click(); } });
@@ -58,7 +63,7 @@ await shot("unlock-expired", "/index.html?state=locked&touch=expired", { act: (p
 await shot("history", "/index.html?state=main", { act: async (p) => { await p.getByRole("option", { name: /GitHub/ }).click(); await p.getByRole("button", { name: /История изменений/ }).click(); } });
 await shot("edit-tall", "/index.html?state=main", { size: [980, 1000], act: async (p) => { await p.getByRole("option", { name: /GitHub/ }).click(); await p.getByRole("button", { name: "Изменить" }).click(); } });
 await shot("new", "/index.html?state=main", { act: (p) => p.getByRole("button", { name: "Новая запись" }).first().click() });
-await shot("generator", "/index.html?state=main", { act: (p) => p.getByRole("button", { name: "Генератор паролей" }).click() });
+await shot("generator", "/index.html?state=main", { act: (p) => openAppMenu(p, "Генератор паролей") });
 await shot("settings-sync", "/index.html?state=main&status=auth", { act: (p) => p.getByRole("button", { name: "Войти в GitHub заново" }).click() });
 await shot("groups", "/index.html?state=main", { act: (p) => p.getByRole("button", { name: /Servers/ }).click() });
 await shot("narrow-sidebar", "/index.html?state=main", { size: [760, 520], act: (p) => p.getByRole("button", { name: "Показать разделы" }).click() });

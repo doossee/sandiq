@@ -11,9 +11,10 @@
     tick().then(() => {
       if (!box) return;
       const r = box.getBoundingClientRect();
+      const top = htmlMenu.bottom != null ? htmlMenu.bottom - r.height : htmlMenu.y;
       pos = {
         x: Math.max(4, Math.min(htmlMenu.x, window.innerWidth - r.width - 4)),
-        y: Math.max(4, Math.min(htmlMenu.y, window.innerHeight - r.height - 4)),
+        y: Math.max(4, Math.min(top, window.innerHeight - r.height - 4)),
       };
       box.querySelector<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])')?.focus();
     });

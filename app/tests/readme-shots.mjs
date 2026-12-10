@@ -27,6 +27,11 @@ const server = createServer((req, res) => {
 const base = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch();
 const errors = [];
+// the sidebar's bottom row opens the app menu (settings, generator, lock…)
+async function openAppMenu(page, item) {
+  await page.locator(".acct-btn").click();
+  await page.getByRole("menuitem", { name: item }).click();
+}
 
 async function shot(name, url, { scheme = "light", size = [980, 640], act } = {}) {
   const page = await browser.newPage({ viewport: { width: size[0], height: size[1] }, colorScheme: scheme, deviceScaleFactor: 2 });
@@ -64,7 +69,7 @@ await shot("context-menu", "/index.html?state=main", {
     await p.getByRole("option", { name: /Hetzner/ }).click({ button: "right", position: { x: r.width * 0.55, y: r.height * 0.6 } });
   },
 });
-await shot("settings", "/index.html?state=main", { scheme: "dark", act: (p) => p.getByRole("button", { name: "Настройки" }).click() });
+await shot("settings", "/index.html?state=main", { scheme: "dark", act: (p) => openAppMenu(p, "Настройки") });
 await shot("welcome", "/index.html?state=welcome");
 
 await browser.close();

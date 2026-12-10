@@ -10,12 +10,12 @@
   import Settings from "./Settings.svelte";
   import Generator from "./Generator.svelte";
   import Dialog from "./Dialog.svelte";
-  import { showMenu, type MenuEntry } from "../lib/contextmenu.svelte";
+  import { showMenu, showMenuAbove, type MenuEntry } from "../lib/contextmenu.svelte";
   import { draft } from "../lib/draft";
-  import { openVaultMenu, vaultTile, vaultLetter } from "../lib/vaults";
+  import { vaultMenuItems, vaultTile, vaultLetter } from "../lib/vaults";
   import { toast as notify } from "../lib/toast.svelte";
   import AddVault from "./AddVault.svelte";
-  import { updates, updateActions, scheduleChecks, installUpdate } from "../lib/update.svelte";
+  import { updates, updateActions, scheduleChecks, installUpdate, checkUpdates } from "../lib/update.svelte";
 
   let { info, onChanged }: { info: AppInfo; onChanged: () => void } = $props();
 
@@ -45,7 +45,7 @@
   let showGenerator = $state(false);
   let settingsFocus = $state<"github" | "repo" | "import" | "vaults" | null>(null);
   let showAddVault = $state(false);
-  let vaultBtn = $state<HTMLButtonElement>();
+  let menuBtn = $state<HTMLButtonElement>();
   let narrow = $state(false);
   let sidebarOpen = $state(true);
   let listFocused = $state(false);
@@ -108,6 +108,21 @@
   const current = $derived(list.find((e) => e.id === selected) ?? null);
   const showsEntry = $derived(view === "entry" || view === "edit");
   // what the floating sidebar hides: shown as a dot on its button
+  // the line under the vault's name at the bottom of the sidebar
+  const syncLine = $derived(
+    syncing
+      ? "Синхронизация…"
+      : status?.error
+        ? "Ошибка синхронизации"
+        : status?.offline
+          ? `Нет сети · ${status.pending} ${plural(status.pending, "изменение ждёт", "изменения ждут", "изменений ждут")}`
+          : status && status.remote === false
+            ? "Синхронизация не настроена"
+            : (status?.text ?? ""),
+  );
+  const syncTone = $derived(status?.error && !syncing ? "is-danger" : status?.offline && !syncing ? "is-warning" : "");
+  const syncIcon = $derived(status?.error ? "alert" : status?.offline ? "offline" : status && status.remote === false ? "sync" : "checkCircle");
+
   const sidebarAlert = $derived(
     status?.error ? "ошибка синхронизации" : status?.offline ? "нет сети" : backupDue && counts.all > 0 ? "пора сделать копию" : null,
   );
@@ -507,20 +522,50 @@
     showSettings = true;
   }
 
-  // ---------- several vaults: switching locks this one and reloads the page
-  function vaultMenu() {
-    if (!vaultBtn) return;
-    openVaultMenu(vaultBtn, {
-      add: () => (showAddVault = true),
-      manage: () => openSettings("vaults"),
-      canSwitch: () => {
-        if (draft.dirty) {
-          notify("Сначала сохраните или отмените правки записи", "error");
-          return false;
-        }
-        return true;
-      },
-    });
+  // ---------- the menu at the bottom of the sidebar: everything about the app
+  // rather than one entry (several vaults: switching locks this one and reloads)
+  async function appMenu() {
+    if (!menuBtn) return;
+    const anchor = menuBtn;
+    let items: MenuEntry[] = [];
+    if (info.several_vaults) {
+      const vaults = await vaultMenuItems({
+        add: () => (showAddVault = true),
+        manage: () => openSettings("vaults"),
+        canSwitch: () => {
+          if (draft.dirty) {
+            notify("Сначала сохраните или отмените правки записи", "error");
+            return false;
+          }
+          return true;
+        },
+      });
+      if (vaults) items = [...vaults, { separator: true }];
+    }
+    items.push(
+      { text: "Синхронизировать сейчас", enabled: status?.remote !== false && !syncing, action: syncNow },
+      { separator: true },
+      { text: "Генератор паролей", action: () => (showGenerator = true) },
+      { text: "Импорт паролей…", action: () => openSettings("import") },
+      { text: "Сохранить копию на флешку…", enabled: !backupBusy, action: backupNow },
+      { text: "Настройки", keys: "⌘,", accelerator: "CmdOrCtrl+,", action: () => openSettings() },
+    );
+    if (!info.updates_unsupported) {
+      items.push(
+        updates.available
+          ? { text: `Обновить до ${updates.available}`, enabled: !updates.installing, action: updateNow }
+          : { text: "Проверить обновления", enabled: !updates.checking && !updates.installing, action: checkUpdatesNow },
+      );
+    }
+    items.push({ separator: true }, { text: "Заблокировать", keys: "⌘L", accelerator: "CmdOrCtrl+L", action: lockVault });
+    await showMenuAbove(anchor, items);
+  }
+
+  async function checkUpdatesNow() {
+    await checkUpdates();
+    if (updates.error) showToast(`Не удалось проверить обновления: ${updates.error}`, "alert", undefined, true);
+    else if (updates.available) updates.dismissed = false; // the card in the sidebar offers it
+    else showToast(`Установлена последняя версия — ${info.version}`, "checkCircle");
   }
 
   // ---------- keyboard: the same keys as the quick search
@@ -658,7 +703,6 @@
     };
   });
 
-  const pendingWord = (n: number) => `${n} ${plural(n, "изменение ждёт", "изменения ждут", "изменений ждут")}`;
   const lastBackup = $derived(parseUtc(info.last_backup));
 </script>
 
@@ -687,13 +731,6 @@
       {/if}
     </div>
     <div class="sb-scroll">
-      {#if info.several_vaults}
-        <button class="vault-btn" bind:this={vaultBtn} onclick={vaultMenu} aria-haspopup="menu" data-tip="Другая база">
-          <span class="tile {vaultTile(info.vault.id)}" aria-hidden="true">{vaultLetter(info.vault.name)}</span>
-          <span class="s-name">{info.vault.name}</span>
-          <Icon name="chevronUpDown" cls="vault-chev" />
-        </button>
-      {/if}
       <ul class="s-list">
         {@render catItem("all", "Все", "t-blue", "key", counts.all)}
         {@render catItem("otp", "Коды 2FA", "t-orange", "clock", counts.otp)}
@@ -763,24 +800,25 @@
           </div>
         </div>
       {/if}
-      <div class="sync" role="status">
-        {#if syncing}
-          <span class="sync-text is-ok"><Icon name="spinner" cls="spin" /><span>Синхронизация…</span></span>
-        {:else if status?.error}
-          <span class="sync-text is-danger"><Icon name="alert" /><span>Ошибка синхронизации</span></span>
-        {:else if status?.offline}
-          <span class="sync-text is-warning"><Icon name="offline" /><span>Нет сети — {pendingWord(status.pending)} · сохранены на этом Mac</span></span>
-        {:else if status && status.remote === false}
-          <span class="sync-text is-ok"><Icon name="sync" /><span>Синхронизация не настроена</span></span>
-        {:else}
-          <span class="sync-text is-ok"><Icon name="checkCircle" /><span>{status?.text ?? ""}</span></span>
-        {/if}
-        {#if status?.remote !== false}
-          <button class="btn btn-icon" onclick={syncNow} aria-label="Синхронизировать сейчас" data-tip="Синхронизировать сейчас" data-tip-pos="up" aria-busy={syncing}>
-            <Icon name="sync" cls={syncing ? "spin" : ""} />
-          </button>
-        {/if}
-      </div>
+      <button
+        class="acct-btn"
+        bind:this={menuBtn}
+        onclick={appMenu}
+        aria-haspopup="menu"
+        aria-label={`${info.vault.name}: ${syncLine}. Меню`}
+        data-tip="Синхронизация, генератор, импорт, настройки, блокировка"
+        data-tip-pos="up"
+      >
+        <span class="tile {vaultTile(info.vault.id)}" aria-hidden="true">{vaultLetter(info.vault.name)}</span>
+        <span class="acct-text">
+          <span class="acct-name">{info.vault.name}</span>
+          <span class="acct-sync {syncTone}" role="status">
+            <Icon name={syncing ? "spinner" : syncIcon} cls={syncing ? "spin" : ""} />
+            <span class="acct-sync-text">{syncLine}</span>
+          </span>
+        </span>
+        <Icon name="chevronUpDown" cls="acct-chev" />
+      </button>
     </div>
   </nav>
   {#if narrow && sidebarOpen}
@@ -928,11 +966,6 @@
             <button class="btn btn-plain" onclick={() => openView("edit")} data-tip="Изменить — ⌘E"><Icon name="edit" />Изменить</button>
           </div>
         {/if}
-        <div class="capsule">
-          <button class="btn btn-icon" onclick={() => (showGenerator = true)} aria-label="Генератор паролей" data-tip="Генератор паролей"><Icon name="dice" /></button>
-          <button class="btn btn-icon" onclick={() => openSettings()} aria-label="Настройки" data-tip="Настройки — ⌘," ><Icon name="sliders" /></button>
-          <button class="btn btn-icon" onclick={lockVault} aria-label="Заблокировать" data-tip="Заблокировать — ⌘L" data-tip-pos="left"><Icon name="lock" /></button>
-        </div>
       {/if}
     </header>
 
@@ -1228,31 +1261,6 @@
     display: grid;
     gap: 1px;
   }
-  .vault-btn {
-    display: flex;
-    align-items: center;
-    gap: var(--s-2);
-    width: 100%;
-    min-height: 34px;
-    margin-bottom: var(--s-2);
-    padding: 0 var(--s-2);
-    border: 0;
-    border-radius: 8px;
-    background: var(--fill-1);
-    color: var(--label);
-    font-weight: var(--w-semibold);
-    text-align: left;
-  }
-  .vault-btn:hover {
-    background: var(--fill-2);
-  }
-  .vault-btn .tile {
-    font-size: 12px;
-    font-weight: var(--w-bold);
-  }
-  .vault-btn :global(.vault-chev) {
-    color: var(--label-2);
-  }
   .s-head {
     margin: var(--s-4) var(--s-2) var(--s-1);
     font-size: var(--t-caption);
@@ -1333,25 +1341,73 @@
       display: none;
     }
   }
-  .sync {
-    display: flex;
-    align-items: center;
-    gap: var(--s-1);
-    min-height: 32px;
-    padding-left: var(--s-2);
-    font-size: var(--t-caption);
-    line-height: var(--lh-caption);
-  }
-  .sync-text {
-    flex: 1;
+  /* the vault, its sync state and the app menu */
+  .acct-btn {
+    width: 100%;
     min-width: 0;
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--s-2);
+    min-height: 44px;
+    padding: var(--s-1) var(--s-2);
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--label);
+    text-align: left;
   }
-  .sync-text :global(.ico) {
-    width: 14px;
-    height: 14px;
+  .acct-btn:hover {
+    background: var(--fill-2);
+  }
+  .acct-btn .tile {
+    flex: none;
+    font-size: 12px;
+    font-weight: var(--w-bold);
+  }
+  .acct-text {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+  }
+  .acct-name {
+    font-weight: var(--w-semibold);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .acct-sync {
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+    min-width: 0;
+    font-size: var(--t-caption);
+    line-height: var(--lh-caption);
+    color: var(--label-2);
+  }
+  /* the global tones lose to the colour above */
+  .acct-sync.is-danger {
+    color: var(--danger);
+  }
+  .acct-sync.is-warning {
+    color: var(--warning);
+  }
+  .acct-sync :global(.ico) {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    margin-top: 2px;
+  }
+  /* «Синхронизировано 2 мин назад» takes two lines of a narrow sidebar */
+  .acct-sync-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+  }
+  .acct-btn :global(.acct-chev) {
+    flex: none;
+    color: var(--label-2);
   }
 
   /* ---------- toolbars ---------- */
