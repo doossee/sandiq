@@ -1,0 +1,11 @@
+[package]
+name = "kc"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+security-framework = "=3.7.0"
+keyring = { version = "=3.6.3", features = ["apple-native"] }

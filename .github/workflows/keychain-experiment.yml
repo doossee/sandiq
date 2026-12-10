@@ -1,0 +1,98 @@
+name: Keychain experiment
+on:
+  push:
+    branches: [experiment/keychain]
+permissions:
+  contents: read
+jobs:
+  keychain:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build two variants
+        working-directory: experiments/keychain
+        run: |
+          VARIANT=a cargo build --release -q && cp target/release/kc "$RUNNER_TEMP/A"
+          touch src/main.rs
+          VARIANT=b cargo build --release -q && cp target/release/kc "$RUNNER_TEMP/B"
+          cmp -s "$RUNNER_TEMP/A" "$RUNNER_TEMP/B" && { echo "variants are identical"; exit 1; } || true
+      - name: Keychains and a self-signed code-signing identity
+        run: |
+          set -x
+          cd "$RUNNER_TEMP"
+          security create-keychain -p pw kc.keychain
+          security set-keychain-settings kc.keychain
+          security unlock-keychain -p pw kc.keychain
+          security create-keychain -p pw sign.keychain
+          security set-keychain-settings sign.keychain
+          security unlock-keychain -p pw sign.keychain
+          security list-keychains -d user -s kc.keychain sign.keychain $(security list-keychains -d user | tr -d '"')
+          security default-keychain -d user -s kc.keychain
+          security list-keychains -d user
+          openssl version
+          leg=""; openssl version | grep -q "^OpenSSL 3" && leg="-legacy"
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 30 \
+            -subj "/CN=Sandiq Test Signing" \
+            -addext "basicConstraints=critical,CA:false" \
+            -addext "keyUsage=critical,digitalSignature" \
+            -addext "extendedKeyUsage=critical,codeSigning"
+          openssl pkcs12 -export $leg -inkey key.pem -in cert.pem -out id.p12 -passout pass:pw
+          security import id.p12 -k sign.keychain -P pw -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k pw sign.keychain >/dev/null
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain cert.pem
+          security find-identity -v -p codesigning
+      - name: Sign
+        run: |
+          cd "$RUNNER_TEMP"
+          for v in A B; do
+            cp $v ${v}adhoc && codesign -f -s - -i com.sandiq.app ${v}adhoc
+            cp $v ${v}self && codesign -f -s "Sandiq Test Signing" -i com.sandiq.app --keychain sign.keychain ${v}self
+          done
+          for f in Aadhoc Badhoc Aself Bself; do
+            echo "== $f"; codesign -dvv $f 2>&1 | grep -E "Identifier|Authority|TeamIdentifier|CDHash|Signature"
+            codesign -d -r- $f 2>&1 | grep designated
+          done
+      - name: "Same build reads its own items"
+        run: |
+          cd "$RUNNER_TEMP"
+          ./Aadhoc add kr-get sf-get
+      - name: "Ad-hoc: another build reads, writes, deletes"
+        run: |
+          cd "$RUNNER_TEMP"
+          ./Aadhoc add
+          ./Badhoc kr-get sf-get kr-set sf-set
+          ./Aadhoc add
+          ./Badhoc sf-del kr-del
+      - name: "Partition IDs of an ad-hoc item"
+        run: |
+          cd "$RUNNER_TEMP"
+          ./Aadhoc add
+          security dump-keychain -a kc.keychain > dump.txt 2>&1 || true
+          python3 - <<'PY'
+          import re
+          t = open("dump.txt", errors="replace").read()
+          for hexs in re.findall(r'description: ([0-9A-F]{40,})', t):
+              s = bytes.fromhex(hexs).decode("utf-8", "replace")
+              if "Partition" in s or "partition" in s or "cdhash" in s or "teamid" in s:
+                  print(re.sub(r"\s+", " ", s)[:600])
+          PY
+      - name: "Self-signed: another build reads, writes, deletes"
+        run: |
+          cd "$RUNNER_TEMP"
+          ./Aself add
+          ./Bself kr-get sf-get kr-set sf-set
+          ./Aself add
+          ./Bself sf-del kr-del
+      - name: "Partition IDs of a self-signed item"
+        run: |
+          cd "$RUNNER_TEMP"
+          ./Aself add
+          security dump-keychain -a kc.keychain > dump.txt 2>&1 || true
+          python3 - <<'PY'
+          import re
+          t = open("dump.txt", errors="replace").read()
+          for hexs in re.findall(r'description: ([0-9A-F]{40,})', t):
+              s = bytes.fromhex(hexs).decode("utf-8", "replace")
+              if "Partition" in s or "partition" in s or "cdhash" in s or "teamid" in s:
+                  print(re.sub(r"\s+", " ", s)[:600])
+          PY
