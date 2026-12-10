@@ -3,14 +3,18 @@
 use security_framework::os::macos::keychain::SecKeychain;
 use security_framework::passwords as sf;
 
-const SVC: &str = "SandiqTest";
+fn svc() -> &'static str {
+    Box::leak(std::env::var("KC_SVC").unwrap_or_else(|_| "SandiqTest".into()).into_boxed_str())
+}
 
 fn kr() -> keyring::Entry {
-    keyring::Entry::new(SVC, "token").unwrap()
+    keyring::Entry::new(svc(), "token").unwrap()
 }
 
 fn main() {
     let variant = env!("VARIANT");
+    #[allow(non_snake_case)]
+    let SVC = svc();
     let _lock = SecKeychain::disable_user_interaction().unwrap();
     for op in std::env::args().skip(1) {
         let r: Result<String, String> = match op.as_str() {

@@ -63,19 +63,27 @@ jobs:
           ./Aadhoc add
           ./Badhoc sf-del kr-del
       - name: "Partition IDs of an ad-hoc item"
+        env:
+          KC_SVC: SandiqAdhoc2
         run: |
           cd "$RUNNER_TEMP"
           ./Aadhoc add
           security dump-keychain -a kc.keychain > dump.txt 2>&1 || true
+          grep -n -i -B2 -A6 "$KC_SVC\|partition" dump.txt | head -80
           python3 - <<'PY'
           import re
           t = open("dump.txt", errors="replace").read()
-          for hexs in re.findall(r'description: ([0-9A-F]{40,})', t):
-              s = bytes.fromhex(hexs).decode("utf-8", "replace")
-              if "Partition" in s or "partition" in s or "cdhash" in s or "teamid" in s:
+          for hexs in re.findall(r'([0-9A-Fa-f]{60,})', t):
+              try:
+                  s = bytes.fromhex(hexs).decode("utf-8", "replace")
+              except ValueError:
+                  continue
+              if "artition" in s or "cdhash" in s or "teamid" in s:
                   print(re.sub(r"\s+", " ", s)[:600])
           PY
       - name: "Self-signed: another build reads, writes, deletes"
+        env:
+          KC_SVC: SandiqSelf
         run: |
           cd "$RUNNER_TEMP"
           ./Aself add
@@ -83,15 +91,21 @@ jobs:
           ./Aself add
           ./Bself sf-del kr-del
       - name: "Partition IDs of a self-signed item"
+        env:
+          KC_SVC: SandiqSelf2
         run: |
           cd "$RUNNER_TEMP"
           ./Aself add
           security dump-keychain -a kc.keychain > dump.txt 2>&1 || true
+          grep -n -i -B2 -A6 "$KC_SVC\|partition" dump.txt | head -80
           python3 - <<'PY'
           import re
           t = open("dump.txt", errors="replace").read()
-          for hexs in re.findall(r'description: ([0-9A-F]{40,})', t):
-              s = bytes.fromhex(hexs).decode("utf-8", "replace")
-              if "Partition" in s or "partition" in s or "cdhash" in s or "teamid" in s:
+          for hexs in re.findall(r'([0-9A-Fa-f]{60,})', t):
+              try:
+                  s = bytes.fromhex(hexs).decode("utf-8", "replace")
+              except ValueError:
+                  continue
+              if "artition" in s or "cdhash" in s or "teamid" in s:
                   print(re.sub(r"\s+", " ", s)[:600])
           PY
