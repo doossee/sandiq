@@ -18,14 +18,16 @@ jobs:
           cmp -s "$RUNNER_TEMP/A" "$RUNNER_TEMP/B" && { echo "variants are identical"; exit 1; } || true
       - name: Keychains and a self-signed code-signing identity
         run: |
+          export KCPW=$(openssl rand -hex 16)  # throwaway, for the temporary keychains on this runner only
+          echo "::add-mask::$KCPW"
           set -x
           cd "$RUNNER_TEMP"
-          security create-keychain -p pw kc.keychain
+          security create-keychain -p "$KCPW" kc.keychain
           security set-keychain-settings kc.keychain
-          security unlock-keychain -p pw kc.keychain
-          security create-keychain -p pw sign.keychain
+          security unlock-keychain -p "$KCPW" kc.keychain
+          security create-keychain -p "$KCPW" sign.keychain
           security set-keychain-settings sign.keychain
-          security unlock-keychain -p pw sign.keychain
+          security unlock-keychain -p "$KCPW" sign.keychain
           security list-keychains -d user -s kc.keychain sign.keychain $(security list-keychains -d user | tr -d '"')
           security default-keychain -d user -s kc.keychain
           security list-keychains -d user
@@ -35,9 +37,9 @@ jobs:
             -addext "basicConstraints=critical,CA:false" \
             -addext "keyUsage=critical,digitalSignature" \
             -addext "extendedKeyUsage=critical,codeSigning"
-          /usr/bin/openssl pkcs12 -export -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -inkey key.pem -in cert.pem -out id.p12 -passout pass:pw
-          security import id.p12 -k sign.keychain -P pw -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k pw sign.keychain >/dev/null
+          /usr/bin/openssl pkcs12 -export -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -inkey key.pem -in cert.pem -out id.p12 -passout env:KCPW
+          security import id.p12 -k sign.keychain -P "$KCPW" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KCPW" sign.keychain >/dev/null
           sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain cert.pem
           security find-identity -v -p codesigning
       - name: Sign
