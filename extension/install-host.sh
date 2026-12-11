@@ -8,11 +8,13 @@
 #                                                         only DIR (e.g. <profile>/NativeMessagingHosts)
 #   ./install-host.sh --uninstall                         remove the manifests again
 #
-# The manifest only lets this extension (fixed ID below) start the host.
+# The manifest only lets the Sandiq extensions (IDs below) start the host.
 set -euo pipefail
 
 HOST_NAME="app.sandiq.host"
-EXTENSION_ID="bhlpibdigffbkniamnjlcohffbebnhfo"
+# the unpacked extension first, then the stores' copies (same list as EXTENSION_IDS
+# in crates/sandiq-bridge/src/install.rs)
+EXTENSION_IDS=(bhlpibdigffbkniamnjlcohffbebnhfo)
 
 usage() {
   sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
@@ -109,6 +111,11 @@ if [ "$mode" = uninstall ]; then
   exit 0
 fi
 
+origins=""
+for id in "${EXTENSION_IDS[@]}"; do
+  origins+="${origins:+, }\"chrome-extension://$id/\""
+done
+
 manifest=$(
   cat <<EOF
 {
@@ -116,7 +123,7 @@ manifest=$(
   "description": "Sandiq: связь расширения браузера с приложением Sandiq",
   "path": "$host_abs",
   "type": "stdio",
-  "allowed_origins": ["chrome-extension://$EXTENSION_ID/"]
+  "allowed_origins": [$origins]
 }
 EOF
 )
@@ -128,4 +135,4 @@ for dir in "${dirs[@]}"; do
   echo "записан: $dir/$HOST_NAME.json"
 done
 echo "Хост: $host_abs"
-echo "Расширение: $EXTENSION_ID"
+echo "Расширение: ${EXTENSION_IDS[*]}"

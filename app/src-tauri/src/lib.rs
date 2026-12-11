@@ -261,7 +261,16 @@ pub fn run() {
                 sandiq_macos::SystemEvent::ScreenUnlocked => {}
             });
 
-            // browser bridge
+            // browser bridge; a new version may allow another extension ID, so the
+            // browsers' registrations of this app's host are brought up to date
+            if let Some(host) = sandiq_bridge::install::find_host_binary() {
+                let paths = paths.clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = sandiq_bridge::install::refresh(&host, sandiq_bridge::install::EXTENSION_IDS) {
+                        sandiq_core::config::log_event(&paths, &format!("browser host refresh: {}", e.kind()));
+                    }
+                });
+            }
             let backend = Arc::new(BridgeBackend {
                 core: core.clone(),
                 app: handle.clone(),

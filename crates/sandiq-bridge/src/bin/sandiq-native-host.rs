@@ -20,13 +20,11 @@ fn not_running(reason: &str) -> ! {
 }
 
 /// Chromium passes the calling extension's origin as the first argument. The
-/// host manifest already allows only the Sandiq extension; this is a second
+/// host manifest already allows only the Sandiq extensions; this is a second
 /// check in case the manifest was edited.
 fn caller_allowed() -> bool {
     match std::env::args().nth(1) {
-        Some(origin) if origin.starts_with("chrome-extension://") => {
-            origin.trim_end_matches('/') == format!("chrome-extension://{}", sandiq_bridge::install::EXTENSION_ID)
-        }
+        Some(origin) if origin.starts_with("chrome-extension://") => sandiq_bridge::install::is_sandiq_origin(&origin),
         // other browsers pass other arguments; the manifest decides there
         _ => true,
     }

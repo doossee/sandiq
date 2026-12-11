@@ -921,8 +921,11 @@ fn run(cli: Cli) -> Result<()> {
                 .or_else(install::find_host_binary)
                 .ok_or_else(|| anyhow!("не найден sandiq-native-host: укажите --host"))?;
             let host = host.canonicalize().unwrap_or(host);
-            let id = extension_id.unwrap_or_else(|| install::EXTENSION_ID.to_string());
-            let written = install::install(&host, &[id.as_str()])?;
+            let mut ids = install::EXTENSION_IDS.to_vec();
+            if let Some(id) = extension_id.as_deref() {
+                ids.push(id);
+            }
+            let written = install::install(&host, &ids)?;
             if written.is_empty() {
                 println!("Не найден ни один браузер (Chrome, Edge, Chromium, Brave).");
             }
