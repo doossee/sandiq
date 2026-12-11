@@ -66,16 +66,23 @@ function shade(x, y) {
   return blue;
 }
 
-export function iconPng(size) {
+/**
+ * The icon as a PNG of size×size. `art` is the width of the drawing itself
+ * (the rounded square); by default it fills 20 of every 24 pixels, like the
+ * toolbar icon. The Chrome Web Store wants 96 of 128, the rest transparent.
+ */
+export function iconPng(size, art = (size * 20) / 24) {
   const ss = 4; // supersampling
+  const scale = 20 / art;
+  const offset = (size - art) / 2;
   const rgba = Buffer.alloc(size * size * 4);
   for (let py = 0; py < size; py++) {
     for (let px = 0; px < size; px++) {
       let r = 0, g = 0, b = 0, a = 0;
       for (let sy = 0; sy < ss; sy++) {
         for (let sx = 0; sx < ss; sx++) {
-          const x = ((px + (sx + 0.5) / ss) / size) * 24;
-          const y = ((py + (sy + 0.5) / ss) / size) * 24;
+          const x = 2 + (px + (sx + 0.5) / ss - offset) * scale;
+          const y = 2 + (py + (sy + 0.5) / ss - offset) * scale;
           const c = shade(x, y);
           if (c) {
             r += c[0];

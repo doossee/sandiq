@@ -425,7 +425,9 @@ Chrome → `chrome://extensions` → «Режим разработчика» →
 cd extension && npm ci && npm run build
 ```
 
-и загрузите `extension/dist` тем же способом.
+и загрузите `extension/dist` тем же способом. Публикация в Chrome Web Store готовится:
+[extension/store/README.md](extension/store/README.md); политика конфиденциальности —
+[docs/privacy.md](docs/privacy.md).
 Затем зарегистрируйте хост: в приложении «Настройки → Браузеры → Зарегистрировать в браузерах»
 или `sandiq browser-host`. В расширении нажмите «Подключить», сверьте 6 цифр с окном Sandiq.
 

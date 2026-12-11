@@ -32,6 +32,8 @@ export async function launchBrowser(opts: {
   vaultHome: string;
   nativeHost: string;
   resolverRules: string;
+  /** 2 for sharp screenshots (the store pictures) */
+  deviceScaleFactor?: number;
 }): Promise<{ context: BrowserContext; serviceWorker: any; extensionId: string }> {
   const pw = loadPlaywright();
   // the host manifest goes where Chromium looks for a custom profile: <user-data-dir>/NativeMessagingHosts
@@ -43,6 +45,7 @@ export async function launchBrowser(opts: {
     headless: true,
     ignoreHTTPSErrors: true,
     viewport: { width: 1100, height: 800 },
+    deviceScaleFactor: opts.deviceScaleFactor ?? 1,
     env: { ...process.env, SANDIQ_HOME: opts.vaultHome },
     args: [
       `--disable-extensions-except=${DIST}`,

@@ -4,6 +4,10 @@
 //! real data.
 //!
 //!     SANDIQ_HOME=/tmp/vault-dev cargo run -p sandiq-bridge --bin sandiq-bridge-dev
+//!
+//! SANDIQ_DEV_DEMO=1 fills a new vault with made-up entries on example.com and example.net
+//! sites instead (the store screenshots); SANDIQ_DEV_PAIR_DELAY_MS holds a
+//! pairing that long before confirming it.
 
 use std::sync::{Arc, Mutex};
 
@@ -30,6 +34,9 @@ impl Backend for Dev {
     }
     fn confirm_pairing(&self, name: &str, code: &str) -> bool {
         println!("PAIRING {name} CODE {code}");
+        if let Some(ms) = std::env::var("SANDIQ_DEV_PAIR_DELAY_MS").ok().and_then(|v| v.parse().ok()) {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
         true
     }
     fn with_vault(&self, f: &mut dyn FnMut(&mut Vault)) -> bool {
@@ -66,7 +73,14 @@ fn main() {
     } else {
         let mut v = Vault::create(paths.clone(), Settings::default(), PASSWORD, KdfParams::insecure_for_tests())
             .expect("create dev vault");
+        let demo = std::env::var_os("SANDIQ_DEV_DEMO").is_some();
         v.modify(|db| {
+            if demo {
+                let otp = "otpauth://totp/Mail:anna?secret=JBSWY3DPEHPK3PXP";
+                model::add_entry(db, None, &entry("Почта", "anna@example.com", "Vk7-qPz2-Lm9w", "https://mail.example.com", otp))?;
+                model::add_entry(db, None, &entry("Почта · работа", "a.petrova@example.org", "r8Tz-4Nwq-Hc2e", "https://mail.example.com", ""))?;
+                return model::add_entry(db, None, &entry("Магазин", "anna", "Qe5m-Xa7v-Jt3k", "https://shop.example.net", ""));
+            }
             model::add_entry(db, None, &entry("GitHub", "octo", "gh-pass-1", "https://github.com", "otpauth://totp/GitHub:octo?secret=JBSWY3DPEHPK3PXP"))?;
             model::add_entry(db, None, &entry("Google", "me@gmail.com", "g-pass-1", "https://accounts.google.com", ""))?;
             model::add_entry(db, None, &entry("Example", "admin", "example-pass-1", "example.uz", ""))?;

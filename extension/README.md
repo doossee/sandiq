@@ -24,6 +24,11 @@ npm run build   # результат в extension/dist (в git не попада
 
 `node scripts/build.mjs --watch` пересобирает при изменениях.
 
+`npm run package` кладёт в `../dist` два zip: `sandiq-extension_<версия>.zip` (с полем `key`,
+ID постоянный) и `sandiq-extension_<версия>_chrome-web-store.zip` (без `key` — для Chrome Web
+Store). Карточка магазина, картинки и порядок публикации — [`store/README.md`](store/README.md),
+политика конфиденциальности — [`docs/privacy.md`](../docs/privacy.md).
+
 ## Установка в браузер
 
 1. Chrome: откройте `chrome://extensions`, Edge: `edge://extensions`.
@@ -55,7 +60,8 @@ extension/install-host.sh "$PWD/target/debug/sandiq-native-host"
 Параметры: `--all` — во все папки из таблицы, даже если браузера нет;
 `--dir ПАПКА` — только в указанную (например, `<профиль>/NativeMessagingHosts` для
 браузера, запущенного с `--user-data-dir`); `--uninstall` — удалить манифесты.
-В манифесте `allowed_origins` — только это расширение. После установки перезапустите браузер.
+В манифесте `allowed_origins` — только расширения Sandiq: это и его копии из магазинов
+(`EXTENSION_IDS` в `crates/sandiq-bridge/src/install.rs`). После установки перезапустите браузер.
 
 `sandiq-native-host` находит приложение через сокет `<папка Sandiq>/browser.sock`
 (папка Sandiq: `$SANDIQ_HOME`, иначе `~/Library/Application Support/Sandiq` на macOS и

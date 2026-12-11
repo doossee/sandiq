@@ -40,7 +40,7 @@ const EXAMPLE_LOGIN = page(
    </form>`,
 );
 
-type Handler = (req: http.IncomingMessage, body: string) => { status?: number; headers?: Record<string, string>; html?: string };
+export type Handler = (req: http.IncomingMessage, body: string) => { status?: number; headers?: Record<string, string>; html?: string };
 
 const ROUTES: Record<string, Handler> = {
   'github.com GET /login': () => ({
@@ -147,6 +147,9 @@ const ROUTES: Record<string, Handler> = {
   }),
 };
 
+/** Pages added by startSites(extra), e.g. the store screenshots' demo sites. */
+let extraRoutes: Record<string, Handler> = {};
+
 function handler(req: http.IncomingMessage, res: http.ServerResponse): void {
   let body = '';
   req.setEncoding('utf8');
@@ -154,7 +157,8 @@ function handler(req: http.IncomingMessage, res: http.ServerResponse): void {
   req.on('end', () => {
     const host = (req.headers.host ?? '').replace(/:\d+$/, '');
     const pathname = new URL(req.url ?? '/', 'https://x').pathname;
-    const route = ROUTES[`${host} ${req.method} ${pathname}`];
+    const key = `${host} ${req.method} ${pathname}`;
+    const route = extraRoutes[key] ?? ROUTES[key];
     if (!route) {
       res.writeHead(404, { 'Content-Type': 'text/plain' }).end('not found');
       return;
@@ -173,7 +177,8 @@ export interface Sites {
   close(): Promise<void>;
 }
 
-export async function startSites(): Promise<Sites> {
+export async function startSites(extra: Record<string, Handler> = {}): Promise<Sites> {
+  extraRoutes = extra;
   const dir = mkdtempSync(path.join(os.tmpdir(), 'sandiq-e2e-cert-'));
   execFileSync('openssl', [
     'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=sandiq-e2e',
