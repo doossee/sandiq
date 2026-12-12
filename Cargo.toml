@@ -5,7 +5,7 @@ members = ["crates/sandiq-core", "crates/sandiq-cli", "crates/sandiq-bridge", "c
 exclude = ["third_party/keepass"]
 
 [workspace.package]
-version = "0.5.3"
+version = "0.5.4"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT"
