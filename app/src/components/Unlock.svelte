@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { api, errorText, type AppInfo } from "../lib/api";
   import { plural } from "../lib/format";
   import { openVaultMenu, vaultTile, vaultLetter } from "../lib/vaults";
@@ -9,8 +9,15 @@
   let {
     info,
     source = null,
+    request = 0,
     onDone,
-  }: { info: AppInfo; source?: "quick" | "type" | "browser" | null; onDone: () => void } = $props();
+  }: {
+    info: AppInfo;
+    source?: "quick" | "type" | "browser" | null;
+    /** grows with every unlock request from outside (⌥Space, ⇧⌥Space, the browser) */
+    request?: number;
+    onDone: () => void;
+  } = $props();
 
   let password = $state("");
   let error = $state<"wrong" | "empty" | string | null>(null);
@@ -29,10 +36,17 @@
   const touchUsable = $derived(info.quick_unlock && info.touch_id_available && info.quick_unlock_usable);
   const touchExpired = $derived(info.quick_unlock && info.touch_id_available && !info.quick_unlock_usable);
 
+  // what happens after the unlock, when it was asked for from outside
+  const next = $derived.by(() => {
+    if (source === "quick") return "Окно поиска (⌥Space) откроется само";
+    if (source === "type") return "Окно ввода (⇧⌥Space) откроется само";
+    if (source === "browser") return "Браузер ждёт — расширение продолжит само";
+    return null;
+  });
+
+  // why it is locked: shown also under a shortcut's request, so that a lock
+  // with the screen or by the timer is not a mystery
   const reason = $derived.by(() => {
-    if (source === "quick") return "Вы нажали ⌥Space. Откройте базу — окно поиска откроется само";
-    if (source === "type") return "Вы нажали ⇧⌥Space. Откройте базу — окно ввода откроется само";
-    if (source === "browser") return "Браузер просит пароль. Откройте базу — расширение продолжит само";
     const m = info.settings.autolock_minutes;
     switch (info.lock_reason) {
       case "inactivity":
@@ -59,11 +73,10 @@
     if (select) input?.select();
   }
 
-  async function finish() {
+  // ⌥Space / ⇧⌥Space: the app itself opens their window after the unlock
+  function finish() {
     password = "";
-    const reopen = source === "quick" || source === "type" ? source : null;
     onDone();
-    if (reopen) api.showQuick(reopen === "type" ? "type" : "copy").catch(() => {});
   }
 
   async function unlock(e?: Event) {
@@ -78,7 +91,7 @@
     error = null;
     try {
       await api.unlock(password);
-      await finish();
+      finish();
     } catch (err) {
       const text = errorText(err);
       error = /парол|password|key/i.test(text) ? "wrong" : text;
@@ -97,7 +110,7 @@
     error = null;
     try {
       await api.unlockTouchId();
-      await finish();
+      finish();
     } catch (err) {
       const text = errorText(err);
       // closing the system Touch ID prompt is a choice, not an error
@@ -149,22 +162,30 @@
 
   const pendingWord = (n: number) => `${n} ${plural(n, "изменение ждёт", "изменения ждут", "изменений ждут")}`;
 
+  // Touch ID once when the screen comes up and once more for each request
+  // from outside, and only when you are looking at Sandiq: locked in the
+  // background (inactivity, sleep), it waits until you open the window instead
+  // of asking over whatever app you are working in. One prompt at a time.
+  let touchAsked = false;
+  function maybeTouchId() {
+    if (touchAsked || busy || !touchUsable || !document.hasFocus()) return;
+    touchAsked = true;
+    touchId();
+  }
+  $effect(() => {
+    if (!request) return;
+    untrack(() => {
+      // a prompt already on screen answers this request too
+      touchAsked = busy;
+      maybeTouchId();
+    });
+  });
+
   onMount(() => {
     input?.focus();
-    if (!touchUsable) return;
-    // Touch ID only when you are looking at Sandiq: locked in the background
-    // (inactivity, sleep), it waits until you open the window, instead of
-    // asking over whatever app you are working in.
-    if (document.hasFocus()) {
-      touchId();
-      return;
-    }
-    const onFocus = () => {
-      window.removeEventListener("focus", onFocus);
-      touchId();
-    };
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
+    maybeTouchId();
+    window.addEventListener("focus", maybeTouchId);
+    return () => window.removeEventListener("focus", maybeTouchId);
   });
 </script>
 
@@ -182,7 +203,10 @@
           <Icon name="chevronUpDown" />
         </button>
       {/if}
-      <p class="u-reason secondary">{reason}</p>
+      <p class="u-reason secondary">
+        <span>{reason}</span>
+        {#if next}<span>{next}</span>{/if}
+      </p>
 
       <label class="sr-only" for="mp">Мастер-пароль</label>
       <div class="u-field" class:invalid={!!error} class:busy>
@@ -288,6 +312,8 @@
     font: var(--w-bold) var(--t-title2) / var(--lh-title2) var(--font-display);
   }
   .u-reason {
+    display: grid;
+    gap: var(--s-1);
     margin-bottom: var(--s-4);
   }
   .u-vault {

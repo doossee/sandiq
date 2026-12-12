@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
 use sandiq_autotype::{Key, Target};
 
@@ -38,10 +38,17 @@ pub fn start(app: &AppHandle) {
             return;
         }
     }
-    *app.state::<TypeState>().0.lock().unwrap_or_else(|e| e.into_inner()) = sandiq_autotype::front();
-    if !app.state::<Arc<Core>>().is_unlocked() {
-        crate::show_main(app);
-        let _ = app.emit("vault://unlock-request", json!({ "source": "type" }));
+    let front = sandiq_autotype::front();
+    let locked = !app.state::<Arc<Core>>().is_unlocked();
+    // pressed again over Sandiq's own unlock window: the app that was in
+    // front the first time is still where the login goes
+    if front.is_some() || !locked || !crate::waiting_for_unlock(app, "type") {
+        let state = app.state::<TypeState>();
+        *state.0.lock().unwrap_or_else(|e| e.into_inner()) = front;
+    }
+    if locked {
+        // the password first; the typing window opens by itself after
+        crate::ask_unlock_for(app, "type");
         return;
     }
     crate::show_quick_mode(app, "type");

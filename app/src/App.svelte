@@ -22,6 +22,7 @@
   let askNewPassword = $state(false);
   // why the unlock screen was brought up from outside (⌥Space, the browser)
   let unlockSource = $state<"quick" | "type" | "browser" | null>(null);
+  let unlockRequest = $state(0);
 
   let versionNoted = false;
 
@@ -66,6 +67,7 @@
       on("vault://vaults", () => refresh()),
       on("vault://unlock-request", (p: { source?: "quick" | "type" | "browser" }) => {
         unlockSource = p?.source ?? null;
+        unlockRequest += 1;
         refresh();
       }),
       on("vault://warning", (p: { message: string }) => toast(p.message, "error", 8000)),
@@ -92,9 +94,8 @@
 {:else if !info.initialized}
   <Welcome {info} onDone={refresh} />
 {:else if !info.unlocked}
-  {#key unlockSource}
-    <Unlock {info} source={unlockSource} onDone={refresh} />
-  {/key}
+  <!-- one screen for all requests: a second one would ask for Touch ID again -->
+  <Unlock {info} source={unlockSource} request={unlockRequest} onDone={refresh} />
 {:else}
   <Main {info} onChanged={refresh} />
 {/if}

@@ -100,7 +100,7 @@ export interface AppInfo {
   lock_reason: string | null;
   trash_days: number;
   status: Status;
-  settings: { autolock_minutes: number; clipboard_seconds: number; sync_interval_minutes: number };
+  settings: { autolock_minutes: number; lock_with_screen: boolean; clipboard_seconds: number; sync_interval_minutes: number };
   db_file: string;
   /** the vault in use (several vaults: work, family…) */
   vault: { id: string; name: string };
@@ -278,7 +278,6 @@ export const api = {
   snoozeBackup: (days = 7) => invoke<void>("snooze_backup", { days }),
   openInMain: (query: string) => invoke<void>("open_in_main", { query }),
   hideQuick: () => invoke<void>("hide_quick"),
-  showQuick: (mode: "copy" | "type" = "copy") => invoke<void>("show_quick", { mode }),
   typeTarget: () => invoke<TypeTarget>("type_target"),
   typePermission: () => invoke<boolean>("type_permission"),
   typeEntry: (id: string, what: TypeWhat) => invoke<void>("type_entry", { id, what }),

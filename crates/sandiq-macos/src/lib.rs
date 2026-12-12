@@ -12,7 +12,9 @@
 //!   (LocalAuthentication) — weaker, and reported as such.
 //!   The caller enforces "after a restart and every 7 days: master password"
 //!   with [`quick_unlock_expired`].
-//! * **Sleep / screen lock** notifications so the app can lock itself.
+//! * **Sleep / screen lock** notifications so the app can lock itself, and
+//!   how long the Mac has had no keyboard or mouse input ([`user_idle`]), so
+//!   that auto-lock means "away from the Mac", not "not using Sandiq".
 //! * **Handing the keychain items over on an in-app update** ([`hand_over`],
 //!   [`adopt`]). A login-keychain item belongs to the build that wrote it:
 //!   macOS keeps the writer's code hash in the item (its partition list; with
@@ -361,6 +363,20 @@ mod imp {
         sec.parse().ok()
     }
 
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
+    }
+
+    /// How long ago the last keyboard, mouse or trackpad input on this Mac was
+    /// (in any app). Needs no permission (it is what apps use to show you as away).
+    pub fn user_idle() -> Option<std::time::Duration> {
+        const COMBINED_SESSION_STATE: i32 = 0;
+        const ANY_INPUT_EVENT: u32 = !0;
+        let s = unsafe { CGEventSourceSecondsSinceLastEventType(COMBINED_SESSION_STATE, ANY_INPUT_EVENT) };
+        (s.is_finite() && s >= 0.0).then(|| std::time::Duration::from_secs_f64(s))
+    }
+
     pub enum SystemEvent {
         WillSleep,
         DidWake,
@@ -427,6 +443,9 @@ mod imp {
         2
     }
     pub fn boot_time() -> Option<u64> {
+        None
+    }
+    pub fn user_idle() -> Option<std::time::Duration> {
         None
     }
     pub enum SystemEvent {

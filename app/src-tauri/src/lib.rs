@@ -8,7 +8,10 @@ pub mod core;
 mod menubar;
 mod update;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use serde_json::{json, Value};
 use tauri::{
@@ -36,6 +39,78 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
+/// A shortcut pressed while the vault is locked: what it asked for, so that
+/// the search window opens by itself once the vault is open, whichever way it
+/// was opened (password, Touch ID) and whatever the page does meanwhile.
+#[derive(Default)]
+pub struct Resume(Mutex<Option<Pending>>);
+
+struct Pending {
+    mode: &'static str,
+    at: Instant,
+    /// The main window was hidden before: shown only to ask for the password,
+    /// it goes away again (and cannot take the keyboard from the search window).
+    hide_main: bool,
+}
+
+/// After this long the shortcut is forgotten: opening the vault later is not
+/// an answer to it.
+const RESUME_FOR: Duration = Duration::from_secs(5 * 60);
+
+/// The vault is locked: asks for the password in the main window and
+/// remembers `mode` ("copy" ⌥Space, "type" ⇧⌥Space) for after.
+pub fn ask_unlock_for(app: &AppHandle, mode: &'static str) {
+    let hide_main = app
+        .get_webview_window("main")
+        .map(|w| !w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false))
+        .unwrap_or(false);
+    let resume = app.state::<Resume>();
+    let mut pending = resume.0.lock().unwrap_or_else(|e| e.into_inner());
+    // pressed again while still waiting: the main window was shown by us
+    let hide_main = hide_main || pending.as_ref().is_some_and(|p| p.hide_main && p.at.elapsed() < RESUME_FOR);
+    *pending = Some(Pending { mode, at: Instant::now(), hide_main });
+    drop(pending);
+    show_main(app);
+    let source = if mode == "type" { "type" } else { "quick" };
+    let _ = app.emit("vault://unlock-request", json!({ "source": source }));
+}
+
+/// A shortcut asked for `mode` and is still waiting for the vault to open.
+pub fn waiting_for_unlock(app: &AppHandle, mode: &str) -> bool {
+    let resume = app.state::<Resume>();
+    let pending = resume.0.lock().unwrap_or_else(|e| e.into_inner());
+    pending.as_ref().is_some_and(|p| p.mode == mode && p.at.elapsed() < RESUME_FOR)
+}
+
+/// The shortcut is no longer waiting (the main window was closed).
+pub fn forget_unlock_request(app: &AppHandle) {
+    *app.state::<Resume>().0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Called after the vault was opened: what a shortcut asked for happens now.
+pub fn resume_after_unlock(app: &AppHandle) {
+    let Some(p) = app.state::<Resume>().0.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    if p.at.elapsed() >= RESUME_FOR {
+        return;
+    }
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        if p.hide_main {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.hide();
+            }
+        }
+        // a moment for the Touch ID prompt to go and the focus to settle:
+        // the search window hides when it loses the keyboard
+        let app2 = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            let app3 = app2.clone();
+            let _ = app2.run_on_main_thread(move || show_quick_mode(&app3, p.mode));
+        });
+    });
+}
+
 fn toggle_quick(app: &AppHandle) {
     let Some(w) = app.get_webview_window("quick") else { return };
     if w.is_visible().unwrap_or(false) {
@@ -44,10 +119,8 @@ fn toggle_quick(app: &AppHandle) {
     }
     let core = app.state::<Arc<Core>>();
     if !core.is_unlocked() {
-        // locked: ask for the password in the main window first; the unlock
-        // screen reopens search once the vault is open
-        show_main(app);
-        let _ = app.emit("vault://unlock-request", json!({ "source": "quick" }));
+        // locked: the password first, then search opens by itself
+        ask_unlock_for(app, "copy");
         return;
     }
     show_quick(app);
@@ -256,7 +329,7 @@ pub fn run() {
             let c = core.clone();
             sandiq_macos::observe_system_events(move |event| match event {
                 sandiq_macos::SystemEvent::WillSleep => c.lock("sleep"),
-                sandiq_macos::SystemEvent::ScreenLocked => c.lock("screen-locked"),
+                sandiq_macos::SystemEvent::ScreenLocked => c.screen_locked(),
                 sandiq_macos::SystemEvent::DidWake => c.signal(SyncSignal::Now),
                 sandiq_macos::SystemEvent::ScreenUnlocked => {}
             });
@@ -296,6 +369,7 @@ pub fn run() {
                 sandiq_core::config::log_event(&paths, &format!("shortcut not registered: {e}"));
             }
             app.manage(autotype::TypeState::default());
+            app.manage(Resume::default());
             if sandiq_autotype::supported() {
                 if let Err(e) = app.global_shortcut().register(autotype::shortcut()) {
                     sandiq_core::config::log_event(&paths, &format!("typing shortcut not registered: {e}"));
@@ -311,6 +385,8 @@ pub fn run() {
             WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
                 api.prevent_close();
                 let _ = window.hide();
+                // closed instead of unlocked: the shortcut is not waiting any more
+                forget_unlock_request(window.app_handle());
             }
             WindowEvent::Focused(false) if window.label() == "quick" => {
                 let _ = window.hide();
@@ -389,7 +465,6 @@ pub fn run() {
             commands::open_in_main,
             commands::hide_quick,
             commands::show_main,
-            commands::show_quick,
             autotype::type_target,
             autotype::type_permission,
             autotype::type_entry,

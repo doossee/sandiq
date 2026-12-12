@@ -23,7 +23,7 @@
     unlocked: params.get("state") === "main" || params.get("state") === "quick",
     snoozed: params.get("backup") === "0",
     remote: params.get("status") === "none" ? null : "owner/vault",
-    settings: { autolock_minutes: 10, clipboard_seconds: 30, sync_interval_minutes: 5 },
+    settings: { autolock_minutes: 10, lock_with_screen: true, clipboard_seconds: 30, sync_interval_minutes: 5 },
     device: "MacBook Pro",
     github: params.get("github") !== "0",
     accessChecks: 0,

@@ -399,8 +399,23 @@ impl Core {
         true
     }
 
+    /// The Mac's screen locked: so does the vault, unless turned off in the
+    /// settings (then the auto-lock timer still runs).
+    pub fn screen_locked(&self) {
+        if self.settings().lock_with_screen {
+            self.lock("screen-locked");
+        }
+    }
+
     /// Called periodically: locks after `autolock_minutes` without activity.
     pub fn autolock_tick(&self) -> bool {
+        self.autolock_tick_with(sandiq_macos::user_idle())
+    }
+
+    /// `user_idle`: how long the computer has had no input (macOS), if known.
+    /// Typing into another app is not "doing nothing": the timer counts from
+    /// the later of the last use of Sandiq and the last input on the computer.
+    fn autolock_tick_with(&self, user_idle: Option<Duration>) -> bool {
         // The tick runs every second. On Linux and Windows a gap of more than a
         // minute in wall-clock time means the computer slept: lock. Not on
         // macOS: there the sleep event locks, and App Nap delays the timers of
@@ -430,6 +445,7 @@ impl Core {
             .unwrap()
             .elapsed()
             .max(now.duration_since(*self.last_activity_wall.lock().unwrap()).unwrap_or_default());
+        let idle = user_idle.map_or(idle, |u| idle.min(u));
         if idle >= Duration::from_secs(minutes * 60) {
             self.lock("inactivity");
             return true;
@@ -1286,9 +1302,9 @@ mod tests {
         let (_t, c, events) = core();
         let id = add(&c, "GitHub", "s3cret");
         c.copy_field(&id, "password").unwrap();
-        assert!(!c.autolock_tick());
+        assert!(!c.autolock_tick_with(None));
         *c.last_activity.lock().unwrap() = Instant::now() - Duration::from_secs(11 * 60);
-        assert!(c.autolock_tick());
+        assert!(c.autolock_tick_with(None));
         assert!(!c.is_unlocked());
         assert_eq!(get_clipboard().unwrap(), "");
         assert!(events.lock().unwrap().contains(&"vault://locked".to_string()));
@@ -1304,6 +1320,30 @@ mod tests {
         c.unlock(PW).unwrap();
         assert_eq!(c.entries(Some("github"), false).unwrap().len(), 1);
         assert!(c.unlock("wrong password wrong password").is_err() || c.is_unlocked());
+    }
+
+    #[test]
+    fn input_in_other_apps_keeps_the_vault_open() {
+        let (_t, c, _) = core();
+        *c.last_activity.lock().unwrap() = Instant::now() - Duration::from_secs(11 * 60);
+        // typing in the browser a minute ago: you are at the computer
+        assert!(!c.autolock_tick_with(Some(Duration::from_secs(60))));
+        assert!(c.is_unlocked());
+        // and then away from it for the 10 minutes
+        assert!(c.autolock_tick_with(Some(Duration::from_secs(10 * 60))));
+        assert_eq!(c.lock_reason().as_deref(), Some("inactivity"));
+    }
+
+    #[test]
+    fn the_screen_lock_locks_unless_turned_off() {
+        let (_t, c, _) = core();
+        c.with(|v| v.update_settings(|s| s.lock_with_screen = false)).unwrap();
+        c.screen_locked();
+        assert!(c.is_unlocked());
+        c.with(|v| v.update_settings(|s| s.lock_with_screen = true)).unwrap();
+        c.screen_locked();
+        assert!(!c.is_unlocked());
+        assert_eq!(c.lock_reason().as_deref(), Some("screen-locked"));
     }
 
     #[test]

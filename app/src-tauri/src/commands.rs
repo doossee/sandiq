@@ -55,6 +55,7 @@ pub fn app_info(app: tauri::AppHandle, core: Ctx) -> Value {
         "status": core.status_json(),
         "settings": {
             "autolock_minutes": settings.autolock_minutes,
+            "lock_with_screen": settings.lock_with_screen,
             "clipboard_seconds": settings.clipboard_seconds,
             "sync_interval_minutes": settings.sync_interval_minutes,
         },
@@ -99,13 +100,21 @@ pub async fn import_vault(core: Ctx<'_>, path: String, password: Zeroizing<Strin
 }
 
 #[tauri::command]
-pub async fn unlock(core: Ctx<'_>, password: Zeroizing<String>) -> R<()> {
-    core.unlock(&password)
+pub async fn unlock(app: tauri::AppHandle, core: Ctx<'_>, password: Zeroizing<String>) -> R<()> {
+    core.unlock(&password)?;
+    // ⌥Space / ⇧⌥Space brought the password up: their window opens now
+    crate::resume_after_unlock(&app);
+    Ok(())
 }
 
 #[tauri::command]
-pub async fn unlock_touch_id(core: Ctx<'_>) -> R<()> {
-    core.unlock_quick()
+pub async fn unlock_touch_id(app: tauri::AppHandle, core: Ctx<'_>) -> R<()> {
+    // already open (a second request from the page): no second Touch ID prompt
+    if !core.is_unlocked() {
+        core.unlock_quick()?;
+    }
+    crate::resume_after_unlock(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -604,6 +613,7 @@ pub fn import_remove_file(core: Ctx, path: String) -> R<()> {
 #[derive(Deserialize)]
 pub struct SettingsPatch {
     autolock_minutes: Option<u64>,
+    lock_with_screen: Option<bool>,
     clipboard_seconds: Option<u64>,
     sync_interval_minutes: Option<u64>,
     device_name: Option<String>,
@@ -617,6 +627,9 @@ pub fn update_settings(core: Ctx, patch: SettingsPatch) -> R<()> {
         v.update_settings(|s| {
             if let Some(m) = patch.autolock_minutes {
                 s.autolock_minutes = m.min(24 * 60);
+            }
+            if let Some(l) = patch.lock_with_screen {
+                s.lock_with_screen = l;
             }
             if let Some(c) = patch.clipboard_seconds {
                 s.clipboard_seconds = c.clamp(5, 600);
@@ -794,12 +807,6 @@ pub fn hide_quick(app: tauri::AppHandle) {
 #[tauri::command]
 pub fn show_main(app: tauri::AppHandle) {
     crate::show_main(&app);
-}
-
-/// The quick window again, after unlocking: "copy" (⌥Space) or "type" (⇧⌥Space).
-#[tauri::command]
-pub fn show_quick(app: tauri::AppHandle, mode: Option<String>) {
-    crate::show_quick_mode(&app, if mode.as_deref() == Some("type") { "type" } else { "copy" });
 }
 
 #[tauri::command]

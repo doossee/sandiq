@@ -400,6 +400,20 @@
           </select>
           {#if saved === "al"}<span class="s-saved caption" role="status"><Icon name="check" />Сохранено</span>{/if}
         </div>
+        {#if isMac}
+          <div class="g-row">
+            <label class="g-label wide" for="ls">Блокировать вместе с экраном Mac</label>
+            <input
+              id="ls"
+              type="checkbox"
+              class="switch"
+              checked={info.settings.lock_with_screen}
+              onchange={(e) => apply({ lock_with_screen: e.currentTarget.checked }, "ls")}
+              aria-describedby="tid-hint"
+            />
+            {#if saved === "ls"}<span class="s-saved caption" role="status"><Icon name="check" />Сохранено</span>{/if}
+          </div>
+        {/if}
         <div class="g-row">
           <label class="g-label wide" for="cb">Очищать буфер обмена через</label>
           <select id="cb" bind:value={clipboard} onchange={() => apply({ clipboard_seconds: Number(clipboard) }, "cb")}>
@@ -415,7 +429,9 @@
         {/if}
       </div>
       <p class="g-foot" id="tid-hint">
-        {isMac ? "Сон Mac и блокировка экрана закрывают базу всегда." : "После сна компьютера база закрывается."}
+        {isMac
+          ? "Бездействие — когда вы не трогаете клавиатуру и мышь Mac, в любом приложении. Сон Mac закрывает базу всегда."
+          : "После сна компьютера база закрывается."}
         {#if info.touch_id_available}После перезапуска Mac и раз в 7 дней Sandiq спросит мастер-пароль, даже с Touch ID, — чтобы вы его не забыли.{:else if isMac}Touch ID на этом Mac недоступен.{/if}
       </p>
       {#if touchOn && info.quick_unlock_mode === "touch-id-gate"}
