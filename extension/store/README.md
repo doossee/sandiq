@@ -88,8 +88,12 @@ Sandiq — менеджер паролей без облака: база заш�
 **Маленькая промо-картинка** (440×280): `promo-small.png`.
 **Большая промо-картинка** (1400×560, не обязательна): `promo-marquee.png`.
 
-**Официальный URL / сайт:** https://github.com/doossee/sandiq
-**URL поддержки:** https://github.com/doossee/sandiq/issues
+**Официальный URL (Official URL):** не заполнять. Сюда подходит только сайт, подтверждённый
+в Google Search Console, а github.com подтвердить нельзя. Поле нужно лишь для отметки
+«подтверждённый разработчик»; если она понадобится — страница на GitHub Pages
+(`doossee.github.io`), подтверждённая в Search Console.
+**Главная страница (Homepage URL):** https://github.com/doossee/sandiq
+**URL поддержки (Support URL):** https://github.com/doossee/sandiq/issues
 
 ## Вкладка «Конфиденциальность»
 
