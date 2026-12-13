@@ -1,4 +1,4 @@
-// Draws the toolbar icon (a white padlock on a blue rounded square) as PNG,
+// Draws the toolbar icon (the app's: a white keyhole on a blue rounded square) as PNG,
 // so the repository needs no binary files.
 import { deflateSync } from 'node:zlib';
 
@@ -49,21 +49,26 @@ function inRoundRect(x, y, x0, y0, x1, y1, r) {
   return (x - cx) ** 2 + (y - cy) ** 2 <= r * r;
 }
 
+// The app's icon (app/src-tauri/icons/app-icon.png), measured: a rounded
+// square with a vertical gradient and a white keyhole. Here on the 24x24
+// design grid, the square from 2 to 22.
+const TOP = [32, 92, 166];
+const BOTTOM = [50, 66, 130];
+
+function inKeyhole(x, y) {
+  // the round head, and the trapezoid foot widening downwards
+  if ((x - 12) ** 2 + (y - 10.16) ** 2 <= 2.93 ** 2) return true;
+  if (y < 12.4 || y > 16.96) return false;
+  const half = 1.66 + ((y - 12.8) / (16.96 - 12.8)) * (2.33 - 1.66);
+  return Math.abs(x - 12) <= half;
+}
+
 /** Colour at a point of the 24x24 design grid (same drawing as the in-page icon). */
 function shade(x, y) {
-  const blue = [29, 78, 216];
-  const white = [255, 255, 255];
-  if (!inRoundRect(x, y, 2, 2, 22, 22, 5)) return null;
-  // keyhole
-  if ((x - 12) ** 2 + (y - 14.6) ** 2 <= 1.4 ** 2) return blue;
-  if (x >= 11.4 && x <= 12.6 && y >= 14.6 && y <= 17) return blue;
-  // body
-  if (inRoundRect(x, y, 6.5, 11, 17.5, 19, 1.5)) return white;
-  // shackle: half ring centred at (12, 9), radius 4, stroke 2, plus legs down to the body
-  const d = Math.hypot(x - 12, y - 9);
-  if (y <= 9 && d >= 3 && d <= 5) return white;
-  if (y > 9 && y <= 11 && ((x >= 7 && x <= 9) || (x >= 15 && x <= 17))) return white;
-  return blue;
+  if (!inRoundRect(x, y, 2, 2, 22, 22, 4.5)) return null;
+  if (inKeyhole(x, y)) return [255, 255, 255];
+  const t = Math.min(Math.max((y - 2) / 20, 0), 1);
+  return TOP.map((c, i) => Math.round(c + (BOTTOM[i] - c) * t));
 }
 
 /**

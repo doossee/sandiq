@@ -9,10 +9,13 @@ pub const HOST_NAME: &str = "app.sandiq.host";
 /// public key in `extension/static/manifest.json`.
 pub const EXTENSION_ID: &str = "bhlpibdigffbkniamnjlcohffbebnhfo";
 
-/// Every Sandiq extension the host answers. A store gives its copy an ID of
-/// its own (the store package has no `key`), so that ID goes here once the
-/// store has assigned it — and into `extension/install-host.sh`.
-pub const EXTENSION_IDS: &[&str] = &[EXTENSION_ID];
+/// ID of the Sandiq extension in the Chrome Web Store (assigned by the store:
+/// the store package has no `key`).
+pub const CHROME_WEB_STORE_ID: &str = "kclejbiihamgljojkfmoghpddhgjkjke";
+
+/// Every Sandiq extension the host answers: the one loaded by hand and the
+/// stores' copies. A new store's ID goes here and into `extension/install-host.sh`.
+pub const EXTENSION_IDS: &[&str] = &[EXTENSION_ID, CHROME_WEB_STORE_ID];
 
 /// Is `origin` (what Chromium passes the host, `chrome-extension://<id>/`)
 /// one of the Sandiq extensions?
@@ -129,6 +132,8 @@ mod tests {
     fn only_sandiq_origins_are_answered() {
         assert!(is_sandiq_origin("chrome-extension://bhlpibdigffbkniamnjlcohffbebnhfo/"));
         assert!(is_sandiq_origin("chrome-extension://bhlpibdigffbkniamnjlcohffbebnhfo"));
+        // the copy from the Chrome Web Store
+        assert!(is_sandiq_origin("chrome-extension://kclejbiihamgljojkfmoghpddhgjkjke/"));
         assert!(!is_sandiq_origin("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"));
         assert!(!is_sandiq_origin("chrome-extension://bhlpibdigffbkniamnjlcohffbebnhfoX/"));
         assert!(!is_sandiq_origin("https://bhlpibdigffbkniamnjlcohffbebnhfo/"));

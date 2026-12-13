@@ -14,7 +14,7 @@ set -euo pipefail
 HOST_NAME="app.sandiq.host"
 # the unpacked extension first, then the stores' copies (same list as EXTENSION_IDS
 # in crates/sandiq-bridge/src/install.rs)
-EXTENSION_IDS=(bhlpibdigffbkniamnjlcohffbebnhfo)
+EXTENSION_IDS=(bhlpibdigffbkniamnjlcohffbebnhfo kclejbiihamgljojkfmoghpddhgjkjke)
 
 usage() {
   sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'

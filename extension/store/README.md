@@ -13,7 +13,8 @@
    из [выпуска](https://github.com/doossee/sandiq/releases/latest). Это то же расширение, что
    и `sandiq-extension_<версия>.zip`, только без поля `key` в `manifest.json`: с ним магазин
    файл не принимает. ID элемента появится сразу, до проверки (адрес вида
-   `.../devconsole/.../<ID>/edit`, 32 буквы a–p).
+   `.../devconsole/.../<ID>/edit`, 32 буквы a–p). У Sandiq это
+   `kclejbiihamgljojkfmoghpddhgjkjke` (с версии 0.5.5 приложение его пускает).
 3. **ID — в приложение.** Магазин выдаёт свой ID, а приложение пускает к себе только
    известные расширения. Добавьте ID в `EXTENSION_IDS` в
    [`crates/sandiq-bridge/src/install.rs`](../../crates/sandiq-bridge/src/install.rs) и в

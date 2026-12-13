@@ -51,7 +51,8 @@ export interface BarStatus {
   actions?: BarAction[];
 }
 
-const LOGO = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5" fill="#1d4ed8"/><path d="M8 11V9a4 4 0 0 1 8 0v2" fill="none" stroke="#fff" stroke-width="2"/><rect x="6.5" y="11" width="11" height="8" rx="1.5" fill="#fff"/><circle cx="12" cy="14.6" r="1.4" fill="#1d4ed8"/></svg>`;
+// the app's icon: a white keyhole on its blue gradient (as scripts/icon.mjs draws it)
+const LOGO = `<svg viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="sandiq-logo-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#205ca6"/><stop offset="1" stop-color="#324282"/></linearGradient></defs><rect x="2" y="2" width="20" height="20" rx="4.5" fill="url(#sandiq-logo-g)"/><circle cx="12" cy="10.16" r="2.93" fill="#fff"/><path d="M10.4 12.6h3.2l.73 4.36H9.67z" fill="#fff"/></svg>`;
 
 const CSS = `
 :host { all: initial; }

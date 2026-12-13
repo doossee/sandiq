@@ -10,7 +10,8 @@
 ```
 
 ID расширения постоянный: **`bhlpibdigffbkniamnjlcohffbebnhfo`** (задаётся открытым
-ключом в `static/manifest.json`, поле `key`).
+ключом в `static/manifest.json`, поле `key`). У копии из Chrome Web Store свой ID —
+**`kclejbiihamgljojkfmoghpddhgjkjke`** (его выдал магазин); приложение пускает обе.
 
 ## Сборка
 
@@ -34,7 +35,8 @@ Store). Карточка магазина, картинки и порядок п
 1. Chrome: откройте `chrome://extensions`, Edge: `edge://extensions`.
 2. Включите «Режим разработчика».
 3. «Загрузить распакованное расширение» → папка `extension/dist`.
-4. Убедитесь, что ID — `bhlpibdigffbkniamnjlcohffbebnhfo`.
+4. Убедитесь, что ID — `bhlpibdigffbkniamnjlcohffbebnhfo`. Две копии сразу (из папки и
+   из магазина) лучше не держать: обе будут ставить значки в поля.
 
 ## Установка sandiq-native-host
 

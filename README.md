@@ -420,7 +420,8 @@ cd app && npm ci && npm run preview:design
 
 ## Расширение браузера
 
-ID расширения: `bhlpibdigffbkniamnjlcohffbebnhfo`. Готовое расширение — `sandiq-extension_<версия>.zip`
+ID расширения: `bhlpibdigffbkniamnjlcohffbebnhfo` (у копии из Chrome Web Store —
+`kclejbiihamgljojkfmoghpddhgjkjke`; приложение пускает обе). Готовое расширение — `sandiq-extension_<версия>.zip`
 в [Releases](https://github.com/doossee/sandiq/releases/latest): распакуйте в постоянную папку, затем
 Chrome → `chrome://extensions` → «Режим разработчика» → «Загрузить распакованное» → эта папка.
 Собрать самому (подробности — в [extension/README.md](extension/README.md)):
