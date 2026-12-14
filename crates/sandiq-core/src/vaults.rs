@@ -202,10 +202,7 @@ impl Registry {
         if info.id == MAIN {
             return Err(Error::Invalid("основную базу убрать нельзя — только переименовать".into()));
         }
-        let home = self.paths(&info.id).home;
-        if home.exists() {
-            fs::remove_dir_all(&home)?;
-        }
+        crate::store::remove_tree(&self.paths(&info.id).home)?;
         self.file.vaults.retain(|v| v.id != info.id);
         if self.file.current.as_deref() == Some(info.id.as_str()) {
             self.file.current = None;

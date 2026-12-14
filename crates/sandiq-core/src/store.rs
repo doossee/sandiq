@@ -408,6 +408,40 @@ pub fn cleanup_temp_files(dir: &Path) {
     }
 }
 
+/// Deletes a folder git wrote into (a clone, a vault's folder). On Windows git
+/// makes its object files read-only, and Windows does not delete a read-only
+/// file: they are made writable first. A folder that is not there is fine.
+pub fn remove_tree(dir: &Path) -> std::io::Result<()> {
+    match fs::remove_dir_all(dir) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(first) => {
+            #[cfg(windows)]
+            make_writable(dir);
+            fs::remove_dir_all(dir).map_err(|_| first)
+        }
+    }
+}
+
+#[cfg(windows)]
+fn make_writable(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else { continue };
+        if meta.is_dir() {
+            make_writable(&path);
+        }
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            // Windows: clears the read-only attribute, nothing more
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(&path, perms);
+        }
+    }
+}
+
 /// Makes a file readable and writable by its owner only.
 pub fn restrict_permissions(path: &Path) -> Result<()> {
     #[cfg(unix)]

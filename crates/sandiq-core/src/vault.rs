@@ -240,21 +240,26 @@ impl Vault {
         paths.ensure_home()?;
         let _lock = lock(&paths)?;
         let dir = paths.repo_dir();
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir)?;
-        }
+        store::remove_tree(&dir)?;
         let repo = match Repo::clone(&remote.url, &dir, &remote.branch, auth) {
             Ok(r) => r,
             Err(e) => {
-                let _ = std::fs::remove_dir_all(&dir);
+                let _ = store::remove_tree(&dir);
                 return Err(e);
             }
         };
         let head = repo.head();
-        let bytes = match head.map(|h| repo.file_at(h)).transpose()?.flatten() {
-            Some(b) => b,
-            None => {
-                let _ = std::fs::remove_dir_all(&dir);
+        let found = head.map(|h| repo.file_at(h)).transpose().map(Option::flatten);
+        // closed before its folder can go: Windows does not delete open files
+        drop(repo);
+        let bytes = match found {
+            Ok(Some(b)) => b,
+            Err(e) => {
+                let _ = store::remove_tree(&dir);
+                return Err(e);
+            }
+            Ok(None) => {
+                let _ = store::remove_tree(&dir);
                 return Err(Error::NotFound(if remote.branch == "main" {
                     "в репозитории нет vault.kdbx — создайте базу командой init".into()
                 } else {
@@ -266,7 +271,7 @@ impl Vault {
         let db = match store::decrypt(&bytes, &key) {
             Ok(db) => db,
             Err(e) => {
-                let _ = std::fs::remove_dir_all(&dir);
+                let _ = store::remove_tree(&dir);
                 return Err(e);
             }
         };
