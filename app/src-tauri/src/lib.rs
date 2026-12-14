@@ -19,7 +19,7 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::TrayIconBuilder,
-    AppHandle, Emitter, Manager, RunEvent, WindowEvent,
+    AppHandle, Emitter, Manager, RunEvent, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use sandiq_core::{config::Paths, Vault};
@@ -406,6 +406,13 @@ pub fn run() {
             app.manage(shortcuts);
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Regular);
+
+            // Both pages call app_info as soon as they load (even the hidden quick window).
+            // Start their webviews only after all command state is registered.
+            let windows = &app.config().app.windows;
+            for window in windows.iter().filter(|window| !window.create) {
+                WebviewWindowBuilder::from_config(&handle, window)?.build()?;
+            }
             Ok(())
         })
         .on_menu_event(|app, event| menubar::handle(app, &event))

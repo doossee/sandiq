@@ -14,6 +14,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Sandiq",
         "url": "index.html",
         "width": 980,
@@ -30,6 +31,7 @@
       },
       {
         "label": "quick",
+        "create": false,
         "title": "Sandiq — поиск",
         "url": "quick.html",
         "width": 640,
