@@ -44,4 +44,6 @@ keyring = { version = "3.6.3", features = ["apple-native"] }
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3.6.3", features = ["windows-native"] }
 [target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3.6.3", features = ["linux-native"] }
+# the Secret Service (GNOME Keyring, KWallet) over pure-Rust D-Bus, so the
+# static CLI needs no libdbus; the kernel keyring where there is none
+keyring = { version = "3.6.3", features = ["linux-native", "async-secret-service", "async-io", "crypto-rust"] }

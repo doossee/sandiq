@@ -38,7 +38,8 @@
 * **Синхронизация** (если вы её включили) отправляет зашифрованный файл базы в ваш
   репозиторий на GitHub от имени вашего аккаунта GitHub. Мастер-пароль и расшифрованные
   записи никуда не отправляются. Токен доступа к GitHub хранится в системном хранилище
-  паролей (Связка ключей на macOS).
+  паролей (Связка ключей на macOS, диспетчер учётных данных на Windows, GNOME Keyring или
+  KWallet на Linux).
 * **Обновления.** Приложение проверяет новые версии на GitHub (github.com). Проверку можно
   выключить: «Настройки → Основные → Обновления».
 * **Служебный журнал** событий (без паролей и записей) хранится в папке Sandiq на вашем
@@ -93,7 +94,7 @@ passwords. It does not download or run code from the internet.
 * **Sync** (if you turn it on) uploads the encrypted database file to your GitHub
   repository as your GitHub account. The master password and decrypted entries are never
   sent anywhere. The GitHub access token is kept in the system password store (Keychain on
-  macOS).
+  macOS, Credential Manager on Windows, GNOME Keyring or KWallet on Linux).
 * **Updates.** The app checks GitHub (github.com) for new versions. You can turn this off
   in Settings → General → Updates.
 * **An event log** (no passwords or entries) is kept in the Sandiq folder on your computer

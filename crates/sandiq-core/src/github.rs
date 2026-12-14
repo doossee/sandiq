@@ -318,7 +318,8 @@ pub fn list_branches(token: &str, slug: &str) -> Result<Vec<String>> {
 // ------------------------------------------------------------------ token store
 
 /// Where the GitHub token is kept: `SANDIQ_GITHUB_TOKEN` if set (CI, tests),
-/// otherwise the OS credential store (Keychain on macOS).
+/// otherwise the OS credential store: the Keychain on macOS, the Credential
+/// Manager on Windows, the Secret Service (GNOME Keyring, KWallet) on Linux.
 ///
 /// The token is read from the store once per process and then kept in memory.
 /// On macOS an item written by another build of Sandiq (every update, as the
@@ -364,38 +365,24 @@ fn remember(cache: &Cache, token: Option<&str>) {
 }
 
 impl TokenStore {
-    fn entry() -> Result<keyring::Entry> {
-        keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
-            .map_err(|e| Error::Config(format!("хранилище ключей недоступно: {e}")))
-    }
-
     pub fn load() -> Option<Zeroizing<String>> {
         if let Ok(t) = std::env::var("SANDIQ_GITHUB_TOKEN") {
             if !t.is_empty() {
                 return Some(Zeroizing::new(t));
             }
         }
-        remembered(&CACHE, || match Self::entry().map(|e| e.get_password()) {
-            Ok(Ok(t)) => Stored::Token(Zeroizing::new(t)),
-            Ok(Err(keyring::Error::NoEntry)) => Stored::Missing,
-            Ok(Err(_)) | Err(_) => Stored::Unreadable,
-        })
+        remembered(&CACHE, store::read)
     }
 
     pub fn save(token: &str) -> Result<()> {
-        Self::entry()?
-            .set_password(token)
-            .map_err(|e| Error::Config(format!("не удалось сохранить токен: {e}")))?;
+        store::write(token)?;
         remember(&CACHE, Some(token));
         Ok(())
     }
 
     pub fn delete() -> Result<()> {
         remember(&CACHE, None);
-        match Self::entry()?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(Error::Config(e.to_string())),
-        }
+        store::erase()
     }
 
     /// GitHub refused the token: read it from the store again next time, in
@@ -403,6 +390,171 @@ impl TokenStore {
     pub fn forget() {
         remember(&CACHE, None);
     }
+}
+
+/// One place a token can be kept: a credential of the OS store (or a fake in tests).
+trait Slot {
+    fn get(&self) -> keyring::Result<String>;
+    fn set(&self, token: &str) -> keyring::Result<()>;
+    fn delete(&self) -> keyring::Result<()>;
+}
+
+impl Slot for keyring::Entry {
+    fn get(&self) -> keyring::Result<String> {
+        self.get_password()
+    }
+    fn set(&self, token: &str) -> keyring::Result<()> {
+        self.set_password(token)
+    }
+    fn delete(&self) -> keyring::Result<()> {
+        self.delete_credential()
+    }
+}
+
+fn read_slot(slot: &dyn Slot) -> Stored {
+    match slot.get() {
+        Ok(t) => Stored::Token(Zeroizing::new(t)),
+        Err(keyring::Error::NoEntry) => Stored::Missing,
+        Err(_) => Stored::Unreadable,
+    }
+}
+
+fn erased(r: keyring::Result<()>) -> Result<()> {
+    match r {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(Error::Config(e.to_string())),
+    }
+}
+
+/// macOS, Windows: one credential in the system store.
+#[cfg(not(target_os = "linux"))]
+mod store {
+    use super::*;
+
+    fn entry() -> Result<keyring::Entry> {
+        keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
+            .map_err(|e| Error::Config(format!("хранилище ключей недоступно: {e}")))
+    }
+
+    pub(super) fn read() -> Stored {
+        match entry() {
+            Ok(e) => read_slot(&e),
+            Err(_) => Stored::Unreadable,
+        }
+    }
+
+    pub(super) fn write(token: &str) -> Result<()> {
+        entry()?
+            .set(token)
+            .map_err(|e| Error::Config(format!("не удалось сохранить токен: {e}")))
+    }
+
+    pub(super) fn erase() -> Result<()> {
+        erased(entry()?.delete())
+    }
+}
+
+/// Linux: the Secret Service (GNOME Keyring, KWallet) keeps the token across
+/// reboots. The kernel keyring (keyutils) keeps it only until the next one:
+/// Sandiq 0.5.5 and older kept it there, so a sign-in was lost on every
+/// reboot. The kernel keyring stays for computers without a Secret Service (a
+/// server, a container), and a token found there moves to the Secret Service.
+#[cfg(target_os = "linux")]
+mod store {
+    use super::*;
+    use keyring::{keyutils::KeyutilsCredential, secret_service::SsCredential, Entry};
+
+    fn lasting() -> keyring::Result<Entry> {
+        SsCredential::new_with_target(None, KEYRING_SERVICE, KEYRING_ACCOUNT).map(|c| Entry::new_with_credential(Box::new(c)))
+    }
+
+    // the same credential `Entry::new` made in older versions
+    fn kernel() -> keyring::Result<Entry> {
+        KeyutilsCredential::new_with_target(None, KEYRING_SERVICE, KEYRING_ACCOUNT)
+            .map(|c| Entry::new_with_credential(Box::new(c)))
+    }
+
+    fn both() -> Result<(Entry, Entry)> {
+        let unavailable = |e: keyring::Error| Error::Config(format!("хранилище ключей недоступно: {e}"));
+        Ok((lasting().map_err(unavailable)?, kernel().map_err(unavailable)?))
+    }
+
+    pub(super) fn read() -> Stored {
+        match both() {
+            Ok((l, k)) => super::read_two(&l, &k),
+            Err(_) => Stored::Unreadable,
+        }
+    }
+
+    pub(super) fn write(token: &str) -> Result<()> {
+        let (l, k) = both()?;
+        super::write_two(&l, &k, token)
+    }
+
+    pub(super) fn erase() -> Result<()> {
+        let (l, k) = both()?;
+        super::erase_two(&l, &k)
+    }
+}
+
+/// The Secret Service answered (with the token or with "none"): it is there.
+#[cfg(any(target_os = "linux", test))]
+fn service_present(r: &keyring::Result<String>) -> bool {
+    matches!(r, Ok(_) | Err(keyring::Error::NoEntry))
+}
+
+/// Reads the lasting store first, then the kernel keyring; a token found only
+/// in the kernel keyring is moved to the lasting store when there is one.
+#[cfg(any(target_os = "linux", test))]
+fn read_two(lasting: &dyn Slot, kernel: &dyn Slot) -> Stored {
+    let first = lasting.get();
+    if let Ok(t) = first {
+        return Stored::Token(Zeroizing::new(t));
+    }
+    let present = service_present(&first);
+    match read_slot(kernel) {
+        Stored::Token(t) => {
+            if present && lasting.set(&t).is_ok() {
+                let _ = kernel.delete();
+            }
+            Stored::Token(t)
+        }
+        // the Secret Service is there but locked or refused: the token may be in it
+        Stored::Missing if !present && !matches!(first, Err(keyring::Error::PlatformFailure(_))) => Stored::Unreadable,
+        other => other,
+    }
+}
+
+/// Saves into the lasting store, or into the kernel keyring when there is none
+/// (then the sign-in lasts until a reboot).
+#[cfg(any(target_os = "linux", test))]
+fn write_two(lasting: &dyn Slot, kernel: &dyn Slot, token: &str) -> Result<()> {
+    match lasting.set(token) {
+        Ok(()) => {
+            // an older copy must not come back
+            let _ = kernel.delete();
+            Ok(())
+        }
+        Err(keyring::Error::PlatformFailure(_)) => kernel.set(token).map_err(|_| {
+            Error::Config(
+                "некуда сохранить токен: нет связки ключей (GNOME Keyring, KWallet) и ключей ядра. \
+                 Запустите связку ключей или передайте токен в переменной SANDIQ_GITHUB_TOKEN"
+                    .into(),
+            )
+        }),
+        Err(e) => Err(Error::Config(format!("не удалось сохранить токен: {e}"))),
+    }
+}
+
+/// Removes the token from both; no Secret Service is not an error.
+#[cfg(any(target_os = "linux", test))]
+fn erase_two(lasting: &dyn Slot, kernel: &dyn Slot) -> Result<()> {
+    let first = match lasting.delete() {
+        Err(keyring::Error::PlatformFailure(_)) => Ok(()),
+        r => erased(r),
+    };
+    let second = erased(kernel.delete());
+    first.and(second)
 }
 
 /// Credentials for git operations from the token store.
@@ -415,6 +567,104 @@ pub fn git_auth() -> crate::repo::Auth {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+
+    /// A token slot: `down` — no Secret Service, `locked` — refused to open.
+    #[derive(Default)]
+    struct Fake {
+        token: RefCell<Option<String>>,
+        down: bool,
+        locked: bool,
+    }
+
+    impl Fake {
+        fn with(token: &str) -> Fake {
+            Fake { token: RefCell::new(Some(token.into())), ..Fake::default() }
+        }
+        fn check(&self) -> keyring::Result<()> {
+            if self.down {
+                Err(keyring::Error::PlatformFailure("no secret service".into()))
+            } else if self.locked {
+                Err(keyring::Error::NoStorageAccess("locked".into()))
+            } else {
+                Ok(())
+            }
+        }
+        fn value(&self) -> Option<String> {
+            self.token.borrow().clone()
+        }
+    }
+
+    impl Slot for Fake {
+        fn get(&self) -> keyring::Result<String> {
+            self.check()?;
+            self.value().ok_or(keyring::Error::NoEntry)
+        }
+        fn set(&self, token: &str) -> keyring::Result<()> {
+            self.check()?;
+            *self.token.borrow_mut() = Some(token.into());
+            Ok(())
+        }
+        fn delete(&self) -> keyring::Result<()> {
+            self.check()?;
+            self.token.borrow_mut().take().map(|_| ()).ok_or(keyring::Error::NoEntry)
+        }
+    }
+
+    fn token(s: Stored) -> Option<String> {
+        match s {
+            Stored::Token(t) => Some(t.to_string()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_token_in_the_kernel_keyring_moves_to_the_secret_service() {
+        let (lasting, kernel) = (Fake::default(), Fake::with("gho_old"));
+        assert_eq!(token(read_two(&lasting, &kernel)).as_deref(), Some("gho_old"));
+        assert_eq!(lasting.value().as_deref(), Some("gho_old"));
+        assert_eq!(kernel.value(), None);
+        // and is read from there next time
+        assert_eq!(token(read_two(&lasting, &kernel)).as_deref(), Some("gho_old"));
+    }
+
+    #[test]
+    fn a_sign_in_goes_to_the_secret_service_and_drops_the_old_copy() {
+        let (lasting, kernel) = (Fake::default(), Fake::with("gho_old"));
+        write_two(&lasting, &kernel, "gho_new").unwrap();
+        assert_eq!(lasting.value().as_deref(), Some("gho_new"));
+        assert_eq!(kernel.value(), None);
+        erase_two(&lasting, &kernel).unwrap();
+        assert_eq!(lasting.value(), None);
+        assert!(matches!(read_two(&lasting, &kernel), Stored::Missing));
+    }
+
+    #[test]
+    fn without_a_secret_service_the_kernel_keyring_keeps_the_token() {
+        let lasting = Fake { down: true, ..Fake::default() };
+        let kernel = Fake::default();
+        assert!(matches!(read_two(&lasting, &kernel), Stored::Missing));
+        write_two(&lasting, &kernel, "gho_srv").unwrap();
+        assert_eq!(kernel.value().as_deref(), Some("gho_srv"));
+        assert_eq!(token(read_two(&lasting, &kernel)).as_deref(), Some("gho_srv"));
+        erase_two(&lasting, &kernel).unwrap();
+        assert_eq!(kernel.value(), None);
+    }
+
+    #[test]
+    fn a_locked_secret_service_is_not_taken_for_no_token() {
+        let lasting = Fake { locked: true, ..Fake::default() };
+        let kernel = Fake::default();
+        // the token may be inside: not "signed out"
+        assert!(matches!(read_two(&lasting, &kernel), Stored::Unreadable));
+        // and a sign-in is not quietly kept only until the next reboot
+        assert!(write_two(&lasting, &kernel, "gho_x").is_err());
+        assert_eq!(kernel.value(), None);
+        // an old copy in the kernel keyring still works, but stays where it is
+        let kernel = Fake::with("gho_old");
+        assert_eq!(token(read_two(&lasting, &kernel)).as_deref(), Some("gho_old"));
+        assert_eq!(kernel.value().as_deref(), Some("gho_old"));
+    }
 
     #[test]
     fn token_is_read_from_the_store_once() {

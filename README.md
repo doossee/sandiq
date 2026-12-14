@@ -189,7 +189,10 @@ cargo build --release -p sandiq-bridge --bin sandiq-native-host
      Fine-grained tokens → Generate. Repository access: *Only select repositories* → `vault`.
      Permissions → Repository → *Contents: Read and write*. В Sandiq: «Другие способы входа →
      Токен доступа», или `sandiq login --token`.
-3. Токен хранится в Связке ключей macOS. Sandiq ходит только на `github.com` и `api.github.com`
+3. Токен хранится в системном хранилище паролей: в Связке ключей на macOS, в диспетчере учётных
+   данных на Windows, в GNOME Keyring или KWallet (Secret Service) на Linux. Где их нет (сервер,
+   контейнер) — в ключах ядра Linux, до перезагрузки; для CI — переменная `SANDIQ_GITHUB_TOKEN`.
+   Sandiq ходит только на `github.com` и `api.github.com`
    (плюс проверка обновлений раз в сутки: `github.com`, файлы релизов — `*.githubusercontent.com`).
 
 Своя сборка со своим общим приложением: `SANDIQ_GITHUB_APP_CLIENT_ID` и
