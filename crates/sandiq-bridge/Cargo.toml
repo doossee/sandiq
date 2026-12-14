@@ -20,6 +20,19 @@ sandiq-core = { path = "../sandiq-core" }
 x25519-dalek = { version = "3.0.0", features = ["static_secrets", "zeroize"] }
 zeroize = "1.9.2"
 
+[target.'cfg(windows)'.dependencies]
+# the named pipe to the app and its checks (win.rs), the browsers' registry keys (install.rs)
+windows-sys = { version = "0.59.0", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 base64 = "0.23.1"
 serde_json = "1.0.154"

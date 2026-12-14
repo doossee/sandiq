@@ -6,7 +6,7 @@
 (протокол — [`docs/browser-protocol.md`](../docs/browser-protocol.md)).
 
 ```
-расширение ──Native Messaging──▶ sandiq-native-host ──Unix-сокет──▶ приложение Sandiq
+расширение ──Native Messaging──▶ sandiq-native-host ──Unix-сокет (Windows: named pipe)──▶ приложение Sandiq
 ```
 
 ID расширения постоянный: **`bhlpibdigffbkniamnjlcohffbebnhfo`** (задаётся открытым
@@ -59,13 +59,21 @@ extension/install-host.sh "$PWD/target/debug/sandiq-native-host"
 | Linux | Chromium | `~/.config/chromium/NativeMessagingHosts` |
 | Linux | Edge     | `~/.config/microsoft-edge/NativeMessagingHosts` |
 
-Параметры: `--all` — во все папки из таблицы, даже если браузера нет;
+**Windows:** браузеры ищут хост не в папках, а в реестре. «Настройки → Браузеры →
+Зарегистрировать в браузерах» в приложении (или `sandiq browser-host --host <путь к
+sandiq-native-host.exe>`) пишет манифест в `%LOCALAPPDATA%\Sandiq\NativeMessagingHosts` и
+ключ `HKCU\Software\<браузер>\NativeMessagingHosts\app.sandiq.host` с путём к нему — для
+Chrome, Edge, Chromium и Brave, которые есть на компьютере. `install-host.sh` на Windows не
+нужен.
+
+Параметры скрипта: `--all` — во все папки из таблицы, даже если браузера нет;
 `--dir ПАПКА` — только в указанную (например, `<профиль>/NativeMessagingHosts` для
 браузера, запущенного с `--user-data-dir`); `--uninstall` — удалить манифесты.
 В манифесте `allowed_origins` — только расширения Sandiq: это и его копии из магазинов
 (`EXTENSION_IDS` в `crates/sandiq-bridge/src/install.rs`). После установки перезапустите браузер.
 
 `sandiq-native-host` находит приложение через сокет `<папка Sandiq>/browser.sock`
+(на Windows — через канал `\\.\pipe\sandiq-<16 знаков>`, имя выводится из папки Sandiq)
 (папка Sandiq: `$SANDIQ_HOME`, иначе `~/Library/Application Support/Sandiq` на macOS и
 `~/.local/share/Sandiq` на Linux). Если приложение не запущено, расширение пишет
 «Sandiq не запущен».
@@ -135,7 +143,7 @@ extension/install-host.sh "$PWD/target/debug/sandiq-native-host"
 * не ходит в сеть, не собирает статистику;
 * пока не умеет: генератор паролей, поля внутри shadow DOM веб-компонентов,
   запоминать логин между шагами двухшагового входа (сохранится пароль без логина или
-  с пустым логином), Windows (у `sandiq-native-host` нет транспорта), Firefox и Safari.
+  с пустым логином), Firefox и Safari.
 
 Разрешения: `nativeMessaging` — связь с приложением; `storage` — ключи;
 `http://*/*`, `https://*/*` — скрипт в страницах и адрес вкладки (`top_url`).

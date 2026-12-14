@@ -123,7 +123,6 @@ jobs:
           npm run check
 
       - name: Browser host and the sandiq command (bundled with the app)
-        if: runner.os != 'Windows'
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
@@ -136,8 +135,7 @@ jobs:
           # this build may update itself from the project's releases (docs/updates.md)
           SANDIQ_RELEASE_BUILD: "1"
         run: |
-          extra=()
-          if [ "$RUNNER_OS" != "Windows" ]; then extra+=(--config src-tauri/tauri.bundle.conf.json); fi
+          extra=(--config src-tauri/tauri.bundle.conf.json)
           if [ -n "${{ matrix.bundles }}" ]; then extra+=(--bundles "${{ matrix.bundles }}"); fi
           npx tauri build --ci --target "${{ matrix.target }}" "${extra[@]}" -- --locked
 

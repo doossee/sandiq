@@ -26,7 +26,9 @@ pub fn is_sandiq_origin(origin: &str) -> bool {
         .is_some_and(|id| EXTENSION_IDS.contains(&id))
 }
 
-/// Directories where Chromium-based browsers look for host manifests.
+/// Directories where Chromium-based browsers look for host manifests (macOS,
+/// Linux; Windows uses the registry, see `install`).
+#[cfg(not(windows))]
 pub fn manifest_dirs() -> Vec<PathBuf> {
     let Some(home) = dirs_home() else { return Vec::new() };
     let rel: &[&str] = if cfg!(target_os = "macos") {
@@ -47,6 +49,7 @@ pub fn manifest_dirs() -> Vec<PathBuf> {
     rel.iter().map(|r| home.join(r)).collect()
 }
 
+#[cfg(not(windows))]
 fn dirs_home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
@@ -66,8 +69,102 @@ pub fn manifest_json(host_path: &Path, extension_ids: &[&str]) -> String {
     .expect("json")
 }
 
+/// Windows: Chromium browsers find hosts through the registry, not folders:
+/// `HKCU\<key>\app.sandiq.host` holds the path of the manifest file. The
+/// browser is there when its profile folder under %LOCALAPPDATA% is.
+#[cfg(any(windows, test))]
+const WINDOWS_BROWSERS: &[(&str, &str)] = &[
+    (r"Software\Google\Chrome\NativeMessagingHosts", r"Google\Chrome\User Data"),
+    (r"Software\Microsoft\Edge\NativeMessagingHosts", r"Microsoft\Edge\User Data"),
+    (r"Software\Chromium\NativeMessagingHosts", r"Chromium\User Data"),
+    (r"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts", r"BraveSoftware\Brave-Browser\User Data"),
+];
+
+/// Windows: the one manifest file every browser's registry key points to.
+#[cfg(any(windows, test))]
+fn windows_manifest(local_app_data: &Path) -> PathBuf {
+    local_app_data.join("Sandiq").join("NativeMessagingHosts").join(format!("{HOST_NAME}.json"))
+}
+
+/// Windows registration with the registry write passed in (`set_key(key,
+/// value)` sets the key's default value): writes the manifest file, then one
+/// key per installed browser. Returns the keys set.
+#[cfg(any(windows, test))]
+fn install_windows(
+    host_path: &Path,
+    extension_ids: &[&str],
+    local_app_data: &Path,
+    set_key: &mut dyn FnMut(&str, &str) -> std::io::Result<()>,
+) -> std::io::Result<Vec<PathBuf>> {
+    let file = windows_manifest(local_app_data);
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&file, manifest_json(host_path, extension_ids))?;
+    let mut set = Vec::new();
+    for (key, profile) in WINDOWS_BROWSERS {
+        if !local_app_data.join(profile).exists() {
+            continue;
+        }
+        let key = format!(r"{key}\{HOST_NAME}");
+        set_key(&key, &file.to_string_lossy())?;
+        set.push(PathBuf::from(format!(r"HKCU\{key}")));
+    }
+    Ok(set)
+}
+
+#[cfg(windows)]
+fn local_app_data() -> std::io::Result<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| std::io::Error::other("нет переменной LOCALAPPDATA"))
+}
+
+/// HKCU\`key` = `value` (the default value, a string).
+#[cfg(windows)]
+fn set_registry_default(key: &str, value: &str) -> std::io::Result<()> {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    };
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (wkey, wvalue) = (wide(key), wide(value));
+    let mut h = std::ptr::null_mut();
+    let rc = unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            wkey.as_ptr(),
+            0,
+            std::ptr::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_WRITE,
+            std::ptr::null(),
+            &mut h,
+            std::ptr::null_mut(),
+        )
+    };
+    if rc != 0 {
+        return Err(std::io::Error::from_raw_os_error(rc as i32));
+    }
+    let bytes = (wvalue.len() * 2) as u32;
+    let rc = unsafe { RegSetValueExW(h, std::ptr::null(), 0, REG_SZ, wvalue.as_ptr().cast(), bytes) };
+    unsafe { RegCloseKey(h) };
+    if rc != 0 {
+        return Err(std::io::Error::from_raw_os_error(rc as i32));
+    }
+    Ok(())
+}
+
+/// Registers the host with every installed browser. Returns what was
+/// written: manifest files (macOS, Linux) or registry keys (Windows).
+#[cfg(windows)]
+pub fn install(host_path: &Path, extension_ids: &[&str]) -> std::io::Result<Vec<PathBuf>> {
+    install_windows(host_path, extension_ids, &local_app_data()?, &mut set_registry_default)
+}
+
 /// Writes the manifest into every browser directory whose browser is installed
 /// (its parent folder exists). Returns the written files.
+#[cfg(not(windows))]
 pub fn install(host_path: &Path, extension_ids: &[&str]) -> std::io::Result<Vec<PathBuf>> {
     let json = manifest_json(host_path, extension_ids);
     let mut written = Vec::new();
@@ -91,8 +188,11 @@ pub fn install(host_path: &Path, extension_ids: &[&str]) -> std::io::Result<Vec<
 pub fn refresh(host_path: &Path, extension_ids: &[&str]) -> std::io::Result<Vec<PathBuf>> {
     let json = manifest_json(host_path, extension_ids);
     let mut written = Vec::new();
-    for dir in manifest_dirs() {
-        let file = dir.join(format!("{HOST_NAME}.json"));
+    #[cfg(windows)]
+    let files = vec![windows_manifest(&local_app_data()?)];
+    #[cfg(not(windows))]
+    let files: Vec<PathBuf> = manifest_dirs().into_iter().map(|dir| dir.join(format!("{HOST_NAME}.json"))).collect();
+    for file in files {
         let Ok(current) = std::fs::read_to_string(&file) else { continue };
         if current == json || !registers(&current, host_path) {
             continue;
@@ -157,6 +257,38 @@ mod tests {
         let line = script.lines().find(|l| l.starts_with("EXTENSION_IDS=(")).expect("EXTENSION_IDS in install-host.sh");
         let ids: Vec<&str> = line["EXTENSION_IDS=(".len()..].trim_end_matches(')').split_whitespace().collect();
         assert_eq!(ids, EXTENSION_IDS);
+    }
+
+    #[test]
+    fn windows_registration_points_each_installed_browser_at_one_manifest() {
+        let local = tempfile::tempdir().unwrap();
+        // Edge and Brave are installed, Chrome and Chromium are not
+        std::fs::create_dir_all(local.path().join(r"Microsoft\Edge\User Data")).unwrap();
+        std::fs::create_dir_all(local.path().join(r"BraveSoftware\Brave-Browser\User Data")).unwrap();
+        let host = Path::new(r"C:\Program Files\Sandiq\sandiq-native-host.exe");
+        let mut keys = Vec::new();
+        let set = install_windows(host, EXTENSION_IDS, local.path(), &mut |k, v| {
+            keys.push((k.to_string(), v.to_string()));
+            Ok(())
+        })
+        .unwrap();
+        let file = windows_manifest(local.path());
+        assert_eq!(
+            keys.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
+            [
+                r"Software\Microsoft\Edge\NativeMessagingHosts\app.sandiq.host",
+                r"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\app.sandiq.host"
+            ]
+        );
+        assert!(keys.iter().all(|(_, v)| Path::new(v) == file));
+        assert_eq!(set.len(), 2);
+        let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(json["path"], r"C:\Program Files\Sandiq\sandiq-native-host.exe");
+        assert_eq!(json["allowed_origins"].as_array().unwrap().len(), EXTENSION_IDS.len());
+        // no browser at all: the manifest is written, no key is set
+        let empty = tempfile::tempdir().unwrap();
+        let none = install_windows(host, EXTENSION_IDS, empty.path(), &mut |_, _| panic!("no browser")).unwrap();
+        assert!(none.is_empty());
     }
 
     #[test]

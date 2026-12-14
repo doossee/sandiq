@@ -64,8 +64,7 @@ Sandiq — менеджер паролей без облака: база заш�
 • В хранилище браузера лежат только ключи подключения к приложению.
 
 Что нужно
-• Приложение Sandiq для macOS или Linux — бесплатное, с открытым кодом: https://github.com/doossee/sandiq/releases/latest
-  Windows пока не поддерживается.
+• Приложение Sandiq для macOS, Windows или Linux — бесплатное, с открытым кодом: https://github.com/doossee/sandiq/releases/latest
 • В приложении: «Настройки → Браузеры → Зарегистрировать в браузерах», затем «Подключить» в расширении.
 
 Исходный код и описание протокола: https://github.com/doossee/sandiq
@@ -143,10 +142,11 @@ Fill in logins, passwords and 2FA codes on websites from the Sandiq password man
 только на русском, поэтому названия кнопок даны по-русски с переводом.
 
 ```text
-Sandiq is a password manager app; this extension fills in logins from it. The extension does nothing on its own: it needs the Sandiq app on the same computer (macOS or Linux; Windows is not supported yet). The app's interface is in Russian; button names are quoted below with a translation.
+Sandiq is a password manager app; this extension fills in logins from it. The extension does nothing on its own: it needs the Sandiq app on the same computer (macOS, Windows or Linux). The app's interface is in Russian; button names are quoted below with a translation.
 
 1. Download the app from https://github.com/doossee/sandiq/releases/latest
    macOS: Sandiq_<version>_macos-arm64.dmg (Apple Silicon) or _macos-x64.dmg (Intel). The build is not notarized: right-click Sandiq.app → Open → Open.
+   Windows: Sandiq_<version>_windows-x64.setup.exe (not signed: SmartScreen → More info → Run anyway).
    Linux: Sandiq_<version>_linux-x64.AppImage (chmod +x, then run) or the .deb.
 2. Click "Создать новую базу" (Create a new vault), enter any master password twice, click "Создать базу" (Create vault). GitHub sync is optional; leave the repository field empty.
 3. Click "Новая запись" (New entry, the + button) and fill in: title "Test", "Логин" (Username) tomsmith, "Пароль" (Password) SuperSecretPassword!, "Сайты" (Websites) https://the-internet.herokuapp.com — then save.

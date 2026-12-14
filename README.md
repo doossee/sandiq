@@ -67,8 +67,8 @@ xattr -dr com.apple.quarantine /Applications/Sandiq.app
 Touch ID в неподписанной сборке работает в упрощённом режиме (см. «Сборка из исходников на Mac»).
 
 **Windows** — сборки тоже без подписи: SmartScreen попросит «Подробнее → Выполнить в любом случае».
-Расширение браузера на Windows пока не подключается к приложению (нужен named pipe, см. «Дальше»);
-база, синхронизация и CLI работают. Сочетания показаны как на клавиатуре Windows: Alt+Space —
+Расширение браузера работает и на Windows (с 0.5.8): «Настройки → Браузеры → Зарегистрировать
+в браузерах» записывает Sandiq в реестр для Chrome, Edge, Chromium и Brave. Сочетания показаны как на клавиатуре Windows: Alt+Space —
 поиск, Shift+Alt+Space — ввод; если Alt+Space занят другой программой (часто PowerToys Run),
 Sandiq об этом скажет. Windows и Linux проверяются в CI сборкой и тестами (тесты — на x64,
 ARM64 только собирается); на настоящих машинах приложение не запускалось.
@@ -569,7 +569,7 @@ scripts/install.sh    установка команды sandiq одной стр
 
 ## Дальше
 
-Firefox, Windows (у Native Messaging на Windows нужен named pipe вместо Unix-сокета),
+Firefox, Windows Hello вместо мастер-пароля на Windows,
 мобильного приложения в v1 нет — на телефоне базу открывают KeePassDX / KeePassium.
 
 ## Лицензия

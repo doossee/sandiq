@@ -375,6 +375,10 @@ pub fn run() {
                     if let Err(e) = sandiq_bridge::serve_unix(bridge.clone(), &sandiq_bridge::socket_path(&paths.home)) {
                         sandiq_core::config::log_event(&paths, &format!("bridge socket error: {}", e.kind()));
                     }
+                    #[cfg(windows)]
+                    if let Err(e) = sandiq_bridge::serve_pipe(bridge.clone(), &sandiq_bridge::pipe_name(&paths.home)) {
+                        sandiq_core::config::log_event(&paths, &format!("bridge pipe error: {}", e.kind()));
+                    }
                     app.manage(bridge);
                 }
                 _ => sandiq_core::config::log_event(&paths, "bridge init failed"),

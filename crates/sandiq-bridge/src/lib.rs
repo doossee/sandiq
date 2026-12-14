@@ -4,6 +4,8 @@
 pub mod crypto;
 pub mod frame;
 pub mod install;
+#[cfg(windows)]
+pub mod win;
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -20,6 +22,7 @@ use sandiq_core::{
     model::{self, EntryData},
     totp, urlmatch, Vault,
 };
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 pub use crypto::AppKeys;
@@ -31,7 +34,7 @@ const PAIR_TTL: Duration = Duration::from_secs(180);
 /// Pairings started but not finished, at most (a local process could spam).
 const MAX_PENDING_PAIRS: usize = 8;
 /// Simultaneous socket connections (one per browser profile is normal).
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const MAX_CONNECTIONS: usize = 16;
 
 #[derive(Debug, thiserror::Error)]
@@ -182,6 +185,21 @@ pub fn bridge_dir(vault_home: &Path) -> PathBuf {
 
 pub fn socket_path(vault_home: &Path) -> PathBuf {
     vault_home.join("browser.sock")
+}
+
+/// Windows: the app's named pipe for the Sandiq folder `vault_home` (one per
+/// folder, as the socket elsewhere). The name is not a secret: the pipe lets
+/// only this user in, and both ends check each other's user.
+pub fn pipe_name(vault_home: &Path) -> String {
+    let digest = Sha256::digest(vault_home.to_string_lossy().to_lowercase().as_bytes());
+    let hex: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    format!(r"\\.\pipe\sandiq-{hex}")
+}
+
+/// Serves the bridge on a named pipe (Windows) in background threads.
+#[cfg(windows)]
+pub fn serve_pipe(bridge: Arc<Bridge>, name: &str) -> std::io::Result<std::thread::JoinHandle<()>> {
+    win::serve_pipe(bridge, name, MAX_CONNECTIONS)
 }
 
 impl Bridge {
@@ -697,4 +715,20 @@ fn peer_uid(fd: i32) -> Option<u32> {
     let mut gid = 0u32;
     let rc = unsafe { getpeereid(fd, &mut uid, &mut gid) };
     (rc == 0).then_some(uid)
+}
+
+#[cfg(test)]
+mod pipe_name_tests {
+    use super::pipe_name;
+    use std::path::Path;
+
+    #[test]
+    fn one_pipe_per_sandiq_folder() {
+        let a = pipe_name(Path::new(r"C:\Users\anna\AppData\Roaming\Sandiq"));
+        assert!(a.starts_with(r"\\.\pipe\sandiq-"), "{a}");
+        assert_eq!(a.len(), r"\\.\pipe\sandiq-".len() + 16);
+        // Windows paths ignore case
+        assert_eq!(a, pipe_name(Path::new(r"c:\users\ANNA\AppData\Roaming\Sandiq")));
+        assert_ne!(a, pipe_name(Path::new(r"C:\Users\boris\AppData\Roaming\Sandiq")));
+    }
 }

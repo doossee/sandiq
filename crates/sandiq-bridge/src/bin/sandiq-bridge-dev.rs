@@ -95,11 +95,18 @@ fn main() {
         vault: Mutex::new(if locked { None } else { Some(vault) }),
     });
     let bridge = Arc::new(Bridge::new(&sandiq_bridge::bridge_dir(&paths.home), backend).expect("bridge"));
-    let socket = sandiq_bridge::socket_path(&paths.home);
     #[cfg(unix)]
     {
+        let socket = sandiq_bridge::socket_path(&paths.home);
         let handle = sandiq_bridge::serve_unix(bridge, &socket).expect("serve");
         println!("READY {}", socket.display());
+        let _ = handle.join();
+    }
+    #[cfg(windows)]
+    {
+        let pipe = sandiq_bridge::pipe_name(&paths.home);
+        let handle = sandiq_bridge::serve_pipe(bridge, &pipe).expect("serve");
+        println!("READY {pipe}");
         let _ = handle.join();
     }
 }
