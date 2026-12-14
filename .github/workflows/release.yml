@@ -113,7 +113,8 @@ jobs:
       - name: Tests
         if: matrix.test
         shell: bash
-        run: cargo test --workspace --locked
+        # every failing test in one run, not just the first crate's
+        run: cargo test --workspace --locked --no-fail-fast
 
       - name: Frontend
         working-directory: app

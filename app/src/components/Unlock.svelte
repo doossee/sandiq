@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { api, errorText, type AppInfo } from "../lib/api";
   import { plural } from "../lib/format";
+  import { keys } from "../lib/platform";
   import { openVaultMenu, vaultTile, vaultLetter } from "../lib/vaults";
   import Icon from "./Icon.svelte";
   import AddVault from "./AddVault.svelte";
@@ -38,8 +39,8 @@
 
   // what happens after the unlock, when it was asked for from outside
   const next = $derived.by(() => {
-    if (source === "quick") return "Окно поиска (⌥Space) откроется само";
-    if (source === "type") return "Окно ввода (⇧⌥Space) откроется само";
+    if (source === "quick") return `Окно поиска (${keys("⌥Space")}) откроется само`;
+    if (source === "type") return `Окно ввода (${keys("⇧⌥Space")}) откроется само`;
     if (source === "browser") return "Браузер ждёт — расширение продолжит само";
     return null;
   });

@@ -5,6 +5,7 @@
   import { draft, noteDraftLost, takeDraftLost } from "./lib/draft";
   import { updatedTo } from "./lib/update.svelte";
   import { takeNoteAfterReload } from "./lib/vaults";
+  import { shortcutsTaken } from "./lib/platform";
   import Welcome from "./components/Welcome.svelte";
   import Unlock from "./components/Unlock.svelte";
   import Main from "./components/Main.svelte";
@@ -26,6 +27,19 @@
 
   let versionNoted = false;
 
+  // once per run of the app (the page reloads on every lock)
+  function noteTakenShortcuts(i: AppInfo) {
+    const text = shortcutsTaken(i.shortcuts);
+    if (!text) return;
+    try {
+      if (sessionStorage.getItem("sandiq.keysTakenNoted")) return;
+      sessionStorage.setItem("sandiq.keysTakenNoted", "1");
+    } catch {
+      // no storage: say it every time rather than never
+    }
+    toast(text, "error", 12000);
+  }
+
   async function refresh() {
     try {
       info = await api.info();
@@ -34,6 +48,7 @@
         versionNoted = true;
         const v = updatedTo(info.version);
         if (v) toast(`Sandiq обновлён до версии ${v}`, "info", 6000);
+        noteTakenShortcuts(info);
       }
       if (info.unlocked) unlockSource = null;
       // an edit the lock cut short is gone: say so instead of failing silently

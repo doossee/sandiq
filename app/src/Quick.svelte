@@ -2,6 +2,7 @@
   import { onMount, tick } from "svelte";
   import { api, on, errorText, type EntrySummary, type TypeTarget, type TypeWhat } from "./lib/api";
   import { highlight, layoutFix, splitUrl } from "./lib/format";
+  import { keys } from "./lib/platform";
   import Icon from "./components/Icon.svelte";
   import Avatar from "./components/Avatar.svelte";
 
@@ -177,7 +178,7 @@
       if (mode === "type") {
         target = await api.typeTarget().catch(() => ({ supported: false, permitted: false, app: null, site: null, suggestions: [] }));
         if (!target.supported) typeNote = "На этой системе ввод в другие приложения пока не работает — ↵ скопирует пароль";
-        else if (!target.app) typeNote = "Не знаю, куда вводить: поставьте курсор в поле входа другого приложения и нажмите ⇧⌥Space. Сейчас ↵ скопирует пароль";
+        else if (!target.app) typeNote = `Не знаю, куда вводить: поставьте курсор в поле входа другого приложения и нажмите ${keys("⇧⌥Space")}. Сейчас ↵ скопирует пароль`;
       }
       load();
     });
@@ -291,7 +292,7 @@
       <div class="q-empty" role="status">
         <p class="q-empty-title">Ничего не найдено по «{query.trim()}»</p>
         <p class="caption secondary">Ищу в названиях, логинах, сайтах и метках. Удалённые записи здесь не показываются.</p>
-        <button class="btn btn-pill" onclick={() => api.openInMain(query.trim())}>Открыть в Sandiq <span class="kbd">⌘O</span></button>
+        <button class="btn btn-pill" onclick={() => api.openInMain(query.trim())}>Открыть в Sandiq <span class="kbd">{keys("⌘O")}</span></button>
       </div>
     {:else}
       <div class="q-empty"><p class="secondary">Начните вводить название, сайт или логин.</p></div>
@@ -308,10 +309,10 @@
       <span class="q-msg" class:bad={message.kind === "error"} title={message.text}><Icon name="alert" />{message.kind === "error" ? (typing ? message.text.charAt(0).toUpperCase() + message.text.slice(1) : "Не скопировано: " + message.text) : message.text}</span>
     {:else if selected}
       {#each keysFor(selected) as k (k[0])}
-        <button class="q-act" tabindex="-1" onclick={() => (act(k[2]), input?.focus())}>{k[1]} <span class="kbd">{k[0]}</span></button>
+        <button class="q-act" tabindex="-1" onclick={() => (act(k[2]), input?.focus())}>{k[1]} <span class="kbd">{keys(k[0])}</span></button>
       {/each}
       <!-- last in the markup (a screen reader hears the copy keys first), first on screen -->
-      <button class="q-act q-open" tabindex="-1" onclick={() => api.openInMain(query.trim())}>Открыть в Sandiq <span class="kbd">⌘O</span></button>
+      <button class="q-act q-open" tabindex="-1" onclick={() => api.openInMain(query.trim())}>Открыть в Sandiq <span class="kbd">{keys("⌘O")}</span></button>
     {:else if typing}
       <span class="secondary">Выбранное Sandiq введёт в {target?.app}, как с клавиатуры</span>
     {:else}

@@ -6,6 +6,7 @@ mod cli;
 mod commands;
 pub mod core;
 mod menubar;
+mod system;
 mod update;
 
 use std::{
@@ -24,6 +25,16 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 use sandiq_core::{config::Paths, Vault};
 
 use crate::core::{Core, SyncSignal};
+
+/// Which global shortcuts this run of the app got. Another program may hold
+/// one already (on Windows Alt+Space is PowerToys Run's): the app says so
+/// instead of the key silently doing nothing.
+#[derive(Default)]
+pub struct Shortcuts {
+    pub quick: bool,
+    /// None: typing into other apps is not supported here
+    pub typing: Option<bool>,
+}
 
 const QUICK_SHORTCUT: Shortcut = Shortcut {
     mods: Modifiers::ALT,
@@ -317,12 +328,21 @@ pub fn run() {
             let c = core.clone();
             std::thread::spawn(move || c.run_sync_scheduler(rx));
 
-            // auto-lock and clipboard clearing
+            // auto-lock and clipboard clearing; on Windows also the screen lock
+            // (Win+L), which has no notification without a window of our own
             let c = core.clone();
-            std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_secs(1));
-                c.clear_clipboard_if_ours(false);
-                c.autolock_tick();
+            std::thread::spawn(move || {
+                let mut was_locked = false;
+                loop {
+                    std::thread::sleep(Duration::from_secs(1));
+                    c.clear_clipboard_if_ours(false);
+                    c.autolock_tick();
+                    let locked = system::screen_locked();
+                    if locked && !was_locked {
+                        c.screen_locked();
+                    }
+                    was_locked = locked;
+                }
             });
 
             // lock on sleep / screen lock, sync after wake (macOS)
@@ -365,16 +385,21 @@ pub fn run() {
             // elsewhere it would add a menu row inside the window)
             #[cfg(target_os = "macos")]
             app.set_menu(menubar::build(&handle)?)?;
-            if let Err(e) = app.global_shortcut().register(QUICK_SHORTCUT) {
-                sandiq_core::config::log_event(&paths, &format!("shortcut not registered: {e}"));
+            let mut shortcuts = Shortcuts::default();
+            match app.global_shortcut().register(QUICK_SHORTCUT) {
+                Ok(()) => shortcuts.quick = true,
+                Err(e) => sandiq_core::config::log_event(&paths, &format!("shortcut not registered: {e}")),
             }
             app.manage(autotype::TypeState::default());
             app.manage(Resume::default());
             if sandiq_autotype::supported() {
-                if let Err(e) = app.global_shortcut().register(autotype::shortcut()) {
+                let got = app.global_shortcut().register(autotype::shortcut());
+                if let Err(e) = &got {
                     sandiq_core::config::log_event(&paths, &format!("typing shortcut not registered: {e}"));
                 }
+                shortcuts.typing = Some(got.is_ok());
             }
+            app.manage(shortcuts);
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Regular);
             Ok(())

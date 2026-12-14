@@ -3,6 +3,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, on, errorText, type AppInfo, type EntrySummary, type Status } from "../lib/api";
   import { plural, highlight, layoutFix, dateDayMonth, parseUtc, breakable, purgeText, purgeShort } from "../lib/format";
+  import { keys } from "../lib/platform";
   import Icon from "./Icon.svelte";
   import Avatar from "./Avatar.svelte";
   import EntryView from "./EntryView.svelte";
@@ -841,7 +842,7 @@
         </button>
       {/if}
       <h1 class="l-title" data-tauri-drag-region>{searching ? (inBin ? "Поиск в удалённых" : "Поиск") : categoryName}</h1>
-      <button class="btn btn-icon" onclick={() => openView("new")} aria-label="Новая запись" data-tip="Новая запись — ⌘N" data-tip-pos="left">
+      <button class="btn btn-icon" onclick={() => openView("new")} aria-label="Новая запись" data-tip={"Новая запись — " + keys("⌘N")} data-tip-pos="left">
         <Icon name="plus" />
       </button>
     </header>
@@ -862,7 +863,7 @@
         {#if query}
           <button class="clear" onclick={() => ((query = ""), searchInput?.focus())} aria-label="Очистить поиск"><Icon name="close" /></button>
         {:else}
-          <span class="kbd" aria-hidden="true">⌘F</span>
+          <span class="kbd" aria-hidden="true">{keys("⌘F")}</span>
         {/if}
       </label>
     </div>
@@ -955,7 +956,7 @@
         <span class="grow" data-tauri-drag-region></span>
         <div class="capsule">
           <button class="btn btn-plain" onclick={() => editor?.cancel()} data-tip="Отмена — Esc">Отмена</button>
-          <button class="btn btn-primary" onclick={() => editor?.submit()} aria-busy={editBusy} data-tip="Сохранить — ⌘S" data-tip-pos="left">
+          <button class="btn btn-primary" onclick={() => editor?.submit()} aria-busy={editBusy} data-tip={"Сохранить — " + keys("⌘S")} data-tip-pos="left">
             {#if editBusy}<Icon name="spinner" cls="spin" />Сохраняю…{:else}Сохранить{/if}
           </button>
         </div>
@@ -963,7 +964,7 @@
         <span class="grow" data-tauri-drag-region></span>
         {#if current && !current.in_trash}
           <div class="capsule">
-            <button class="btn btn-plain" onclick={() => openView("edit")} data-tip="Изменить — ⌘E"><Icon name="edit" />Изменить</button>
+            <button class="btn btn-plain" onclick={() => openView("edit")} data-tip={"Изменить — " + keys("⌘E")}><Icon name="edit" />Изменить</button>
           </div>
         {/if}
       {/if}
@@ -1054,7 +1055,7 @@
             <button class="btn btn-primary btn-lg btn-pill" onclick={() => openView("new")}><Icon name="plus" />Новая запись</button>
             <button class="btn btn-lg btn-pill" onclick={() => openSettings("import")}><Icon name="import" />Перенести из другой программы…</button>
           </div>
-          <p class="caption secondary">Потом любую запись можно найти из любого приложения: <span class="kbd">⌥Space</span></p>
+          <p class="caption secondary">Потом любую запись можно найти из любого приложения: <span class="kbd">{keys("⌥Space")}</span></p>
         </div>
       {:else if current}
         <EntryView
@@ -1077,9 +1078,9 @@
         <div class="d-empty">
           <Icon name="key" cls="d-empty-ico" />
           <p class="secondary">{searching ? "Здесь откроется запись, которую вы найдёте." : "Выберите запись в списке."}</p>
-          <p class="caption secondary">Быстрый поиск из любого приложения: <span class="kbd">⌥Space</span></p>
+          <p class="caption secondary">Быстрый поиск из любого приложения: <span class="kbd">{keys("⌥Space")}</span></p>
           {#if info.can_type}
-            <p class="caption secondary">Ввести логин и пароль в другое приложение: <span class="kbd">⇧⌥Space</span></p>
+            <p class="caption secondary">Ввести логин и пароль в другое приложение: <span class="kbd">{keys("⇧⌥Space")}</span></p>
           {/if}
         </div>
       {/if}
@@ -1098,7 +1099,7 @@
         >
           <Icon name={toast.icon} />
           <span>{toast.text}</span>
-          {#if toast.undo}<button class="btn btn-plain" onclick={undo}>Вернуть <span class="kbd">⌘Z</span></button>{/if}
+          {#if toast.undo}<button class="btn btn-plain" onclick={undo}>Вернуть <span class="kbd">{keys("⌘Z")}</span></button>{/if}
           <button class="btn btn-icon btn-pill" onclick={() => (toast = null)} aria-label="Закрыть сообщение"><Icon name="close" /></button>
         </div>
       {:else if clip}

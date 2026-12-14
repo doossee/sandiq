@@ -3,6 +3,7 @@
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { api, errorText, on, type EntryData, type EntrySummary, type EnvServers, type HistoryItem, type PushResult } from "../lib/api";
   import { breakable, dateLong, dateTime, parseUtc, plural, purgeText, sizeText, splitUrl, esc } from "../lib/format";
+  import { keys } from "../lib/platform";
   import Icon from "./Icon.svelte";
   import Avatar from "./Avatar.svelte";
   import Dialog from "./Dialog.svelte";
@@ -389,8 +390,8 @@
     {#if !entry.in_trash && entry.has_password}
       <p class="keys caption secondary" aria-hidden="true">
         <span><span class="kbd">↵</span> пароль</span>
-        {#if data.username}<span><span class="kbd">⌘↵</span> логин</span>{/if}
-        {#if entry.has_otp}<span><span class="kbd">⌘T</span> код 2FA</span>{/if}
+        {#if data.username}<span><span class="kbd">{keys("⌘↵")}</span> логин</span>{/if}
+        {#if entry.has_otp}<span><span class="kbd">{keys("⌘T")}</span> код 2FA</span>{/if}
       </p>
     {/if}
 
@@ -511,7 +512,7 @@
 
     {#if !entry.in_trash}
       <p class="danger-row">
-        <button class="btn btn-plain btn-danger" onclick={onMoveToBin}><Icon name="trash" />Удалить запись <span class="kbd">⌘⌫</span></button>
+        <button class="btn btn-plain btn-danger" onclick={onMoveToBin}><Icon name="trash" />Удалить запись <span class="kbd">{keys("⌘⌫")}</span></button>
       </p>
     {/if}
   </article>

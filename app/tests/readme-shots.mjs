@@ -25,6 +25,8 @@ const server = createServer((req, res) => {
   res.end(readFileSync(path));
 }).listen(0);
 const base = `http://127.0.0.1:${server.address().port}`;
+// the README shows the Mac app: ⌘ and ⌥ on keys, the Mac's settings (lib/platform.ts)
+const MAC_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko)";
 const browser = await chromium.launch();
 const errors = [];
 // the sidebar's bottom row opens the app menu (settings, generator, lock…)
@@ -34,7 +36,7 @@ async function openAppMenu(page, item) {
 }
 
 async function shot(name, url, { scheme = "light", size = [980, 640], act } = {}) {
-  const page = await browser.newPage({ viewport: { width: size[0], height: size[1] }, colorScheme: scheme, deviceScaleFactor: 2 });
+  const page = await browser.newPage({ viewport: { width: size[0], height: size[1] }, colorScheme: scheme, deviceScaleFactor: 2, userAgent: process.env.UA || MAC_UA });
   page.on("pageerror", (e) => errors.push(`${name}: ${e.message}`));
   await page.addInitScript(mock);
   // the mock opens with a weekly-backup reminder; README pictures show the calm state

@@ -94,6 +94,13 @@ fn default_branch() -> String {
     "main".into()
 }
 
+/// A repository on this computer or a network share, not a web address:
+/// `/srv/vault.git`, `file:///…`, and on Windows `C:\vault.git` or
+/// `\\server\share\vault.git`.
+pub fn is_local_path(s: &str) -> bool {
+    s.starts_with('/') || s.starts_with("file://") || std::path::Path::new(s).is_absolute()
+}
+
 impl RemoteConfig {
     /// What a person may type as the repository: `owner/repo`, or the same as a
     /// `https://github.com/…` address. A local path or `file://` URL is allowed for
@@ -102,7 +109,7 @@ impl RemoteConfig {
     /// never be offered to a server that is not github.com.
     pub fn parse(input: &str) -> Result<Self> {
         let s = input.trim();
-        if s.starts_with('/') || s.starts_with("file://") {
+        if is_local_path(s) {
             return Ok(RemoteConfig {
                 url: s.to_string(),
                 branch: default_branch(),
@@ -158,10 +165,10 @@ pub struct Settings {
     pub remote: Option<RemoteConfig>,
     /// Client ID of the GitHub App used for "Sign in with GitHub" (device flow).
     pub github_client_id: Option<String>,
-    /// Minutes without input before the app locks; on macOS without input
-    /// anywhere on the Mac, elsewhere without using Sandiq. 0: never.
+    /// Minutes without input before the app locks; on macOS and Windows without
+    /// input anywhere on the computer, on Linux without using Sandiq. 0: never.
     pub autolock_minutes: u64,
-    /// macOS: the vault locks when the screen locks (sleep locks it always).
+    /// macOS, Windows: the vault locks when the screen locks (sleep locks it always).
     pub lock_with_screen: bool,
     pub clipboard_seconds: u64,
     pub sync_interval_minutes: u64,
@@ -342,5 +349,9 @@ mod remote_tests {
         }
         assert!(RemoteConfig::parse("/tmp/remote.git").is_ok());
         assert!(RemoteConfig::parse("file:///tmp/remote.git").is_ok());
+        // a folder on Windows; elsewhere such a name is not a path and not a repository
+        for windows in [r"C:\Users\me\remote.git", r"\\nas\backup\vault.git", "D:/vault.git"] {
+            assert_eq!(RemoteConfig::parse(windows).is_ok(), cfg!(windows), "{windows}");
+        }
     }
 }

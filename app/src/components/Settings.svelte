@@ -4,6 +4,7 @@
   import { api, errorText, type AppInfo, type CliStatus, type Pairing, type Status, type VaultsList, type VaultSummary } from "../lib/api";
   import { toast } from "../lib/toast.svelte";
   import { dateLong, parseUtc } from "../lib/format";
+  import { isMac, isWindows, shortcutsTaken } from "../lib/platform";
   import GitHubConnect from "./GitHubConnect.svelte";
   import Import from "./Import.svelte";
   import Dialog from "./Dialog.svelte";
@@ -237,7 +238,7 @@
       touchError = errorText(err);
     }
   }
-  const isMac = /Mac/.test(navigator.userAgent);
+  const keysTaken = $derived(shortcutsTaken(info.shortcuts));
 
   async function backup() {
     if (backupBusy) return;
@@ -400,9 +401,9 @@
           </select>
           {#if saved === "al"}<span class="s-saved caption" role="status"><Icon name="check" />Сохранено</span>{/if}
         </div>
-        {#if isMac}
+        {#if isMac || isWindows}
           <div class="g-row">
-            <label class="g-label wide" for="ls">Блокировать вместе с экраном Mac</label>
+            <label class="g-label wide" for="ls">{isMac ? "Блокировать вместе с экраном Mac" : "Блокировать вместе с экраном (Win+L)"}</label>
             <input
               id="ls"
               type="checkbox"
@@ -431,9 +432,14 @@
       <p class="g-foot" id="tid-hint">
         {isMac
           ? "Бездействие — когда вы не трогаете клавиатуру и мышь Mac, в любом приложении. Сон Mac закрывает базу всегда."
-          : "После сна компьютера база закрывается."}
+          : isWindows
+            ? "Бездействие — когда вы не трогаете клавиатуру и мышь, в любом приложении. После сна компьютера база закрывается."
+            : "После сна компьютера база закрывается."}
         {#if info.touch_id_available}После перезапуска Mac и раз в 7 дней Sandiq спросит мастер-пароль, даже с Touch ID, — чтобы вы его не забыли.{:else if isMac}Touch ID на этом Mac недоступен.{/if}
       </p>
+      {#if keysTaken}
+        <p class="g-foot warn" role="note">{keysTaken}</p>
+      {/if}
       {#if touchOn && info.quick_unlock_mode === "touch-id-gate"}
         <p class="g-foot warn" role="note">
           Эта сборка не подписана Apple, поэтому ключ для Touch ID лежит в обычной связке ключей

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { api, emptyEntry, errorText, type EntryData } from "../lib/api";
+  import { keys } from "../lib/platform";
   import Generator from "./Generator.svelte";
   import Dialog from "./Dialog.svelte";
   import Icon from "./Icon.svelte";
@@ -351,7 +352,7 @@
   </div>
   <p class="g-foot">Например, кодовое слово, ПИН или ключ API. Скрытые поля показываются точками, как пароль.</p>
 
-  <p class="g-foot keys-foot"><span class="kbd">⌘S</span> сохранить · <span class="kbd">Esc</span> отменить</p>
+  <p class="g-foot keys-foot"><span class="kbd">{keys("⌘S")}</span> сохранить · <span class="kbd">Esc</span> отменить</p>
   <button type="submit" class="sr-only" tabindex="-1">Сохранить</button>
 </form>
 

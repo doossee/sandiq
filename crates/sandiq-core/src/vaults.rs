@@ -237,7 +237,7 @@ pub fn remote_vaults(url: &str) -> Result<Vec<String>> {
         let token = crate::github::TokenStore::load()
             .ok_or_else(|| Error::GitHub("войдите в GitHub, чтобы увидеть базы в репозитории".into()))?;
         crate::github::list_branches(&token, &slug)?
-    } else if url.starts_with('/') || url.starts_with("file://") {
+    } else if crate::config::is_local_path(url) {
         let repo = git2::Repository::open(url.trim_start_matches("file://")).map_err(|_| Error::RepoNotFound)?;
         let branches = repo.branches(Some(git2::BranchType::Local))?;
         branches

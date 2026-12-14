@@ -2,6 +2,7 @@
 // URL parameters:
 //   state=welcome|locked|main|quick   window=main|quick
 //   data=long|empty   status=offline|error|auth|none   backup=0   bin=1 (two entries already in the bin)
+//   keys=taken (another program holds ⌥Space and ⇧⌥Space)
 //   reason=inactivity|sleep|screen-locked|manual   touch=none|expired|ok (ok: Touch ID unlocks; default: prompt is cancelled)
 //   status=repo (repository not found)   copyfail=1 (copying fails)   backupfail=1 (backup fails)
 //   GitHub sign-in: gh=none (a build without the built-in app)   ghown=1 (own GitHub App saved)
@@ -115,7 +116,8 @@
       version: "0.5.6", check_updates: state.settings.check_updates ?? true,
       updates_unsupported: ["source", "unsigned", "package"].includes(params.get("upd")) ? params.get("upd") : null,
       initialized: state.initialized, unlocked: state.unlocked,
-      touch_id_available: touch !== "none", can_type: true, quick_unlock: touch !== "none", quick_unlock_usable: touch !== "expired" && touch !== "none",
+      touch_id_available: touch !== "none", can_type: true,
+      shortcuts: { quick: params.get("keys") !== "taken", type: params.get("keys") !== "taken" }, quick_unlock: touch !== "none", quick_unlock_usable: touch !== "expired" && touch !== "none",
       quick_unlock_mode: touch === "none" ? null : touch === "weak" ? "touch-id-gate" : "keychain-biometry",
       device_name: state.device, remote: state.remote, github_connected: state.github, github_client_id: params.get("ghown") ? "Iv23liExample" : null,
       github_app: params.get("gh") === "none" ? null : { slug: "sandiq-sync", name: "Sandiq Sync" },

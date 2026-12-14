@@ -36,6 +36,8 @@ pub fn app_info(app: tauri::AppHandle, core: Ctx) -> Value {
         "touch_id_available": sandiq_macos::biometry_available(),
         // ⇧⌥Space types a login into another app (macOS, Windows)
         "can_type": sandiq_autotype::supported(),
+        // false: another program holds the shortcut (null: none here)
+        "shortcuts": app.try_state::<crate::Shortcuts>().map(|s| json!({ "quick": s.quick, "type": s.typing })),
         "quick_unlock": core.quick_unlock_state().is_some(),
         "quick_unlock_usable": core.quick_unlock_usable(),
         // "keychain-biometry" (signed build) or "touch-id-gate" (weaker: the

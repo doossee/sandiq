@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { htmlMenu, closeMenu } from "../lib/contextmenu.svelte";
+  import { keys } from "../lib/platform";
 
   let box = $state<HTMLDivElement>();
   let pos = $state({ x: 0, y: 0 });
@@ -68,7 +69,7 @@
             <span class="cm-check" aria-hidden="true">{it.checked ? "✓" : ""}</span>
           {/if}
           <span class="cm-text">{it.text}</span>
-          {#if it.keys}<span class="cm-keys">{it.keys}</span>{/if}
+          {#if it.keys}<span class="cm-keys">{keys(it.keys)}</span>{/if}
         </button>
       {/if}
     {/each}

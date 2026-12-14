@@ -399,8 +399,8 @@ impl Core {
         true
     }
 
-    /// The Mac's screen locked: so does the vault, unless turned off in the
-    /// settings (then the auto-lock timer still runs).
+    /// The screen locked (macOS, Windows): so does the vault, unless turned off
+    /// in the settings (then the auto-lock timer still runs).
     pub fn screen_locked(&self) {
         if self.settings().lock_with_screen {
             self.lock("screen-locked");
@@ -409,7 +409,7 @@ impl Core {
 
     /// Called periodically: locks after `autolock_minutes` without activity.
     pub fn autolock_tick(&self) -> bool {
-        self.autolock_tick_with(sandiq_macos::user_idle())
+        self.autolock_tick_with(crate::system::user_idle())
     }
 
     /// `user_idle`: how long the computer has had no input (macOS), if known.

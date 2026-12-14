@@ -77,6 +77,8 @@ export interface UpdateCheck {
 export interface AppInfo {
   /** ⇧⌥Space types a login into another app (macOS, Windows) */
   can_type?: boolean;
+  /** false: another program holds ⌥Space / ⇧⌥Space (type: null where typing is not supported) */
+  shortcuts?: { quick: boolean; type: boolean | null } | null;
   /** the running version, e.g. "0.4.0" */
   version: string;
   check_updates: boolean;

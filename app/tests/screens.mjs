@@ -17,6 +17,8 @@ const server = createServer((req, res) => {
   res.end(readFileSync(path));
 }).listen(0);
 const base = `http://127.0.0.1:${server.address().port}`;
+// screens of the Mac app by default; UA=… for another system: ⌘ and ⌥ on keys, the Mac's settings (lib/platform.ts)
+const MAC_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko)";
 const browser = await chromium.launch();
 const errors = [];
 // the sidebar's bottom row opens the app menu (settings, generator, lock…)
@@ -26,7 +28,7 @@ async function openAppMenu(page, item) {
 }
 
 async function shot(name, url, { scheme = "light", size = [980, 640], act } = {}) {
-  const page = await browser.newPage({ viewport: { width: size[0], height: size[1] }, colorScheme: scheme, deviceScaleFactor: Number(process.env.DSF || 1) });
+  const page = await browser.newPage({ viewport: { width: size[0], height: size[1] }, colorScheme: scheme, deviceScaleFactor: Number(process.env.DSF || 1), userAgent: process.env.UA || MAC_UA });
   page.on("pageerror", (e) => errors.push(`${name}: ${e.message}`));
   page.on("console", (m) => m.type() === "error" && errors.push(`${name}: ${m.text()}`));
   await page.addInitScript(mock);
