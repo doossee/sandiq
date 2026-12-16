@@ -4274,7 +4274,7 @@ dependencies = [
 
 [[package]]
 name = "sandiq-app"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -4299,7 +4299,7 @@ dependencies = [
 
 [[package]]
 name = "sandiq-autotype"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "core-foundation 0.10.1",
  "core-foundation-sys",
@@ -4310,7 +4310,7 @@ dependencies = [
 
 [[package]]
 name = "sandiq-bridge"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
@@ -4329,7 +4329,7 @@ dependencies = [
 
 [[package]]
 name = "sandiq-cli"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "anyhow",
  "arboard",
@@ -4352,7 +4352,7 @@ dependencies = [
 
 [[package]]
 name = "sandiq-core"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "base32",
  "chrono",
@@ -4383,7 +4383,7 @@ dependencies = [
 
 [[package]]
 name = "sandiq-macos"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "block2",
  "objc2",
