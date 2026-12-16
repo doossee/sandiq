@@ -164,63 +164,106 @@ fn create_instance(name: &[u16], security: &OnlyMe, first: bool) -> io::Result<H
     Ok(h)
 }
 
-/// Serves the bridge on the named pipe `name` in background threads. Fails if
-/// the pipe already exists (another copy of the app, or someone else's pipe
-/// under our name).
-pub fn serve_pipe(bridge: Arc<Bridge>, name: &str, max_connections: usize) -> io::Result<std::thread::JoinHandle<()>> {
-    let wname = wide(name);
-    let security = OnlyMe::new()?;
-    // handles cross threads as numbers (a raw pointer is not Send)
-    let first = create_instance(&wname, &security, true)? as usize;
-    let open = Arc::new(AtomicUsize::new(0));
-    Ok(std::thread::spawn(move || {
-        let mut next = first;
+/// A named pipe this process serves: only this user can open it, it was made
+/// as the first instance (nobody else's pipe under the name), and every client
+/// it hands out runs as this user. Used by the app's bridge and the CLI agent.
+pub struct Listener {
+    name: Vec<u16>,
+    security: OnlyMe,
+    /// the instance waiting for the next client (a number: a raw handle is not Send)
+    next: usize,
+}
+
+impl Listener {
+    /// Fails if the pipe already exists: another copy of the program, or
+    /// someone else's pipe under our name.
+    pub fn bind(name: &str) -> io::Result<Listener> {
+        let wname = wide(name);
+        let security = OnlyMe::new()?;
+        let next = create_instance(&wname, &security, true)? as usize;
+        Ok(Listener { name: wname, security, next })
+    }
+
+    /// Waits for the next client of this user; others are turned away.
+    pub fn accept(&mut self) -> io::Result<ServerStream> {
         loop {
-            let pipe = next as HANDLE;
+            let pipe = self.next as HANDLE;
             let connected = unsafe { ConnectNamedPipe(pipe, ptr::null_mut()) } != 0
                 || io::Error::last_os_error().raw_os_error() == Some(ERROR_PIPE_CONNECTED as i32);
             // the next client waits on a fresh instance while this one is served
-            next = loop {
-                match create_instance(&wname, &security, false) {
+            self.next = loop {
+                match create_instance(&self.name, &self.security, false) {
                     Ok(h) => break h as usize,
                     Err(_) => std::thread::sleep(Duration::from_millis(200)),
                 }
             };
+            let stream = ServerStream(unsafe { File::from_raw_handle(pipe) });
             if !connected {
-                unsafe { CloseHandle(pipe) };
                 continue;
             }
             let mut client = 0u32;
-            let trusted = unsafe { GetNamedPipeClientProcessId(pipe, &mut client) } != 0 && same_user_pid(client);
-            let room = trusted && open.fetch_add(1, Ordering::SeqCst) < max_connections;
-            if !room {
-                if trusted {
-                    open.fetch_sub(1, Ordering::SeqCst);
-                }
-                unsafe {
-                    DisconnectNamedPipe(pipe);
-                    CloseHandle(pipe);
-                }
-                continue;
+            if unsafe { GetNamedPipeClientProcessId(pipe, &mut client) } != 0 && same_user_pid(client) {
+                return Ok(stream);
             }
-            let bridge = bridge.clone();
-            let open = open.clone();
-            let raw = pipe as usize;
-            std::thread::spawn(move || {
-                let mut stream = unsafe { File::from_raw_handle(raw as HANDLE) };
-                while let Ok(Some(frame)) = frame::read_frame(&mut stream) {
-                    let reply = zeroize::Zeroizing::new(bridge.handle_frame(&frame));
-                    if frame::write_frame(&mut stream, &reply).is_err() {
-                        break;
-                    }
-                }
-                unsafe {
-                    FlushFileBuffers(stream.as_raw_handle());
-                    DisconnectNamedPipe(stream.as_raw_handle());
-                }
-                open.fetch_sub(1, Ordering::SeqCst);
-            });
         }
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.next as HANDLE) };
+    }
+}
+
+/// One client's connection: flushed and disconnected when dropped.
+pub struct ServerStream(File);
+
+impl io::Read for ServerStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl io::Write for ServerStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl Drop for ServerStream {
+    fn drop(&mut self) {
+        unsafe {
+            FlushFileBuffers(self.0.as_raw_handle());
+            DisconnectNamedPipe(self.0.as_raw_handle());
+        }
+    }
+}
+
+/// Serves the bridge on the named pipe `name` in background threads.
+pub fn serve_pipe(bridge: Arc<Bridge>, name: &str, max_connections: usize) -> io::Result<std::thread::JoinHandle<()>> {
+    let mut listener = Listener::bind(name)?;
+    let open = Arc::new(AtomicUsize::new(0));
+    Ok(std::thread::spawn(move || loop {
+        let Ok(mut stream) = listener.accept() else { continue };
+        if open.fetch_add(1, Ordering::SeqCst) >= max_connections {
+            open.fetch_sub(1, Ordering::SeqCst);
+            continue;
+        }
+        let bridge = bridge.clone();
+        let open = open.clone();
+        std::thread::spawn(move || {
+            while let Ok(Some(frame)) = frame::read_frame(&mut stream) {
+                let reply = zeroize::Zeroizing::new(bridge.handle_frame(&frame));
+                if frame::write_frame(&mut stream, &reply).is_err() {
+                    break;
+                }
+            }
+            drop(stream);
+            open.fetch_sub(1, Ordering::SeqCst);
+        });
     }))
 }
 

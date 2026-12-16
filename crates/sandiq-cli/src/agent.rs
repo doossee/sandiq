@@ -9,12 +9,17 @@
 //! `autolock_minutes` without use (12 hours at most), on `sandiq lock`, when the
 //! master password is changed, or when its socket is removed.
 //!
-//! Not used with `--password-stdin` or when `SANDIQ_NO_AGENT` is set; on
-//! Windows there is no agent.
+//! Not used with `--password-stdin` or when `SANDIQ_NO_AGENT` is set.
+//!
+//! Windows: the same agent over a named pipe (sandiq_bridge::win): only this
+//! user can open it, the agent checks each client's user and the client the
+//! agent's. Windows has no way for a program to keep other programs of the
+//! same user from reading its memory, so there the agent is only as private
+//! as the user's account.
 
 use std::time::Duration;
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 use sandiq_core::{config::Paths, MasterKey};
 
 /// The agent never lives longer than this, however often it is used.
@@ -41,7 +46,7 @@ pub fn minutes_ru(d: Duration) -> String {
 #[cfg(unix)]
 pub use imp::{key, serve, start, status, stop};
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 mod none {
     use super::*;
     pub fn key(_: &Paths) -> Option<MasterKey> {
@@ -60,8 +65,195 @@ mod none {
         anyhow::bail!("на этой системе агент не поддерживается")
     }
 }
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub use none::{key, serve, start, status, stop};
+
+#[cfg(windows)]
+pub use win::{key, serve, start, status, stop};
+
+#[cfg(windows)]
+mod win {
+    use std::{
+        fs::File,
+        io::{BufRead, BufReader, Read, Write},
+        os::windows::process::CommandExt,
+        process::{Command, Stdio},
+        sync::{Arc, Mutex},
+        time::{Duration, Instant},
+    };
+
+    use anyhow::{bail, Result};
+    use sandiq_bridge::win::{connect, Listener};
+    use sandiq_core::{config::Paths, MasterKey};
+    use zeroize::Zeroizing;
+
+    use super::MAX_LIFETIME;
+
+    /// No console of its own, and not stopped by a Ctrl+C in the terminal it
+    /// was started from.
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
+    /// One agent per vault folder, like the socket in the folder elsewhere.
+    fn pipe(paths: &Paths) -> String {
+        use sha2::{Digest, Sha256};
+        let hash = Sha256::digest(paths.home.to_string_lossy().to_lowercase().as_bytes());
+        format!(r"\\.\pipe\sandiq-agent-{}", hex::encode(&hash[..8]))
+    }
+
+    /// Sends one request to an agent of this user.
+    fn ask(paths: &Paths, request: &[u8]) -> Option<File> {
+        let mut s = connect(&pipe(paths)).ok()?;
+        s.write_all(request).ok()?;
+        Some(s)
+    }
+
+    pub fn key(paths: &Paths) -> Option<MasterKey> {
+        let mut s = ask(paths, b"key\n")?;
+        let mut buf = Zeroizing::new([0u8; 32]);
+        s.read_exact(&mut buf[..]).ok()?;
+        MasterKey::from_component(&buf[..])
+    }
+
+    pub fn status(paths: &Paths) -> Option<Duration> {
+        let s = ask(paths, b"ping\n")?;
+        let mut line = String::new();
+        BufReader::new(s).take(64).read_line(&mut line).ok()?;
+        let secs = line.trim().strip_prefix("ok ")?.parse().ok()?;
+        Some(Duration::from_secs(secs))
+    }
+
+    pub fn stop(paths: &Paths) -> bool {
+        let Some(s) = ask(paths, b"stop\n") else {
+            return false;
+        };
+        let mut line = String::new();
+        let _ = BufReader::new(s).take(16).read_line(&mut line);
+        true
+    }
+
+    pub fn start(paths: &Paths, key: &MasterKey, idle: Duration) -> Result<bool> {
+        let exe = std::env::current_exe()?;
+        let mut child = Command::new(exe)
+            .arg("__agent")
+            .env("SANDIQ_HOME", &paths.home)
+            .env_remove("SANDIQ_VAULT")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+            .spawn()?;
+        let mut message = Zeroizing::new(Vec::with_capacity(40));
+        message.extend_from_slice(&key.component_bytes());
+        message.extend_from_slice(&idle.as_secs().to_le_bytes());
+        let sent = child.stdin.take().map(|mut i| i.write_all(&message));
+        let mut line = String::new();
+        if let Some(out) = child.stdout.take() {
+            let _ = BufReader::new(out).take(16).read_line(&mut line);
+        }
+        // not waited for: the agent is this child and lives on
+        Ok(matches!(sent, Some(Ok(()))) && line.trim() == "ok")
+    }
+
+    struct State {
+        key: Option<MasterKey>,
+        last_used: Instant,
+    }
+
+    /// The pipe, taken over from an agent that already serves this vault.
+    fn bind(paths: &Paths) -> Result<Listener> {
+        for _ in 0..20 {
+            match Listener::bind(&pipe(paths)) {
+                Ok(l) => return Ok(l),
+                Err(_) => {
+                    // an agent of ours is running: it is replaced
+                    stop(paths);
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }
+        bail!("канал агента занят")
+    }
+
+    /// `sandiq __agent`: reads the key and the idle time from stdin, says
+    /// "ok" on stdout once listening, then serves until it expires.
+    pub fn serve(paths: &Paths) -> Result<()> {
+        let mut message = Zeroizing::new([0u8; 40]);
+        std::io::stdin().read_exact(&mut message[..])?;
+        let key = MasterKey::from_component(&message[..32]).expect("32 bytes");
+        let idle = Duration::from_secs(u64::from_le_bytes(message[32..].try_into().expect("8 bytes")));
+        drop(message);
+
+        let mut listener = bind(paths)?;
+        let started = Instant::now();
+        let state = Arc::new(Mutex::new(State {
+            key: Some(key),
+            last_used: started,
+        }));
+        {
+            let mut out = std::io::stdout().lock();
+            out.write_all(b"ok\n")?;
+            out.flush()?;
+        }
+
+        let shutdown = {
+            let state = state.clone();
+            move || -> ! {
+                if let Ok(mut s) = state.lock() {
+                    s.key.take(); // zeroized on drop
+                }
+                std::process::exit(0)
+            }
+        };
+
+        // the timer: idle time and the lifetime cap
+        {
+            let state = state.clone();
+            let shutdown = shutdown.clone();
+            std::thread::spawn(move || loop {
+                let last = state.lock().map(|s| s.last_used).unwrap_or(started);
+                let deadline = (last + idle).min(started + MAX_LIFETIME);
+                let now = Instant::now();
+                if now >= deadline {
+                    shutdown();
+                }
+                std::thread::sleep((deadline - now).min(Duration::from_secs(5)));
+            });
+        }
+
+        loop {
+            let Ok(mut s) = listener.accept() else { continue };
+            let mut line = String::new();
+            if BufReader::new(&mut s).take(16).read_line(&mut line).is_err() {
+                continue;
+            }
+            match line.trim() {
+                "key" => {
+                    let Ok(mut st) = state.lock() else { continue };
+                    let Some(bytes) = st.key.as_ref().map(|k| k.component_bytes()) else {
+                        continue;
+                    };
+                    st.last_used = Instant::now();
+                    drop(st);
+                    let _ = s.write_all(&bytes);
+                }
+                "ping" => {
+                    let last = state.lock().map(|s| s.last_used).unwrap_or(started);
+                    let deadline = (last + idle).min(started + MAX_LIFETIME);
+                    let left = deadline.saturating_duration_since(Instant::now()).as_secs();
+                    let _ = s.write_all(format!("ok {left}\n").as_bytes());
+                }
+                "stop" => {
+                    let _ = s.write_all(b"ok\n");
+                    drop(s);
+                    drop(listener);
+                    shutdown();
+                }
+                _ => {}
+            }
+        }
+    }
+}
 
 #[cfg(unix)]
 mod imp {

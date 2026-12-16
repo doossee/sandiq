@@ -275,7 +275,7 @@ fn keepassxc_database_imports_without_loss() {
         }
         lines
             .into_iter()
-            .map(|l| normalize_time(l))
+            .map(normalize_time)
             .filter(|l| {
                 !l.starts_with("<Generator>")
                     && !l.starts_with("<SettingsChanged>")
@@ -616,6 +616,52 @@ fn unlock_keeps_the_vault_open() {
     assert!(plain(&["env"]).status.success());
     let out = vault(&home, &["passwd"], &format!("{PW}\nnew horse battery staple tavern\nnew horse battery staple tavern\n"));
     text(&out);
+    assert!(!plain(&["env"]).status.success());
+}
+
+/// Windows: `sandiq unlock` keeps the vault open over a named pipe, as the
+/// socket does elsewhere.
+#[cfg(windows)]
+#[test]
+fn unlock_keeps_the_vault_open_on_windows() {
+    use std::os::windows::process::CommandExt;
+    // no console: nobody to type the master password
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    let env = Env::new();
+    let home = env.home("u");
+    ok(&home, &["init"]);
+    ok(&home, &["env", "set", "app/dev", "A=1"]);
+    let plain = |args: &[&str]| -> Output {
+        Command::cargo_bin("sandiq")
+            .unwrap()
+            .env("SANDIQ_HOME", &home)
+            .env("SANDIQ_TEST_FAST_KDF", "1")
+            .env_remove("SANDIQ_NO_AGENT")
+            .env_remove("SANDIQ_VAULT")
+            .args(args)
+            .stdin(Stdio::null())
+            .creation_flags(DETACHED_PROCESS)
+            .output()
+            .unwrap()
+    };
+
+    assert!(!plain(&["env", "export", "app/dev"]).status.success(), "closed: there is no password to read");
+    let out = vault(&home, &["unlock", "--minutes", "5"], &format!("{PW}\n"));
+    assert!(text(&out).contains("закроется после 5 мин"));
+    assert_eq!(text(&plain(&["env", "export", "app/dev"])).trim(), "A=1");
+    assert!(text(&plain(&["status"])).contains("Открыта без пароля ещё 5 мин"));
+    text(&plain(&["env", "set", "app/dev", "B=2"]));
+    assert_eq!(text(&plain(&["run", "app/dev", "--", "cmd", "/d", "/c", "echo %A%%B%"])).trim(), "12");
+
+    text(&plain(&["lock"]));
+    assert!(text(&plain(&["lock"])).contains("и так закрыта"));
+    assert!(!plain(&["env"]).status.success());
+
+    // a second unlock replaces the agent; the password change closes it
+    ok(&home, &["unlock"]);
+    ok(&home, &["unlock"]);
+    assert!(plain(&["env"]).status.success());
+    text(&vault(&home, &["passwd"], &format!("{PW}\nnew horse battery staple tavern\nnew horse battery staple tavern\n")));
     assert!(!plain(&["env"]).status.success());
 }
 
@@ -979,4 +1025,62 @@ fn run_watch_restarts_with_new_variables() {
     let out = std::fs::read_to_string(&log).unwrap();
     assert_eq!(out.matches("start").count(), 2, "{out}");
     assert!(out.ends_with("stopping\n"), "{out}");
+}
+
+/// Windows: `sandiq run --watch` restarts the command with new variables (it
+/// is asked to stop with Ctrl+Break and ended if it does not).
+#[cfg(windows)]
+#[test]
+fn run_watch_restarts_with_new_variables_on_windows() {
+    use sandiq_core::projects::{self, EnvRef};
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("env.kdbx");
+    let r = EnvRef::parse("shop/production").unwrap();
+    let key = projects::new_server_key();
+    let put = |vars: &[(&str, &str)], key: &str| {
+        let vars: Vec<(String, String)> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let tmp = dir.path().join(".env.kdbx.new");
+        std::fs::write(&tmp, projects::seal(&r, &vars, key).unwrap()).unwrap();
+        std::fs::rename(&tmp, &file).unwrap();
+    };
+    put(&[("A", "1")], &key);
+    let log = dir.path().join("out.log");
+    let err_log = dir.path().join("err.log");
+    let mut child = Command::cargo_bin("sandiq")
+        .unwrap()
+        .env("SANDIQ_KEY", key.as_str())
+        .args(["run", "--watch", "--file", file.to_str().unwrap(), "--"])
+        .args([
+            "powershell",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Write-Output ('start A=' + $env:A + ' key=' + $(if ($env:SANDIQ_KEY) { 'set' } else { 'none' })); Start-Sleep -Seconds 120",
+        ])
+        .stdout(std::fs::File::create(&log).unwrap())
+        .stderr(std::fs::File::create(&err_log).unwrap())
+        .spawn()
+        .unwrap();
+    let read = |p: &Path| std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let wait_for = |what: &str| {
+        // a command that ignores Ctrl+Break is ended after 10 s
+        for _ in 0..300 {
+            if (read(&log) + &read(&err_log)).contains(what) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        panic!("no «{what}» in:\n{}{}", read(&log), read(&err_log));
+    };
+    wait_for("start A=1 key=none");
+    std::thread::sleep(Duration::from_millis(500));
+    put(&[("A", "2"), ("B", "secret")], &key);
+    wait_for("переменные изменились (добавлены B; изменены A)");
+    wait_for("start A=2");
+    put(&[("A", "3")], &projects::new_server_key());
+    wait_for("новый файл не открылся");
+    assert!(!read(&err_log).contains("secret"), "values never reach the log");
+    assert_eq!(read(&log).matches("start").count(), 2, "{}", read(&log));
+    let _ = child.kill();
+    let _ = child.wait();
 }

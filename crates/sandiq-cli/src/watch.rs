@@ -4,15 +4,15 @@
 //! Sandiq exits with its code, so systemd, pm2 and Docker restart policies
 //! work as usual. As PID 1 in a container it also reaps orphaned processes.
 
-// on Windows only the stub below is built
-#![cfg_attr(not(unix), allow(dead_code))]
+// elsewhere only the stub below is built
+#![cfg_attr(not(any(unix, windows)), allow(dead_code))]
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::Result;
 
-/// How long the command has to stop after SIGTERM before it is killed.
+/// How long the command has to stop (SIGTERM; Ctrl+Break on Windows) before it is killed.
 const STOP_TIMEOUT_SECS: u64 = 10;
 /// How often the file is checked.
 const CHECK_EVERY_MS: u64 = 1000;
@@ -180,9 +180,141 @@ mod imp {
 #[cfg(unix)]
 pub use imp::supervise;
 
-#[cfg(not(unix))]
+/// Windows has no signals. The command runs in a process group of its own;
+/// a Ctrl+C in the terminal reaches it as Ctrl+Break (a new group ignores
+/// Ctrl+C), and so does the request to stop before a restart. A command that
+/// does not stop within the time is ended.
+#[cfg(windows)]
+mod win {
+    use super::*;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Child, Command};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant, SystemTime};
+    use windows_sys::Win32::System::Console::{GenerateConsoleCtrlEvent, SetConsoleCtrlHandler, CTRL_BREAK_EVENT};
+
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    static STOP: AtomicBool = AtomicBool::new(false);
+
+    unsafe extern "system" fn on_ctrl(_kind: u32) -> i32 {
+        STOP.store(true, Ordering::SeqCst);
+        1 // handled: Sandiq stops after its command
+    }
+
+    /// What changes when the file is replaced or rewritten.
+    fn signature(file: &Path) -> Option<(u64, SystemTime)> {
+        let m = std::fs::metadata(file).ok()?;
+        Some((m.len(), m.modified().ok()?))
+    }
+
+    fn spawn(program: &str, args: &[String], vars: &BTreeMap<String, String>) -> Result<Child> {
+        Command::new(program)
+            .args(args)
+            .env_remove("SANDIQ_KEY")
+            .env_remove("SANDIQ_KEY_FILE")
+            .envs(vars)
+            .creation_flags(CREATE_NEW_PROCESS_GROUP)
+            .spawn()
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    anyhow::anyhow!("команда «{program}» не найдена")
+                } else {
+                    anyhow::anyhow!("не удалось запустить «{program}»: {e}")
+                }
+            })
+    }
+
+    /// Asks the command to stop (Ctrl+Break to its group).
+    fn ask_to_stop(child: &Child) {
+        // SAFETY: a console control event to the group the child leads
+        unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, child.id()) };
+    }
+
+    pub fn supervise(file: &Path, program: &str, args: &[String]) -> Result<()> {
+        let (names, mut vars) = crate::env::open_file(file)?;
+        // SAFETY: the handler only sets an atomic flag
+        unsafe { SetConsoleCtrlHandler(Some(on_ctrl), 1) };
+        let mut sig = signature(file);
+        let mut child = spawn(program, args, &vars)?;
+        log(&format!(
+            "{program} запущен: {}, {}. Слежу за {} — новые переменные перезапустят его",
+            names.join(" + "),
+            crate::env::vars_ru(vars.len()),
+            file.display()
+        ));
+        // a restart under way: the variables to start with and when to stop waiting
+        let mut restart: Option<(BTreeMap<String, String>, Instant)> = None;
+        let mut stopping: Option<Instant> = None;
+        let mut last_check = Instant::now();
+        let mut missing_said = false;
+        loop {
+            if stopping.is_none() && STOP.swap(false, Ordering::SeqCst) {
+                ask_to_stop(&child);
+                stopping = Some(Instant::now() + Duration::from_secs(STOP_TIMEOUT_SECS));
+            }
+
+            if let Some(status) = child.try_wait()? {
+                match restart.take() {
+                    Some((new, _)) if stopping.is_none() => {
+                        vars = new;
+                        child = spawn(program, args, &vars)?;
+                        log(&format!("{program} перезапущен с новыми переменными"));
+                    }
+                    _ => {
+                        let code = status.code().unwrap_or(1);
+                        if stopping.is_none() {
+                            log(&format!("{program} завершился (код {code})"));
+                        }
+                        std::process::exit(code);
+                    }
+                }
+            }
+
+            let deadline = stopping.or(restart.as_ref().map(|(_, d)| *d));
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                log(&format!("{program} не остановился за {STOP_TIMEOUT_SECS} с — завершаю его"));
+                let _ = child.kill();
+                // once: the next round sees it ended
+                if let Some(d) = stopping.as_mut() {
+                    *d += Duration::from_secs(3600);
+                } else if let Some((_, d)) = restart.as_mut() {
+                    *d += Duration::from_secs(3600);
+                }
+            }
+
+            if restart.is_none() && stopping.is_none() && last_check.elapsed() >= Duration::from_millis(CHECK_EVERY_MS) {
+                last_check = Instant::now();
+                let now = signature(file);
+                if now.is_none() {
+                    if !missing_said {
+                        log(&format!("{} пропал — работаю с прежними переменными", file.display()));
+                        missing_said = true;
+                    }
+                } else if now != sig {
+                    sig = now;
+                    missing_said = false;
+                    match crate::env::open_file(file) {
+                        Ok((_, new)) if new == vars => log("файл обновлён, переменные те же"),
+                        Ok((_, new)) => {
+                            log(&format!("переменные изменились ({}) — перезапускаю {program}", diff(&vars, &new)));
+                            ask_to_stop(&child);
+                            restart = Some((new, Instant::now() + Duration::from_secs(STOP_TIMEOUT_SECS)));
+                        }
+                        Err(e) => log(&format!("новый файл не открылся ({e:#}) — работаю с прежними переменными")),
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+#[cfg(windows)]
+pub use win::supervise;
+
+#[cfg(not(any(unix, windows)))]
 pub fn supervise(_file: &Path, _program: &str, _args: &[String]) -> Result<()> {
-    anyhow::bail!("--watch работает на Linux и macOS")
+    anyhow::bail!("--watch работает на Linux, macOS и Windows")
 }
 
 #[cfg(test)]
