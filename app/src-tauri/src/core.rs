@@ -485,6 +485,7 @@ impl Core {
             mode: match mode {
                 sandiq_macos::QuickUnlockMode::KeychainBiometry => "keychain-biometry".into(),
                 sandiq_macos::QuickUnlockMode::TouchIdGate => "touch-id-gate".into(),
+                sandiq_macos::QuickUnlockMode::HelloGate => "hello-gate".into(),
             },
         };
         let bytes = serde_json::to_vec(&state).map_err(err)?;
@@ -501,9 +502,9 @@ impl Core {
             return Ok(());
         }
         if !sandiq_macos::biometry_available() {
-            return Err("Touch ID недоступен на этом компьютере".into());
+            return Err(format!("{} недоступен на этом компьютере", sandiq_macos::BIOMETRY));
         }
-        let password = password.ok_or("Введите мастер-пароль, чтобы включить Touch ID")?;
+        let password = password.ok_or_else(|| format!("Введите мастер-пароль, чтобы включить {}", sandiq_macos::BIOMETRY))?;
         let key = self.with(|v| Ok(v.key().clone()))?;
         if !key.same_as(&MasterKey::from_password(password)) {
             return Err("Мастер-пароль неверный".into());
@@ -519,15 +520,17 @@ impl Core {
     }
 
     pub fn unlock_quick(&self) -> Result<(), String> {
-        let state = self.quick_unlock_state().ok_or("Touch ID не настроен")?;
+        let state = self
+            .quick_unlock_state()
+            .ok_or_else(|| format!("{} не настроен", sandiq_macos::BIOMETRY))?;
         if !self.quick_unlock_usable() {
             let _ = self.set_quick_unlock(false, None);
             return Err("Нужен мастер-пароль (после перезагрузки и раз в неделю)".into());
         }
-        let mode = if state.mode == "keychain-biometry" {
-            sandiq_macos::QuickUnlockMode::KeychainBiometry
-        } else {
-            sandiq_macos::QuickUnlockMode::TouchIdGate
+        let mode = match state.mode.as_str() {
+            "keychain-biometry" => sandiq_macos::QuickUnlockMode::KeychainBiometry,
+            "hello-gate" => sandiq_macos::QuickUnlockMode::HelloGate,
+            _ => sandiq_macos::QuickUnlockMode::TouchIdGate,
         };
         let reason = match self.registry().map(|r| r.several()) {
             Ok(true) => format!("открыть базу «{}»", self.vault_info().name),

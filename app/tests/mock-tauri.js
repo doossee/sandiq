@@ -116,7 +116,7 @@
       version: "0.5.10", check_updates: state.settings.check_updates ?? true,
       updates_unsupported: ["source", "unsigned", "package"].includes(params.get("upd")) ? params.get("upd") : null,
       initialized: state.initialized, unlocked: state.unlocked,
-      touch_id_available: touch !== "none", can_type: true,
+      touch_id_available: touch !== "none", can_type: true, biometry_name: /Windows/.test(navigator.userAgent) ? "Windows Hello" : "Touch ID",
       shortcuts: { quick: params.get("keys") !== "taken", type: params.get("keys") !== "taken" }, quick_unlock: touch !== "none", quick_unlock_usable: touch !== "expired" && touch !== "none",
       quick_unlock_mode: touch === "none" ? null : touch === "weak" ? "touch-id-gate" : "keychain-biometry",
       device_name: state.device, remote: state.remote, github_connected: state.github, github_client_id: params.get("ghown") ? "Iv23liExample" : null,

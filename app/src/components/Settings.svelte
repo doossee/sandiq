@@ -234,7 +234,7 @@
       touchAsk = true;
       return;
     }
-    await run(() => api.setQuickUnlock(false), "Touch ID выключен");
+    await run(() => api.setQuickUnlock(false), `${bio} выключен`);
     touchOn = false;
   }
   async function confirmTouchId(e?: Event) {
@@ -244,13 +244,16 @@
       touchPassword = "";
       touchAsk = false;
       touchOn = true;
-      toast("Touch ID включён");
+      toast(`${bio} включён`);
       onChanged();
     } catch (err) {
       touchError = errorText(err);
     }
   }
   const keysTaken = $derived(shortcutsTaken(info.shortcuts));
+  // "Touch ID" or "Windows Hello"; the computer's name in the 7-day note
+  const bio = $derived(info.biometry_name ?? "Touch ID");
+  const thisComputer = isMac ? "Mac" : "компьютера";
 
   async function backup() {
     if (backupBusy) return;
@@ -296,8 +299,8 @@
 </script>
 
 {#if touchAsk}
-  <Dialog title="Включить Touch ID?" onClose={() => (touchAsk = false)}>
-    <p>Введите мастер-пароль: Touch ID будет открывать базу вместо него.</p>
+  <Dialog title={`Включить ${bio}?`} onClose={() => (touchAsk = false)}>
+    <p>Введите мастер-пароль: {bio} будет открывать базу вместо него.</p>
     <form id="tid-form" onsubmit={confirmTouchId}>
       <label class="sr-only" for="tid-pw">Мастер-пароль</label>
       <input id="tid-pw" type="password" bind:value={touchPassword} autocomplete="current-password" placeholder="Мастер-пароль" data-autofocus aria-describedby="tid-err" />
@@ -436,7 +439,7 @@
         </div>
         {#if info.touch_id_available}
           <div class="g-row">
-            <label class="g-label wide" for="tid">Открывать по Touch ID</label>
+            <label class="g-label wide" for="tid">Открывать по {bio}</label>
             <input id="tid" type="checkbox" class="switch" checked={touchOn} onchange={changeQuickUnlock} aria-describedby="tid-hint" />
           </div>
         {/if}
@@ -447,7 +450,7 @@
           : isWindows
             ? "Бездействие — когда вы не трогаете клавиатуру и мышь, в любом приложении. После сна компьютера база закрывается."
             : "Бездействие — когда вы не трогаете клавиатуру и мышь (GNOME, KDE; на других рабочих столах — когда не пользуетесь Sandiq). После сна компьютера база закрывается."}
-        {#if info.touch_id_available}После перезапуска Mac и раз в 7 дней Sandiq спросит мастер-пароль, даже с Touch ID, — чтобы вы его не забыли.{:else if isMac}Touch ID на этом Mac недоступен.{/if}
+        {#if info.touch_id_available}После перезапуска {thisComputer} и раз в 7 дней Sandiq спросит мастер-пароль, даже с {bio}, — чтобы вы его не забыли.{:else if isMac}Touch ID на этом Mac недоступен.{/if}
       </p>
       {#if keysTaken}
         <p class="g-foot warn" role="note">{keysTaken}</p>
@@ -457,6 +460,13 @@
           Эта сборка не подписана Apple, поэтому ключ для Touch ID лежит в обычной связке ключей
           входа, а Touch ID — только проверка внутри Sandiq. Тот, кто знает пароль входа в этот Mac,
           может достать ключ и открыть базу без мастер-пароля. Если это важно — выключите Touch ID.
+        </p>
+      {/if}
+      {#if touchOn && info.quick_unlock_mode === "hello-gate"}
+        <p class="g-foot warn" role="note">
+          Ключ для Windows Hello лежит в диспетчере учётных данных Windows (только на этом
+          компьютере), а Windows Hello — проверка внутри Sandiq. Программа, запущенная под вашей
+          учётной записью, может достать ключ и без неё. Если это важно — выключите Windows Hello.
         </p>
       {/if}
 

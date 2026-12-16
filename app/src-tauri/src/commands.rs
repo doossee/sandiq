@@ -34,6 +34,8 @@ pub fn app_info(app: tauri::AppHandle, core: Ctx) -> Value {
         "initialized": core.paths().is_initialized(),
         "unlocked": core.is_unlocked(),
         "touch_id_available": sandiq_macos::biometry_available(),
+        // "Touch ID" or "Windows Hello"
+        "biometry_name": sandiq_macos::BIOMETRY,
         // ⇧⌥Space types a login into another app (macOS, Windows)
         "can_type": sandiq_autotype::supported(),
         // false: another program holds the shortcut (null: none here)

@@ -4394,6 +4394,8 @@ dependencies = [
  "objc2-local-authentication",
  "security-framework 3.7.0",
  "thiserror 2.0.21",
+ "windows",
+ "windows-future",
  "zeroize",
 ]
 

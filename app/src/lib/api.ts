@@ -87,6 +87,8 @@ export interface AppInfo {
   initialized: boolean;
   unlocked: boolean;
   touch_id_available: boolean;
+  /** "Touch ID" on a Mac, "Windows Hello" on Windows */
+  biometry_name?: string;
   quick_unlock: boolean;
   quick_unlock_usable: boolean;
   quick_unlock_mode?: string | null;

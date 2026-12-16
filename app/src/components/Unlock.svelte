@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { api, errorText, type AppInfo } from "../lib/api";
   import { plural } from "../lib/format";
-  import { keys } from "../lib/platform";
+  import { isMac, keys } from "../lib/platform";
   import { openVaultMenu, vaultTile, vaultLetter } from "../lib/vaults";
   import Icon from "./Icon.svelte";
   import AddVault from "./AddVault.svelte";
@@ -250,12 +250,15 @@
       {#if touchUsable}
         <button type="button" class="u-touch" onclick={touchId} disabled={busy}>
           <span class="u-touch-ring"><Icon name="finger" /></span>
-          <span class="caption">Touch ID</span>
+          <span class="caption">{info.biometry_name ?? "Touch ID"}</span>
         </button>
       {/if}
       <p class="u-touch-note caption secondary" id="u-touch-note">
         {#if touchExpired}
-          <Icon name="finger" /><span>После перезапуска Mac и раз в 7 дней нужен мастер-пароль. Потом снова можно по Touch ID.</span>
+          <Icon name="finger" /><span
+            >После перезапуска {isMac ? "Mac" : "компьютера"} и раз в 7 дней нужен мастер-пароль. Потом снова можно по {info.biometry_name ??
+              "Touch ID"}.</span
+          >
         {/if}
       </p>
     </form>

@@ -132,8 +132,30 @@ mod win {
         true
     }
 
+    /// A child inherits every inheritable handle of its parent, this
+    /// command's own stdin, stdout and stderr among them: the agent would keep
+    /// the terminal's or the caller's pipe open (a script reading our output
+    /// would wait for it until the agent ends). Commands started later still
+    /// get them: std hands a child its own duplicates.
+    fn keep_own_handles() {
+        use windows_sys::Win32::{
+            Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT},
+            System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
+        };
+        for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            // SAFETY: plain handle flags of this process's own standard handles
+            unsafe {
+                let h = GetStdHandle(which);
+                if !h.is_null() {
+                    SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
+                }
+            }
+        }
+    }
+
     pub fn start(paths: &Paths, key: &MasterKey, idle: Duration) -> Result<bool> {
         let exe = std::env::current_exe()?;
+        keep_own_handles();
         let mut child = Command::new(exe)
             .arg("__agent")
             .env("SANDIQ_HOME", &paths.home)

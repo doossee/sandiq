@@ -25,7 +25,15 @@
 //!   [`ADOPT_ARG`]; that writes them again, as its own. Checked on a macOS CI
 //!   runner: the new build then reads them without a dialog.
 //!
-//! Everything compiles to stubs on other platforms.
+//! * **Windows Hello quick unlock** (Windows): the key in the user's Credential
+//!   Manager (this computer only), read after a Windows Hello check — a gate in
+//!   Sandiq, like `TouchIdGate` on the Mac: another program of the same user
+//!   could read the key without the check.
+//!
+//! Everything else compiles to stubs on other platforms.
+
+/// What the system calls its quick unlock.
+pub const BIOMETRY: &str = if cfg!(windows) { "Windows Hello" } else { "Touch ID" };
 
 /// How the quick-unlock key is protected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,13 +42,17 @@ pub enum QuickUnlockMode {
     KeychainBiometry,
     /// Login keychain item, read only after a LocalAuthentication Touch ID check.
     TouchIdGate,
+    /// Windows: Credential Manager item, read only after a Windows Hello check.
+    HelloGate,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("Touch ID недоступен на этом Mac")]
+    #[cfg_attr(windows, error("Windows Hello недоступен на этом компьютере"))]
+    #[cfg_attr(not(windows), error("Touch ID недоступен на этом Mac"))]
     Unavailable,
-    #[error("Touch ID отменён")]
+    #[cfg_attr(windows, error("Windows Hello отменён"))]
+    #[cfg_attr(not(windows), error("Touch ID отменён"))]
     Cancelled,
     #[error("быстрая разблокировка не настроена")]
     NotSet,
@@ -215,7 +227,7 @@ mod imp {
                 Err(e) if e.code() == ERR_USER_CANCELED => Err(Error::Cancelled),
                 Err(e) => Err(Error::Keychain(e.to_string())),
             },
-            QuickUnlockMode::TouchIdGate => {
+            QuickUnlockMode::TouchIdGate | QuickUnlockMode::HelloGate => {
                 touch_id(reason)?;
                 match security_framework::passwords::get_generic_password(SERVICE, account) {
                     Ok(v) => Ok(Zeroizing::new(v)),
@@ -417,7 +429,134 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+mod imp {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use windows::{
+        core::{HSTRING, PCWSTR, PWSTR},
+        Security::Credentials::UI::{UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability},
+        Win32::{
+            Security::Credentials::{CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC},
+            System::{SystemInformation::GetTickCount64, WinRT::IUserConsentVerifierInterop},
+            UI::WindowsAndMessaging::GetForegroundWindow,
+        },
+    };
+    use zeroize::Zeroizing;
+
+    use super::{Error, QuickUnlockMode, SERVICE};
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(Some(0)).collect()
+    }
+
+    /// "Sandiq/quick-unlock…": one Credential Manager item per vault.
+    fn target(account: &str) -> Vec<u16> {
+        wide(&format!("{SERVICE}/{account}"))
+    }
+
+    fn os(e: windows::core::Error) -> Error {
+        Error::Keychain(e.message().to_string())
+    }
+
+    pub fn biometry_available() -> bool {
+        UserConsentVerifier::CheckAvailabilityAsync()
+            .and_then(|op| op.join())
+            .is_ok_and(|a| a == UserConsentVerifierAvailability::Available)
+    }
+
+    /// The Windows Hello prompt (face, fingerprint or PIN), over the window in front.
+    pub fn touch_id(reason: &str) -> Result<(), Error> {
+        let interop = windows::core::factory::<UserConsentVerifier, IUserConsentVerifierInterop>().map_err(os)?;
+        let window = unsafe { GetForegroundWindow() };
+        let op: windows_future::IAsyncOperation<UserConsentVerificationResult> =
+            unsafe { interop.RequestVerificationForWindowAsync(window, &HSTRING::from(reason)) }.map_err(os)?;
+        match op.join().map_err(os)? {
+            UserConsentVerificationResult::Verified => Ok(()),
+            UserConsentVerificationResult::Canceled => Err(Error::Cancelled),
+            UserConsentVerificationResult::DeviceNotPresent
+            | UserConsentVerificationResult::NotConfiguredForUser
+            | UserConsentVerificationResult::DisabledByPolicy => Err(Error::Unavailable),
+            // DeviceBusy, RetriesExhausted
+            _ => Err(Error::Cancelled),
+        }
+    }
+
+    pub fn store(account: &str, key: &[u8]) -> Result<QuickUnlockMode, Error> {
+        let mut target = target(account);
+        let mut user = wide(SERVICE);
+        let mut blob = Zeroizing::new(key.to_vec());
+        let cred = CREDENTIALW {
+            Type: CRED_TYPE_GENERIC,
+            TargetName: PWSTR(target.as_mut_ptr()),
+            CredentialBlobSize: blob.len() as u32,
+            CredentialBlob: blob.as_mut_ptr(),
+            // this computer only, never roamed with the profile
+            Persist: CRED_PERSIST_LOCAL_MACHINE,
+            UserName: PWSTR(user.as_mut_ptr()),
+            ..Default::default()
+        };
+        unsafe { CredWriteW(&cred, 0) }.map_err(os)?;
+        Ok(QuickUnlockMode::HelloGate)
+    }
+
+    pub fn load(account: &str, _mode: QuickUnlockMode, reason: &str) -> Result<Zeroizing<Vec<u8>>, Error> {
+        touch_id(reason)?;
+        read_item(account)
+    }
+
+    /// The stored key, without the Windows Hello check (for `load`, and tests).
+    pub(crate) fn read_item(account: &str) -> Result<Zeroizing<Vec<u8>>, Error> {
+        let target = target(account);
+        let mut cred: *mut CREDENTIALW = std::ptr::null_mut();
+        if let Err(e) = unsafe { CredReadW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None, &mut cred) } {
+            // ERROR_NOT_FOUND
+            return Err(if e.code().0 as u32 == 0x8007_0490 { Error::NotSet } else { os(e) });
+        }
+        let key = unsafe {
+            let c = &*cred;
+            let bytes = std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize);
+            let key = Zeroizing::new(bytes.to_vec());
+            std::ptr::write_bytes(c.CredentialBlob, 0, c.CredentialBlobSize as usize);
+            CredFree(cred as *const _);
+            key
+        };
+        Ok(key)
+    }
+
+    pub fn clear(account: &str) {
+        let target = target(account);
+        let _ = unsafe { CredDeleteW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None) };
+    }
+
+    // the Credential Manager is not tied to the program that wrote an item:
+    // nothing to hand over on an update
+    pub fn hand_over(_exe: &std::path::Path, _accounts: &[String]) -> Result<usize, Error> {
+        Ok(0)
+    }
+    pub fn adopt() -> i32 {
+        2
+    }
+
+    /// The last start of Windows: now minus the time since then.
+    pub fn boot_time() -> Option<u64> {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+        Some(now.saturating_sub(unsafe { GetTickCount64() } / 1000))
+    }
+
+    pub fn user_idle() -> Option<std::time::Duration> {
+        None
+    }
+    pub enum SystemEvent {
+        WillSleep,
+        DidWake,
+        ScreenLocked,
+        ScreenUnlocked,
+    }
+    pub fn observe_system_events(_callback: impl Fn(SystemEvent) + Send + Sync + 'static) {}
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 mod imp {
     use zeroize::Zeroizing;
 
@@ -495,5 +634,26 @@ mod tests {
         assert!(quick_unlock_expired(boot - 10, boot + 100, Some(boot), 7), "set before the restart");
         assert!(quick_unlock_expired(boot + 10, boot + 20, None, 7), "unknown boot time");
         assert!(quick_unlock_expired(boot + 30, boot + 20, Some(boot), 7), "clock went back");
+    }
+}
+
+/// Windows: the Credential Manager round trip of the quick-unlock key (the
+/// Windows Hello prompt itself needs a person and a device, so not here).
+#[cfg(all(test, windows))]
+mod windows_tests {
+    #[test]
+    fn the_key_is_kept_read_and_removed() {
+        let account = format!("quick-unlock:test-{}", std::process::id());
+        let key = [7u8; 32];
+        assert_eq!(super::store(&account, &key).unwrap(), super::QuickUnlockMode::HelloGate);
+        assert_eq!(&super::imp::read_item(&account).unwrap()[..], &key);
+        // a new key replaces the old one
+        super::store(&account, &[9u8; 32]).unwrap();
+        assert_eq!(&super::imp::read_item(&account).unwrap()[..], &[9u8; 32]);
+        super::clear(&account);
+        assert!(matches!(super::imp::read_item(&account), Err(super::Error::NotSet)));
+        let b = super::boot_time().unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        assert!(b <= now && b > now - 400 * 86_400, "boot time {b}");
     }
 }
