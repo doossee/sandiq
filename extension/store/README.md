@@ -58,12 +58,15 @@ Chrome сам обновляет расширение, установленно�
    разрешите доступ в окне Google. Предупреждение «Google hasn't verified this app»
    относится к вашему же приложению из шага 3: «Advanced → Go to …». Программа покажет
    Refresh token.
-6. GitHub → репозиторий → Settings → Secrets and variables → Actions:
-   * **Secrets:** `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET`, `CWS_REFRESH_TOKEN`;
-   * **Variables:** `CWS_PUBLISHER_ID` — ID аккаунта разработчика, первая часть адреса
-     панели: `…/devconsole/<CWS_PUBLISHER_ID>/<ID расширения>/edit`.
+6. GitHub → репозиторий → Settings → Secrets and variables → Actions → **New repository
+   secret**, четыре раза: `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET`, `CWS_REFRESH_TOKEN` и
+   `CWS_PUBLISHER_ID` — ID аккаунта разработчика, первая часть адреса панели:
+   `…/devconsole/<CWS_PUBLISHER_ID>/<ID расширения>/edit`. (Он не секрет, но в секретах
+   журналы Actions его скрывают, а журналы открытого репозитория видны всем.)
+7. Проверка: Actions → **Chrome Web Store keys** → Run workflow. Шаг покажет состояние
+   Sandiq в магазине или скажет, чего не хватает; ничего не загружается.
 
-Результат — в журнале шага «Chrome Web Store» следующего выпуска. Пока прежняя версия на
+Загрузка новой версии — в журнале шага «Chrome Web Store» следующего выпуска. Пока прежняя версия на
 проверке, магазин новую не принимает: шаг напишет причину, а загрузить можно позже — в
 панели или `extension/scripts/cws-publish.sh <архив>` с теми же переменными окружения.
 

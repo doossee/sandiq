@@ -9,15 +9,24 @@
 #   CWS_EXTENSION_ID   the store item (default: Sandiq's)
 #
 # Usage: extension/scripts/cws-publish.sh sandiq-extension_<version>_chrome-web-store.zip
+#        extension/scripts/cws-publish.sh --status   only check the keys: show the item's state
 # Setup: extension/store/README.md, "Новые версии в магазин — сами".
 set -euo pipefail
 
-zip="${1:?usage: cws-publish.sh <…_chrome-web-store.zip>}"
-[ -f "$zip" ] || { echo "Chrome Web Store: no file $zip" >&2; exit 1; }
+zip="${1:?usage: cws-publish.sh <…_chrome-web-store.zip> | --status}"
+status_only=""
+if [ "$zip" = "--status" ]; then
+  status_only=1
+elif [ ! -f "$zip" ]; then
+  echo "Chrome Web Store: no file $zip" >&2
+  exit 1
+fi
 : "${CWS_EXTENSION_ID:=kclejbiihamgljojkfmoghpddhgjkjke}"
 for v in CWS_CLIENT_ID CWS_CLIENT_SECRET CWS_REFRESH_TOKEN CWS_PUBLISHER_ID; do
   if [ -z "${!v:-}" ]; then
     echo "Chrome Web Store: $v is not set, the new version is not uploaded (see extension/store/README.md)"
+    # a check of the keys must say they are missing
+    [ -n "$status_only" ] && exit 1
     exit 0
   fi
 done
@@ -44,6 +53,14 @@ code="$(call https://oauth2.googleapis.com/token \
 token="$(jq -r .access_token "$out")"
 [ -n "${GITHUB_ACTIONS:-}" ] && echo "::add-mask::$token"
 auth=(-H "Authorization: Bearer $token")
+
+if [ -n "$status_only" ]; then
+  code="$(call "$api/v2/$item:fetchStatus" "${auth[@]}")"
+  [ "$code" = 200 ] || fail "the keys work, but the item is not reachable (publisher or extension ID?)" "$code"
+  echo "Chrome Web Store: the keys work. The item:"
+  jq . "$out"
+  exit 0
+fi
 
 code="$(call -X POST "$api/upload/v2/$item:upload" "${auth[@]}" \
   -H "X-Goog-Upload-Protocol: raw" -H "X-Goog-Upload-File-Name: extension.zip" \
