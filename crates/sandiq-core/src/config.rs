@@ -165,10 +165,11 @@ pub struct Settings {
     pub remote: Option<RemoteConfig>,
     /// Client ID of the GitHub App used for "Sign in with GitHub" (device flow).
     pub github_client_id: Option<String>,
-    /// Minutes without input before the app locks; on macOS and Windows without
-    /// input anywhere on the computer, on Linux without using Sandiq. 0: never.
+    /// Minutes without input before the app locks: without input anywhere on
+    /// the computer (on Linux where the desktop tells, GNOME and KDE), else
+    /// without using Sandiq. 0: never.
     pub autolock_minutes: u64,
-    /// macOS, Windows: the vault locks when the screen locks (sleep locks it always).
+    /// The vault locks when the screen locks (sleep locks it always).
     pub lock_with_screen: bool,
     pub clipboard_seconds: u64,
     pub sync_interval_minutes: u64,

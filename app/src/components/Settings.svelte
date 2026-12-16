@@ -413,20 +413,20 @@
           </select>
           {#if saved === "al"}<span class="s-saved caption" role="status"><Icon name="check" />Сохранено</span>{/if}
         </div>
-        {#if isMac || isWindows}
-          <div class="g-row">
-            <label class="g-label wide" for="ls">{isMac ? "Блокировать вместе с экраном Mac" : "Блокировать вместе с экраном (Win+L)"}</label>
-            <input
-              id="ls"
-              type="checkbox"
-              class="switch"
-              checked={info.settings.lock_with_screen}
-              onchange={(e) => apply({ lock_with_screen: e.currentTarget.checked }, "ls")}
-              aria-describedby="tid-hint"
-            />
-            {#if saved === "ls"}<span class="s-saved caption" role="status"><Icon name="check" />Сохранено</span>{/if}
-          </div>
-        {/if}
+        <div class="g-row">
+          <label class="g-label wide" for="ls"
+            >{isMac ? "Блокировать вместе с экраном Mac" : isWindows ? "Блокировать вместе с экраном (Win+L)" : "Блокировать вместе с экраном"}</label
+          >
+          <input
+            id="ls"
+            type="checkbox"
+            class="switch"
+            checked={info.settings.lock_with_screen}
+            onchange={(e) => apply({ lock_with_screen: e.currentTarget.checked }, "ls")}
+            aria-describedby="tid-hint"
+          />
+          {#if saved === "ls"}<span class="s-saved caption" role="status"><Icon name="check" />Сохранено</span>{/if}
+        </div>
         <div class="g-row">
           <label class="g-label wide" for="cb">Очищать буфер обмена через</label>
           <select id="cb" bind:value={clipboard} onchange={() => apply({ clipboard_seconds: Number(clipboard) }, "cb")}>
@@ -446,7 +446,7 @@
           ? "Бездействие — когда вы не трогаете клавиатуру и мышь Mac, в любом приложении. Сон Mac закрывает базу всегда."
           : isWindows
             ? "Бездействие — когда вы не трогаете клавиатуру и мышь, в любом приложении. После сна компьютера база закрывается."
-            : "После сна компьютера база закрывается."}
+            : "Бездействие — когда вы не трогаете клавиатуру и мышь (GNOME, KDE; на других рабочих столах — когда не пользуетесь Sandiq). После сна компьютера база закрывается."}
         {#if info.touch_id_available}После перезапуска Mac и раз в 7 дней Sandiq спросит мастер-пароль, даже с Touch ID, — чтобы вы его не забыли.{:else if isMac}Touch ID на этом Mac недоступен.{/if}
       </p>
       {#if keysTaken}
