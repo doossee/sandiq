@@ -33,12 +33,15 @@ arboard = "3.7.0"
 tauri-plugin-updater = "2"
 
 [target.'cfg(windows)'.dependencies]
-# auto-lock: time since the last input, and whether the session is locked (system.rs)
+# auto-lock: time since the last input, and whether the session is locked (system.rs);
+# the `sandiq` command on the user's PATH (cli.rs)
 windows-sys = { version = "0.59.0", features = [
     "Win32_Foundation",
+    "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
     "Win32_System_SystemInformation",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [build-dependencies]

@@ -1270,7 +1270,7 @@ mod tests {
         let bank = save("Мой банк", "online.example-bank.uz");
         let titles = |v: Vec<EntrySummary>| v.into_iter().map(|e| e.id).collect::<Vec<_>>();
         // the page address decides when the app tells it
-        assert_eq!(titles(c.entries_for_window(Some("Claude"), Some("https://github.com/session"))), [gh.clone()]);
+        assert_eq!(titles(c.entries_for_window(Some("Claude"), Some("https://github.com/session"))), std::slice::from_ref(&gh));
         // otherwise the site or the name in the title
         assert_eq!(titles(c.entries_for_window(Some("Sign in to GitLab · GitLab — Mozilla Firefox"), None)), [gl]);
         assert_eq!(titles(c.entries_for_window(Some("example-bank.uz — Вход"), None)), [bank]);
