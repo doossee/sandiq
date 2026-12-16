@@ -10,15 +10,19 @@
 //! * macOS: CGEvent, which needs the Accessibility permission; the page
 //!   address and the window title come from the Accessibility API.
 //! * Windows: `SendInput` with `KEYEVENTF_UNICODE`; the window title.
-//! * Elsewhere: not supported ([`supported`] is false).
+//! * Linux under X11: XTest, each character through a spare keycode mapped to
+//!   it for the moment (in every group: the active layout does not matter);
+//!   the window in front from EWMH (`_NET_ACTIVE_WINDOW`). Wayland lets no
+//!   program type into another: there [`supported`] is false.
+//! * Elsewhere: not supported.
 
 use std::time::{Duration, Instant};
 
 /// The app that will get the keystrokes.
 #[derive(Debug, Clone)]
 pub struct Target {
-    /// macOS: the process id; Windows: the window handle.
-    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+    /// macOS: the process id; Windows: the window handle; X11: the window id.
+    #[cfg_attr(not(any(target_os = "macos", windows, target_os = "linux")), allow(dead_code))]
     handle: isize,
     /// Its name, for messages ("Claude", "Safari").
     pub app: String,
@@ -48,7 +52,12 @@ pub enum Error {
     NotPermitted,
     #[error("{0} не вышло на передний план — ничего не введено")]
     NotActivated(String),
-    #[error("клавиши ⌘, ⌥, ⌃ или ⇧ так и не отпустили — ничего не введено")]
+    #[cfg_attr(target_os = "macos", error("клавиши ⌘, ⌥, ⌃ или ⇧ так и не отпустили — ничего не введено"))]
+    #[cfg_attr(windows, error("клавиши Ctrl, Alt, Shift или Win так и не отпустили — ничего не введено"))]
+    #[cfg_attr(
+        not(any(target_os = "macos", windows)),
+        error("клавиши Ctrl, Alt, Shift или Super так и не отпустили — ничего не введено")
+    )]
     ModifiersHeld,
     #[error("на переднем плане уже не {0} — ничего не введено")]
     FocusLost(String),
@@ -65,7 +74,7 @@ const SETTLE: Duration = Duration::from_millis(200);
 
 /// Whether typing works on this system at all.
 pub fn supported() -> bool {
-    imp::SUPPORTED
+    imp::supported()
 }
 
 /// Whether Sandiq may send keystrokes (macOS: the Accessibility permission).
@@ -102,7 +111,7 @@ fn clip(s: &str) -> String {
 /// time of typing: call off the main thread (the main thread must keep running
 /// for macOS to report which app is in front).
 pub fn type_keys(t: &Target, keys: &[Key]) -> Result<(), Error> {
-    if !imp::SUPPORTED {
+    if !imp::supported() {
         return Err(Error::Unsupported);
     }
     if !imp::permitted(false) {
@@ -180,7 +189,9 @@ mod imp {
     use std::ffi::c_void;
     use std::os::raw::c_ulong;
 
-    pub const SUPPORTED: bool = true;
+    pub fn supported() -> bool {
+        true
+    }
 
     type CGEventRef = *mut c_void;
     type CGEventSourceRef = *mut c_void;
@@ -368,7 +379,9 @@ mod imp {
         GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, SetForegroundWindow,
     };
 
-    pub const SUPPORTED: bool = true;
+    pub fn supported() -> bool {
+        true
+    }
 
     pub fn permitted(_prompt: bool) -> bool {
         true
@@ -453,11 +466,254 @@ mod imp {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
+mod imp {
+    use super::{Context, Target};
+    use std::{cell::RefCell, sync::OnceLock};
+    use x11rb::{
+        connection::Connection,
+        protocol::{
+            xproto::{self, AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask, Keycode, Keysym, Window},
+            xtest::ConnectionExt as _,
+        },
+        rust_connection::RustConnection,
+    };
+
+    const NO_SYMBOL: Keysym = 0;
+    const XK_TAB: Keysym = 0xff09;
+    const XK_RETURN: Keysym = 0xff0d;
+
+    struct X {
+        conn: RustConnection,
+        root: Window,
+        active: u32,
+        pid: u32,
+        net_name: u32,
+        utf8: u32,
+    }
+
+    /// One connection for the app's life; None under Wayland, without a
+    /// display or without the XTest extension.
+    fn x() -> Option<&'static X> {
+        static X11: OnceLock<Option<X>> = OnceLock::new();
+        X11.get_or_init(|| {
+            let wayland = std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t == "wayland")
+                || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty());
+            if wayland || std::env::var_os("DISPLAY").is_none_or(|d| d.is_empty()) {
+                return None;
+            }
+            let (conn, screen) = x11rb::connect(None).ok()?;
+            conn.xtest_get_version(2, 2).ok()?.reply().ok()?;
+            let root = conn.setup().roots.get(screen)?.root;
+            let atom = |name: &str| -> Option<u32> { Some(conn.intern_atom(false, name.as_bytes()).ok()?.reply().ok()?.atom) };
+            let (active, pid, net_name, utf8) = (atom("_NET_ACTIVE_WINDOW")?, atom("_NET_WM_PID")?, atom("_NET_WM_NAME")?, atom("UTF8_STRING")?);
+            Some(X { conn, root, active, pid, net_name, utf8 })
+        })
+        .as_ref()
+    }
+
+    pub fn supported() -> bool {
+        x().is_some()
+    }
+
+    // X11 has no permission for this
+    pub fn permitted(_prompt: bool) -> bool {
+        true
+    }
+    pub fn open_permission_settings() {}
+
+    fn property(x: &X, window: Window, name: u32, ty: u32) -> Option<xproto::GetPropertyReply> {
+        x.conn.get_property(false, window, name, ty, 0, 1024).ok()?.reply().ok()
+    }
+
+    fn active_window(x: &X) -> Option<Window> {
+        let w = property(x, x.root, x.active, AtomEnum::WINDOW.into())?.value32()?.next()?;
+        (w != 0).then_some(w)
+    }
+
+    fn title(x: &X, w: Window) -> Option<String> {
+        if let Some(p) = property(x, w, x.net_name, x.utf8) {
+            if !p.value.is_empty() {
+                return Some(String::from_utf8_lossy(&p.value).into_owned());
+            }
+        }
+        // the old name: STRING (Latin-1), UTF8_STRING or COMPOUND_TEXT, whatever the program set
+        let p = property(x, w, AtomEnum::WM_NAME.into(), AtomEnum::ANY.into())?;
+        // COMPOUND_TEXT beyond Latin-1 carries escape sequences: no name rather than a wrong one
+        if p.value.is_empty() || p.value.contains(&0x1b) {
+            return None;
+        }
+        Some(match std::str::from_utf8(&p.value) {
+            Ok(s) => s.to_string(),
+            Err(_) => p.value.iter().map(|&b| b as char).collect(),
+        })
+    }
+
+    pub fn front() -> Option<Target> {
+        let x = x()?;
+        let w = active_window(x)?;
+        let pid = property(x, w, x.pid, AtomEnum::CARDINAL.into()).and_then(|p| p.value32()?.next());
+        if pid == Some(std::process::id()) {
+            return None;
+        }
+        // WM_CLASS is "instance\0Class\0": the class names the program ("firefox")
+        let class = property(x, w, AtomEnum::WM_CLASS.into(), AtomEnum::STRING.into())
+            .and_then(|p| p.value.split(|&b| b == 0).filter(|s| !s.is_empty()).nth(1).map(|s| String::from_utf8_lossy(s).into_owned()));
+        let app = class.or_else(|| title(x, w)).unwrap_or_else(|| "окно".into());
+        Some(Target { handle: w as isize, app })
+    }
+
+    pub fn is_front(t: &Target) -> bool {
+        x().and_then(active_window) == Some(t.handle as Window)
+    }
+
+    /// Asks the window manager to bring it forward (EWMH, as a pager would).
+    pub fn activate(t: &Target) {
+        let Some(x) = x() else { return };
+        let event = ClientMessageEvent::new(32, t.handle as Window, x.active, [2u32, 0, 0, 0, 0]);
+        let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+        let _ = x.conn.send_event(false, x.root, mask, event);
+        let _ = x.conn.flush();
+    }
+
+    /// Shift, Control, Alt (Mod1) or Super (Mod4) held down.
+    pub fn modifiers_down() -> bool {
+        let Some(x) = x() else { return false };
+        let (Some(keys), Some(map)) = (
+            x.conn.query_keymap().ok().and_then(|c| c.reply().ok()),
+            x.conn.get_modifier_mapping().ok().and_then(|c| c.reply().ok()),
+        ) else {
+            return false;
+        };
+        let per = map.keycodes_per_modifier() as usize;
+        [0usize, 2, 3, 6].iter().any(|&m| {
+            map.keycodes[m * per..(m + 1) * per]
+                .iter()
+                .any(|&k| k != 0 && keys.keys[k as usize / 8] & (1 << (k % 8)) != 0)
+        })
+    }
+
+    pub fn context(t: &Target) -> Context {
+        Context { title: x().and_then(|x| title(x, t.handle as Window)), url: None }
+    }
+
+    /// The keysym of a character: Latin-1 as is, the rest as Unicode keysyms.
+    pub(crate) fn keysym(c: char) -> Keysym {
+        match c {
+            '\n' => XK_RETURN,
+            '\t' => XK_TAB,
+            ' '..='~' | '\u{a0}'..='\u{ff}' => c as Keysym,
+            _ => 0x0100_0000 | c as Keysym,
+        }
+    }
+
+    /// Types through spare keycodes (ones with no symbols): each character gets
+    /// one, mapped to that character in every group and level, so neither the
+    /// active layout nor Shift changes it. A character keeps its keycode for the
+    /// whole login, so a busy program that rereads the map late still finds it
+    /// (one keycode remapped per character would give it the next character).
+    /// The keycodes are cleared again after.
+    pub struct Keyboard {
+        spare: Vec<Keycode>,
+        per: u8,
+        /// (keysym, keycode) in the order mapped; the oldest is reused first
+        mapped: RefCell<Vec<(Keysym, Keycode)>>,
+        tab: Option<Keycode>,
+        enter: Option<Keycode>,
+    }
+
+    impl Keyboard {
+        pub fn new() -> Self {
+            let mut kb = Keyboard { spare: Vec::new(), per: 0, mapped: RefCell::new(Vec::new()), tab: None, enter: None };
+            let Some(x) = x() else { return kb };
+            let (min, max) = (x.conn.setup().min_keycode, x.conn.setup().max_keycode);
+            let Some(map) = x.conn.get_keyboard_mapping(min, max - min + 1).ok().and_then(|c| c.reply().ok()) else {
+                return kb;
+            };
+            kb.per = map.keysyms_per_keycode;
+            for (i, syms) in map.keysyms.chunks(kb.per.max(1) as usize).enumerate() {
+                let code = min + i as u8;
+                if kb.spare.len() < 32 && syms.iter().all(|&s| s == NO_SYMBOL) {
+                    kb.spare.push(code);
+                }
+                if kb.tab.is_none() && syms.first() == Some(&XK_TAB) {
+                    kb.tab = Some(code);
+                }
+                if kb.enter.is_none() && syms.first() == Some(&XK_RETURN) {
+                    kb.enter = Some(code);
+                }
+            }
+            kb
+        }
+
+        fn tap(x: &X, code: Keycode) {
+            let _ = x.conn.xtest_fake_input(xproto::KEY_PRESS_EVENT, code, x11rb::CURRENT_TIME, x11rb::NONE, 0, 0, 0);
+            let _ = x.conn.xtest_fake_input(xproto::KEY_RELEASE_EVENT, code, x11rb::CURRENT_TIME, x11rb::NONE, 0, 0, 0);
+            let _ = x.conn.flush();
+        }
+
+        fn type_keysym(&self, sym: Keysym) {
+            let Some(x) = x() else { return };
+            let mut mapped = self.mapped.borrow_mut();
+            if let Some(&(_, code)) = mapped.iter().find(|(s, _)| *s == sym) {
+                Self::tap(x, code);
+                return;
+            }
+            let code = match self.spare.iter().find(|c| !mapped.iter().any(|(_, m)| m == *c)) {
+                Some(&free) => free,
+                None if !mapped.is_empty() => mapped.remove(0).1,
+                None => return,
+            };
+            let syms = vec![sym; self.per as usize];
+            let done = x.conn.change_keyboard_mapping(1, code, self.per, &syms).ok().and_then(|c| c.check().ok());
+            if done.is_none() {
+                return;
+            }
+            mapped.push((sym, code));
+            // a round trip: the new mapping is in place (and announced) before the key
+            let _ = x.conn.get_input_focus().ok().and_then(|c| c.reply().ok());
+            Self::tap(x, code);
+            let _ = x.conn.get_input_focus().ok().and_then(|c| c.reply().ok());
+        }
+
+        pub fn text(&self, units: &[u16]) {
+            for c in char::decode_utf16(units.iter().copied()).flatten() {
+                self.type_keysym(keysym(c));
+            }
+        }
+
+        pub fn special(&self, enter: bool) {
+            let Some(x) = x() else { return };
+            match if enter { self.enter } else { self.tab } {
+                Some(code) => Self::tap(x, code),
+                None => self.type_keysym(if enter { XK_RETURN } else { XK_TAB }),
+            }
+        }
+    }
+
+    impl Drop for Keyboard {
+        fn drop(&mut self) {
+            let Some(x) = x() else { return };
+            if self.mapped.borrow().is_empty() {
+                return;
+            }
+            // the program may still be reading the last keys
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            for &(_, code) in self.mapped.borrow().iter() {
+                let _ = x.conn.change_keyboard_mapping(1, code, self.per, &vec![NO_SYMBOL; self.per as usize]);
+            }
+            let _ = x.conn.flush();
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 mod imp {
     use super::{Context, Target};
 
-    pub const SUPPORTED: bool = false;
+    pub fn supported() -> bool {
+        false
+    }
 
     pub fn permitted(_prompt: bool) -> bool {
         false
@@ -498,7 +754,17 @@ mod tests {
         assert_eq!(clip(&"я".repeat(900)).chars().count(), 500);
     }
 
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn x11_keysyms() {
+        assert_eq!(imp::keysym('a'), 0x61);
+        assert_eq!(imp::keysym('ä'), 0xe4);
+        assert_eq!(imp::keysym('Ё'), 0x0100_0401);
+        assert_eq!(imp::keysym('—'), 0x0100_2014);
+        assert_eq!(imp::keysym('\t'), 0xff09);
+    }
+
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     #[test]
     fn elsewhere_says_so() {
         assert!(!supported());

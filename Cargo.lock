@@ -4305,8 +4305,10 @@ dependencies = [
  "core-foundation 0.10.1",
  "core-foundation-sys",
  "objc2-app-kit",
+ "tempfile",
  "thiserror 2.0.21",
  "windows-sys 0.59.0",
+ "x11rb",
 ]
 
 [[package]]
