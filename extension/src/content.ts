@@ -43,6 +43,9 @@ const TEXT = {
   appNotRunning: 'Приложение Sandiq не запущено.',
   hostMissing:
     'Браузер не знает, как связаться с Sandiq. Откройте Sandiq → Настройки → Браузеры → «Зарегистрировать в браузерах».',
+  hostForbidden: 'Эта копия расширения не может подключиться к Sandiq. Подробности — в окне Sandiq на панели браузера.',
+  hostFailed:
+    'Браузер не смог запустить связь с Sandiq. Откройте Sandiq → Настройки → Браузеры → «Зарегистрировать в браузерах» ещё раз.',
   timeout: 'Sandiq не отвечает. Проверьте, что приложение открыто, и повторите.',
   disconnected: 'Связь с Sandiq прервалась. Проверьте, что приложение открыто, и повторите.',
   retry: 'Повторить',
@@ -105,6 +108,10 @@ function main(): void {
         return TEXT.appNotRunning;
       case 'host-missing':
         return TEXT.hostMissing;
+      case 'host-forbidden':
+        return TEXT.hostForbidden;
+      case 'host-failed':
+        return TEXT.hostFailed;
       default:
         if (r.code === 'timeout') return TEXT.timeout;
         if (r.code === 'disconnected') return TEXT.disconnected;

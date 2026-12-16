@@ -22,8 +22,10 @@ mkdirSync(path.join(dist, 'icons'), { recursive: true });
 for (const f of ['manifest.json', 'popup.html', 'popup.css']) {
   cpSync(path.join(root, 'static', f), path.join(dist, f));
 }
+// the toolbar sizes fill their square, like other extensions' icons; the
+// larger ones (extensions page, install dialog) keep the margin Chrome asks for
 for (const size of [16, 32, 48, 128]) {
-  writeFileSync(path.join(dist, 'icons', `icon${size}.png`), iconPng(size));
+  writeFileSync(path.join(dist, 'icons', `icon${size}.png`), iconPng(size, size <= 32 ? size : undefined));
 }
 
 const options = {

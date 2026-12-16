@@ -68,6 +68,8 @@ case "$(uname -s)" in
       "$base/Google/Chrome|$base/Google/Chrome/NativeMessagingHosts"
       "$base/Chromium|$base/Chromium/NativeMessagingHosts"
       "$base/Microsoft Edge|$base/Microsoft Edge/NativeMessagingHosts"
+      "$base/BraveSoftware/Brave-Browser|$base/BraveSoftware/Brave-Browser/NativeMessagingHosts"
+      "$base/Vivaldi|$base/Vivaldi/NativeMessagingHosts"
     )
     ;;
   Linux)
@@ -76,6 +78,8 @@ case "$(uname -s)" in
       "$base/google-chrome|$base/google-chrome/NativeMessagingHosts"
       "$base/chromium|$base/chromium/NativeMessagingHosts"
       "$base/microsoft-edge|$base/microsoft-edge/NativeMessagingHosts"
+      "$base/BraveSoftware/Brave-Browser|$base/BraveSoftware/Brave-Browser/NativeMessagingHosts"
+      "$base/vivaldi|$base/vivaldi/NativeMessagingHosts"
     )
     ;;
   *)

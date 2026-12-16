@@ -205,6 +205,18 @@
     }
   }
 
+  // names where it registered: the browser you use must be among them
+  async function registerBrowsers() {
+    try {
+      const names = await api.installBrowserHost();
+      sheetError = "";
+      toast(`Готово: Sandiq зарегистрирован в ${names.join(", ")}. Если браузер открыт, нажмите «Повторить» в окне расширения.`, "info", 8000);
+      onChanged();
+    } catch (e) {
+      sheetError = errorText(e);
+    }
+  }
+
   // Touch ID is switched on only with the master password
   let touchAsk = $state(false);
   let touchPassword = $state("");
@@ -675,7 +687,7 @@
       </div>
       <p class="g-foot">Расширение Sandiq для Chrome и Edge подключается к приложению через Native Messaging и подтверждается шестизначным кодом.</p>
       <div class="p-actions end">
-        <button class="btn" onclick={() => run(() => api.installBrowserHost(), "Готово: браузеры найдут Sandiq")}>Зарегистрировать в браузерах</button>
+        <button class="btn" onclick={registerBrowsers}>Зарегистрировать в браузерах</button>
       </div>
     {:else if tab === "terminal"}
       <div class="group">

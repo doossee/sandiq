@@ -430,6 +430,9 @@ ID расширения: `bhlpibdigffbkniamnjlcohffbebnhfo` (у копии из 
 `kclejbiihamgljojkfmoghpddhgjkjke`; приложение пускает обе). Готовое расширение — `sandiq-extension_<версия>.zip`
 в [Releases](https://github.com/doossee/sandiq/releases/latest): распакуйте в постоянную папку, затем
 Chrome → `chrome://extensions` → «Режим разработчика» → «Загрузить распакованное» → эта папка.
+Файл `…_chrome-web-store.zip` — только для загрузки в магазин: распакованный, он получает
+другой ID, и приложение его не пустит. Копию из папки Chrome не обновляет — новую версию
+ставьте так же; расширение из Chrome Web Store обновляется само.
 Собрать самому (подробности — в [extension/README.md](extension/README.md)):
 
 ```bash

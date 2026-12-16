@@ -686,15 +686,23 @@ pub fn unpair(app: tauri::AppHandle, client_id: String) -> R<()> {
 }
 
 /// Registers the bundled sandiq-native-host with the installed browsers.
+/// Returns the browsers' names.
 #[tauri::command]
 pub fn install_browser_host() -> R<Vec<String>> {
     use sandiq_bridge::install;
     let host = install::find_host_binary().ok_or("sandiq-native-host не найден рядом с приложением")?;
     let written = install::install(&host, install::EXTENSION_IDS).map_err(err)?;
     if written.is_empty() {
-        return Err("Не найден ни один браузер (Chrome, Edge, Chromium, Brave)".into());
+        return Err("Не найден ни один браузер, в котором Sandiq умеет регистрироваться (Chrome, Edge, Chromium, Brave, Vivaldi)".into());
     }
-    Ok(written.iter().map(|p| p.display().to_string()).collect())
+    let mut names: Vec<String> = Vec::new();
+    for w in &written {
+        let name = install::browser_of(w).to_string();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Ok(names)
 }
 
 /// The vaults on this computer (the switcher, Settings).

@@ -330,3 +330,29 @@ jobs:
             fi
             gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "Sandiq ${TAG#v}" "${args[@]}"
           fi
+
+  chrome-web-store:
+    # Chrome updates the extension by itself wherever it came from the store:
+    # each release goes there for review. Keys not set up, or the previous
+    # version still in review, must not fail the release (setup:
+    # extension/store/README.md, "Новые версии в магазин — сами").
+    name: Chrome Web Store
+    if: needs.plan.outputs.tag != ''
+    needs: [plan, release]
+    runs-on: ubuntu-22.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandiq-extension
+          path: ext
+      - name: Upload and submit for review
+        env:
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID || secrets.CWS_PUBLISHER_ID }}
+        run: extension/scripts/cws-publish.sh ext/*_chrome-web-store.zip

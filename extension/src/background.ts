@@ -57,6 +57,8 @@ function failure(e: unknown): Failure {
     switch (e.code) {
       case 'app-not-running':
       case 'host-missing':
+      case 'host-forbidden':
+      case 'host-failed':
       case 'not-paired':
       case 'pairing':
       case 'locked':

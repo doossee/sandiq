@@ -37,6 +37,7 @@ pub fn manifest_dirs() -> Vec<PathBuf> {
             "Library/Application Support/Microsoft Edge/NativeMessagingHosts",
             "Library/Application Support/Chromium/NativeMessagingHosts",
             "Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts",
+            "Library/Application Support/Vivaldi/NativeMessagingHosts",
         ]
     } else {
         &[
@@ -44,6 +45,7 @@ pub fn manifest_dirs() -> Vec<PathBuf> {
             ".config/microsoft-edge/NativeMessagingHosts",
             ".config/chromium/NativeMessagingHosts",
             ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts",
+            ".config/vivaldi/NativeMessagingHosts",
         ]
     };
     rel.iter().map(|r| home.join(r)).collect()
@@ -78,6 +80,8 @@ const WINDOWS_BROWSERS: &[(&str, &str)] = &[
     (r"Software\Microsoft\Edge\NativeMessagingHosts", r"Microsoft\Edge\User Data"),
     (r"Software\Chromium\NativeMessagingHosts", r"Chromium\User Data"),
     (r"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts", r"BraveSoftware\Brave-Browser\User Data"),
+    // Vivaldi reads Chrome's key
+    (r"Software\Google\Chrome\NativeMessagingHosts", r"Vivaldi\User Data"),
 ];
 
 /// Windows: the one manifest file every browser's registry key points to.
@@ -107,6 +111,9 @@ fn install_windows(
             continue;
         }
         let key = format!(r"{key}\{HOST_NAME}");
+        if set.contains(&PathBuf::from(format!(r"HKCU\{key}"))) {
+            continue;
+        }
         set_key(&key, &file.to_string_lossy())?;
         set.push(PathBuf::from(format!(r"HKCU\{key}")));
     }
@@ -203,6 +210,20 @@ pub fn refresh(host_path: &Path, extension_ids: &[&str]) -> std::io::Result<Vec<
     Ok(written)
 }
 
+/// The browser a written manifest or registry key is for ("Chrome", "Edge"…),
+/// so the app can say where it registered.
+pub fn browser_of(written: &Path) -> &'static str {
+    let s = written.to_string_lossy().to_lowercase();
+    // "chromium" before "chrome" would not matter (it does not contain it), but
+    // Edge's and Brave's folders and keys must win over the generic names
+    for (needle, name) in [("brave", "Brave"), ("vivaldi", "Vivaldi"), ("edge", "Edge"), ("chromium", "Chromium"), ("chrome", "Chrome")] {
+        if s.contains(needle) {
+            return name;
+        }
+    }
+    "браузер"
+}
+
 /// Is it this app's registration: our host name, started from `host_path`?
 fn registers(manifest: &str, host_path: &Path) -> bool {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(manifest) else { return false };
@@ -285,10 +306,47 @@ mod tests {
         let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(json["path"], r"C:\Program Files\Sandiq\sandiq-native-host.exe");
         assert_eq!(json["allowed_origins"].as_array().unwrap().len(), EXTENSION_IDS.len());
+        // Vivaldi reads Chrome's key: one key for both
+        let both = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(both.path().join(r"Google\Chrome\User Data")).unwrap();
+        std::fs::create_dir_all(both.path().join(r"Vivaldi\User Data")).unwrap();
+        let mut n = 0;
+        let set = install_windows(host, EXTENSION_IDS, both.path(), &mut |_, _| {
+            n += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!((set.len(), n), (1, 1));
         // no browser at all: the manifest is written, no key is set
         let empty = tempfile::tempdir().unwrap();
         let none = install_windows(host, EXTENSION_IDS, empty.path(), &mut |_, _| panic!("no browser")).unwrap();
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn written_places_name_their_browser() {
+        for (path, name) in [
+            ("/home/a/.config/google-chrome/NativeMessagingHosts/app.sandiq.host.json", "Chrome"),
+            ("/Users/a/Library/Application Support/Microsoft Edge/NativeMessagingHosts/x.json", "Edge"),
+            ("/home/a/.config/chromium/NativeMessagingHosts/x.json", "Chromium"),
+            ("/home/a/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/x.json", "Brave"),
+            ("/Users/a/Library/Application Support/Vivaldi/NativeMessagingHosts/x.json", "Vivaldi"),
+            (r"HKCU\Software\Microsoft\Edge\NativeMessagingHosts\app.sandiq.host", "Edge"),
+            (r"HKCU\Software\Google\Chrome\NativeMessagingHosts\app.sandiq.host", "Chrome"),
+        ] {
+            assert_eq!(browser_of(Path::new(path)), name, "{path}");
+        }
+    }
+
+    #[test]
+    fn the_extension_knows_the_same_extensions() {
+        // the extension names them when the browser will not let a copy in
+        let ts = include_str!("../../../extension/src/lib/ids.ts");
+        let ids: Vec<&str> = ts
+            .split('\'')
+            .filter(|s| s.len() == 32 && s.bytes().all(|b| (b'a'..=b'p').contains(&b)))
+            .collect();
+        assert_eq!(ids, EXTENSION_IDS);
     }
 
     #[test]

@@ -276,6 +276,18 @@ test('app not running, missing host, timeout', async () => {
   });
   assert.deepEqual(await missing.connectionState(), { state: 'host-missing' });
 
+  // a registration that does not list this copy, and one whose program is gone
+  const foreign = new VaultClient({
+    connect: () => app.port('Access to the specified native messaging host is forbidden.'),
+    store: mem.store,
+  });
+  assert.deepEqual(await foreign.connectionState(), { state: 'host-forbidden' });
+  const moved = new VaultClient({
+    connect: () => app.port('Failed to start native messaging host.'),
+    store: mem.store,
+  });
+  assert.deepEqual(await moved.connectionState(), { state: 'host-failed' });
+
   const silent = new FakeApp({ approve: true });
   const c3 = new VaultClient({ connect: () => silent.port(), store: mem.store, requestTimeoutMs: 50 });
   silent.opts.silent = true;

@@ -209,6 +209,7 @@
     import_apply: (a) => wait(700).then(() => { const r = importReport(params.get("file") === "kdbx"); entries.push({ id: "i1", title: "Imported", username: "me", urls: [], tags: [], group: a.group ? [a.group] : [], has_password: true, has_otp: false, attachments: [], in_trash: false, trashed_at: null, modified: day(29) }); emit("vault://changed", {}); return r; }),
     import_remove_file: () => wait(200, null),
     backup: () => wait(1200).then(() => { if (params.get("backupfail")) throw "на флешке нет места"; return "/Volumes/USB/vault-2026-11-29.kdbx"; }),
+    install_browser_host: () => ["Chrome", "Edge"],
     update_settings: (a) => {
       const { device_name, ...rest } = a.patch;
       if (device_name) state.device = device_name;

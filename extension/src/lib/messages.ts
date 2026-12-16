@@ -18,6 +18,8 @@ export type Status =
   | 'ok'
   | 'app-not-running'
   | 'host-missing'
+  | 'host-forbidden'
+  | 'host-failed'
   | 'not-paired'
   | 'pairing'
   | 'locked'
@@ -95,6 +97,8 @@ export type PopupState =
   | { state: 'pairing'; code: string }
   | { state: 'app-not-running' }
   | { state: 'host-missing' }
+  | { state: 'host-forbidden' }
+  | { state: 'host-failed' }
   | { state: 'error'; code?: string; message?: string };
 
 export const HOST_NAME = 'app.sandiq.host';

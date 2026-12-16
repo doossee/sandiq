@@ -1,5 +1,6 @@
 // Toolbar popup: connection state, pairing, unlock, entries for the current tab.
 import type { ActionResult, EntrySummary, PopupRequest, PopupState } from './lib/messages.ts';
+import { SANDIQ_EXTENSION_IDS } from './lib/ids.ts';
 
 const view = document.getElementById('view') as HTMLElement;
 const siteEl = document.getElementById('site') as HTMLElement;
@@ -93,6 +94,12 @@ function retry(): void {
 }
 
 const IS_MAC = /Mac/i.test(navigator.platform);
+const IS_WINDOWS = /Win/i.test(navigator.platform);
+
+/** This copy's ID, for "which extension is this?" when the app will not let it in. */
+function idLine(): HTMLElement {
+  return h('p', { class: 'muted small' }, `ID расширения: ${chrome.runtime.id}`);
+}
 
 async function refresh(): Promise<void> {
   clearTimeout(pollTimer);
@@ -119,7 +126,48 @@ function render(st: PopupState, id: number | undefined): void {
           {},
           'Браузер не знает, как связаться с приложением. Откройте Sandiq → Настройки → Браузеры → «Зарегистрировать в браузерах» и нажмите «Повторить».',
         ),
-        h('p', { class: 'muted small' }, 'Или запустите install-host.sh из папки расширения.'),
+        h(
+          'p',
+          { class: 'muted small' },
+          'Sandiq регистрируется в Chrome, Edge, Chromium, Brave и Vivaldi.' +
+            (IS_WINDOWS ? '' : ' Или запустите install-host.sh из папки расширения.'),
+        ),
+        idLine(),
+        button('Повторить', retry, true),
+      );
+      return;
+    case 'host-forbidden': {
+      // the browser found Sandiq, but its registration does not list this copy
+      const ours = SANDIQ_EXTENSION_IDS.includes(chrome.runtime.id);
+      show(
+        h('h2', {}, 'Эта копия расширения не допущена'),
+        ours
+          ? h(
+              'p',
+              {},
+              'Sandiq знает это расширение с версии 0.5.5. Обновите приложение, затем Настройки → Браузеры → «Зарегистрировать в браузерах» и «Повторить».',
+            )
+          : h(
+              'p',
+              {},
+              'Sandiq пускает только своё расширение: из Chrome Web Store или из файла sandiq-extension_<версия>.zip со страницы выпусков. У этой копии другой ID — так бывает, если распаковать файл …_chrome-web-store.zip: он только для загрузки в магазин. Удалите эту копию и поставьте нужную.',
+            ),
+        idLine(),
+        button('Повторить', retry, true),
+      );
+      return;
+    }
+    case 'host-failed':
+      show(
+        h('h2', {}, 'Не удалось запустить связь с Sandiq'),
+        h(
+          'p',
+          {},
+          IS_MAC
+            ? 'Браузер нашёл Sandiq, но не смог запустить его программу связи. Так бывает, если приложение переместили, удалили или запустили прямо с образа диска. Перенесите Sandiq в «Программы», откройте его оттуда, затем Настройки → Браузеры → «Зарегистрировать в браузерах».'
+            : 'Браузер нашёл Sandiq, но не смог запустить его программу связи. Так бывает, если приложение переместили или удалили. Установите Sandiq заново, затем Настройки → Браузеры → «Зарегистрировать в браузерах».',
+        ),
+        idLine(),
         button('Повторить', retry, true),
       );
       return;

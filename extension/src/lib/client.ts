@@ -24,6 +24,8 @@ export const PAIR_TIMEOUT_MS = 180_000;
 export type ErrorCode =
   | 'app-not-running'
   | 'host-missing'
+  | 'host-forbidden'
+  | 'host-failed'
   | 'not-paired'
   | 'pairing'
   | 'locked'
@@ -98,6 +100,8 @@ export type ConnectionState =
   | { state: 'pairing'; code: string }
   | { state: 'app-not-running' }
   | { state: 'host-missing' }
+  | { state: 'host-forbidden' }
+  | { state: 'host-failed' }
   | { state: 'error'; code: ErrorCode; message?: string };
 
 export interface PairingHandle {
@@ -173,8 +177,7 @@ export class VaultClient {
     } catch {
       /* already gone */
     }
-    const code: ErrorCode = /not found|forbidden/i.test(reason ?? '') ? 'host-missing' : 'disconnected';
-    this.failAll(new VaultError(code, reason));
+    this.failAll(new VaultError(portFailure(reason), reason));
   }
 
   private failAll(err: Error): void {
@@ -395,14 +398,31 @@ export class VaultClient {
   }
 }
 
+/**
+ * What Chrome's reason for closing the port means (chrome.runtime.lastError):
+ * no registration of the host ("…host not found"), a registration that does not
+ * list this extension's ID ("Access to … is forbidden"), or a registration whose
+ * program cannot be started — the app was moved or removed ("Failed to start …").
+ * Anything else, such as the app quitting, is a broken connection.
+ */
+export function portFailure(reason?: string): ErrorCode {
+  const r = reason ?? '';
+  if (/forbidden/i.test(r)) return 'host-forbidden';
+  if (/not found/i.test(r)) return 'host-missing';
+  if (/failed to start/i.test(r)) return 'host-failed';
+  return 'disconnected';
+}
+
 export function stateFromError(e: unknown): ConnectionState {
   const code: ErrorCode = e instanceof VaultError ? e.code : 'internal';
   switch (code) {
     case 'app-not-running':
     case 'host-missing':
+    case 'host-forbidden':
+    case 'host-failed':
     case 'not-paired':
     case 'locked':
-      return { state: code as 'app-not-running' | 'host-missing' | 'not-paired' | 'locked' };
+      return { state: code as 'app-not-running' | 'host-missing' | 'host-forbidden' | 'host-failed' | 'not-paired' | 'locked' };
     default:
       return { state: 'error', code, message: e instanceof Error ? e.message : String(e) };
   }
