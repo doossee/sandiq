@@ -185,6 +185,19 @@ describe('Sandiq extension in Chromium', { skip: SKIP }, () => {
     });
   }
 
+  test('one icon per field: none on a transparent field, one where fields lie on top of each other', async () => {
+    const normal = await open('https://github.com/login');
+    await iconsReady(normal);
+    await normal.waitForTimeout(800);
+    assert.equal(await visibleIcons(context, normal), 2, 'login and password');
+    await normal.close();
+    const page = await open('https://app.example.uz/stacked');
+    await iconsReady(page);
+    await page.waitForTimeout(800);
+    assert.equal(await visibleIcons(context, page), 2, 'one icon in each of the two forms');
+    await page.close();
+  });
+
   test('clickjacking: a covered or restyled Sandiq UI ignores clicks (audit H1)', async () => {
     const page = await open('https://evil.example.uz/overlay');
     await iconsReady(page);

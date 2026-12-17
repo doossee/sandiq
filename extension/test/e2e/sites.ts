@@ -80,6 +80,22 @@ const ROUTES: Record<string, Handler> = {
     ),
   }),
   'app.example.uz GET /login': () => ({ html: EXAMPLE_LOGIN }),
+  // the first step of a sign-in that keeps the password field over the email
+  // field: hidden by opacity, or only by transparent colours
+  'app.example.uz GET /stacked': () => ({
+    html: page(
+      'Sign in',
+      `<style>.stack { position: relative; width: 340px; } .stack input[type=password] { position: absolute; left: 0; top: 8px; margin: 0; }</style>
+       <form id="f1"><div class="stack">
+         <input type="email" id="email1" autocomplete="username">
+         <input type="password" id="pass1" autocomplete="current-password" style="opacity: 0">
+       </div><button>Continue</button></form>
+       <form id="f2"><div class="stack">
+         <input type="email" id="email2" autocomplete="username">
+         <input type="password" id="pass2" autocomplete="current-password" style="color: transparent; background: transparent; border-color: transparent">
+       </div><button>Continue</button></form>`,
+    ),
+  }),
   // Attacks from a sibling subdomain (security audit H1, M2).
   // 1. Clickjacking: once the extension's UI is in the page, cover it with a
   //    decoy that lets clicks through, and try to restyle its host.

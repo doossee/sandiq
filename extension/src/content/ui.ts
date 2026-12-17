@@ -165,6 +165,43 @@ function hostLooksIntact(host: HTMLElement, win: Window): boolean {
   );
 }
 
+type Placed = { field: HTMLInputElement; icon: HTMLButtonElement; r: DOMRect };
+
+/**
+ * Whether the field can be seen: laid out, not `visibility: hidden` and not
+ * transparent (opacity 0 on it or above it) — a page may keep a field it hides
+ * that way, and an icon over nothing is confusing.
+ */
+function seen(field: HTMLInputElement): boolean {
+  const f = field as Element & { checkVisibility?: (o?: object) => boolean };
+  return (
+    f.checkVisibility?.({ opacityProperty: true, checkOpacity: true, visibilityProperty: true, checkVisibilityCSS: true }) !==
+    false
+  );
+}
+
+/** How much of the smaller of two boxes lies inside the other (0–1). */
+export function overlap(a: DOMRectReadOnly, b: DOMRectReadOnly): number {
+  const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+  const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+  if (w <= 0 || h <= 0) return 0;
+  const smaller = Math.min(a.width * a.height, b.width * b.height);
+  return smaller > 0 ? (w * h) / smaller : 0;
+}
+
+/** Of two overlapping fields, the one a click in their common part reaches. */
+function top(a: Placed, b: Placed): Placed {
+  const x = (Math.max(a.r.left, b.r.left) + Math.min(a.r.right, b.r.right)) / 2;
+  const y = (Math.max(a.r.top, b.r.top) + Math.min(a.r.bottom, b.r.bottom)) / 2;
+  const root = a.field.getRootNode() as Document | ShadowRoot;
+  const stack = typeof root.elementsFromPoint === 'function' ? root.elementsFromPoint(x, y) : [];
+  const ia = stack.indexOf(a.field);
+  const ib = stack.indexOf(b.field);
+  if (ia >= 0 && (ib < 0 || ia < ib)) return a;
+  if (ib >= 0) return b;
+  return a.field.ownerDocument.activeElement === b.field ? b : a;
+}
+
 export class PageUi {
   private readonly doc: Document;
   private host: HTMLElement | null = null;
@@ -341,12 +378,26 @@ export class PageUi {
   reposition(): void {
     const vw = this.doc.documentElement.clientWidth || this.doc.defaultView!.innerWidth;
     const vh = this.doc.documentElement.clientHeight || this.doc.defaultView!.innerHeight;
+    const shown: Placed[] = [];
     for (const [field, icon] of this.icons) {
       const r = field.getBoundingClientRect();
       const visible =
         field.isConnected && r.width >= 40 && r.height >= 14 && r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
-      const shown = visible && (field as Element & { checkVisibility?: () => boolean }).checkVisibility?.() !== false;
-      if (!shown) {
+      if (visible && seen(field)) shown.push({ field, icon, r });
+      else icon.style.display = 'none';
+    }
+    // fields on top of each other (a sign-in step that keeps the next field,
+    // made invisible, over the first one): one icon, on the field that gets
+    // the clicks
+    const covered = new Set<HTMLButtonElement>();
+    for (let i = 0; i < shown.length; i++) {
+      for (let j = i + 1; j < shown.length; j++) {
+        const [a, b] = [shown[i]!, shown[j]!];
+        if (overlap(a.r, b.r) > 0.5) covered.add((top(a, b) === a ? b : a).icon);
+      }
+    }
+    for (const { icon, r } of shown) {
+      if (covered.has(icon)) {
         icon.style.display = 'none';
         continue;
       }
