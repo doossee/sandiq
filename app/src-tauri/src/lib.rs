@@ -326,9 +326,10 @@ pub fn run() {
             app.manage(core.clone());
             app.manage(windows::Windows::default());
             // An expired Touch ID key (older than the allowed days, or stored
-            // before this boot) is deleted now, not on the next Touch ID try.
+            // before this boot) is deleted now, not on the next Touch ID try;
+            // Touch ID stays on and the next master-password unlock renews it.
             if core.quick_unlock_state().is_some() && !core.quick_unlock_usable() {
-                let _ = core.set_quick_unlock(false, None);
+                core.expire_quick_unlock();
             }
 
             // the terminal command copied from an older AppImage follows the update

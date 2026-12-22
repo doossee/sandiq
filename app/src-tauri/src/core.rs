@@ -482,7 +482,7 @@ impl Core {
     }
 
     fn enable_quick_unlock_with(&self, key: &MasterKey) -> Result<(), String> {
-        let mode = sandiq_macos::store(&self.keychain_account(), &key.component_bytes()).map_err(err)?;
+        let mode = keychain_store(&self.keychain_account(), &key.component_bytes()).map_err(err)?;
         let state = QuickUnlockState {
             set_at: now_unix(),
             mode: match mode {
@@ -515,6 +515,23 @@ impl Core {
         self.enable_quick_unlock_with(&key)
     }
 
+    /// The Touch ID key is older than the allowed days or from before this
+    /// boot: the key goes, the choice stays. The unlock screen then asks for
+    /// the master password, and that unlock stores a new key (`unlock`).
+    /// Turning Touch ID off here instead left it off for good: after every
+    /// restart each unlock needed the master password.
+    pub fn expire_quick_unlock(&self) {
+        let Some(mut state) = self.quick_unlock_state() else { return };
+        sandiq_macos::clear(&self.keychain_account());
+        if state.set_at == 0 {
+            return;
+        }
+        state.set_at = 0;
+        if let Ok(bytes) = serde_json::to_vec(&state) {
+            let _ = sandiq_core::store::write_atomic(&self.quick_unlock_file(), &bytes);
+        }
+    }
+
     /// Re-stores the Touch ID key after the master password changed (the
     /// person has just typed the new password).
     pub fn refresh_quick_unlock(&self) -> Result<(), String> {
@@ -527,7 +544,7 @@ impl Core {
             .quick_unlock_state()
             .ok_or_else(|| format!("{} не настроен", sandiq_macos::BIOMETRY))?;
         if !self.quick_unlock_usable() {
-            let _ = self.set_quick_unlock(false, None);
+            self.expire_quick_unlock();
             return Err("Нужен мастер-пароль (после перезагрузки и раз в неделю)".into());
         }
         let mode = match state.mode.as_str() {
@@ -944,7 +961,7 @@ impl Core {
         }
         // an expired Touch ID key of that vault goes now, not at the next try
         if self.quick_unlock_state().is_some() && !self.quick_unlock_usable() {
-            let _ = self.set_quick_unlock(false, None);
+            self.expire_quick_unlock();
         }
         self.emit("vault://switched", json!({ "id": info.id, "name": info.name }));
         Ok(())
@@ -1195,6 +1212,15 @@ fn clear_clipboard() -> Result<(), String> {
     clipboard()?.clear().map_err(err)
 }
 
+#[cfg(not(test))]
+fn keychain_store(account: &str, key: &[u8]) -> Result<sandiq_macos::QuickUnlockMode, sandiq_macos::Error> {
+    sandiq_macos::store(account, key)
+}
+#[cfg(test)]
+fn keychain_store(_account: &str, _key: &[u8]) -> Result<sandiq_macos::QuickUnlockMode, sandiq_macos::Error> {
+    Ok(sandiq_macos::QuickUnlockMode::TouchIdGate)
+}
+
 #[cfg(test)]
 thread_local! {
     pub static FAKE_CLIPBOARD: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
@@ -1296,6 +1322,31 @@ mod tests {
         assert_eq!(titles(c.entries_for_window(Some("GitHub Desktop"), None)), [gh]);
         assert!(c.entries_for_window(Some("Claude"), None).is_empty());
         assert!(c.entries_for_window(None, None).is_empty());
+    }
+
+    #[test]
+    fn expired_touch_id_stays_on_and_comes_back_after_the_master_password() {
+        let (_t, c, _) = core();
+        let old = QuickUnlockState { set_at: now_unix() - 8 * 86_400, mode: "keychain-biometry".into() };
+        std::fs::write(c.quick_unlock_file(), serde_json::to_vec(&old).unwrap()).unwrap();
+        assert!(!c.quick_unlock_usable());
+        // at start, on a Touch ID try, on a vault switch
+        c.expire_quick_unlock();
+        let state = c.quick_unlock_state().expect("Touch ID is still chosen");
+        assert_eq!(state.set_at, 0);
+        assert_eq!(state.mode, "keychain-biometry");
+        assert!(c.unlock_quick().is_err());
+        assert!(c.quick_unlock_state().is_some());
+        // the master password stores a new key
+        c.lock("manual");
+        c.unlock(PW).unwrap();
+        let state = c.quick_unlock_state().unwrap();
+        assert!(state.set_at + 60 > now_unix(), "set_at {}", state.set_at);
+        // turned off by the person: stays off
+        c.set_quick_unlock(false, None).unwrap();
+        c.lock("manual");
+        c.unlock(PW).unwrap();
+        assert!(c.quick_unlock_state().is_none());
     }
 
     #[test]
