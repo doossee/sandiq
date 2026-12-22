@@ -62,6 +62,8 @@
 
   onMount(() => {
     refresh();
+    // a fresh page holds no unsaved edits
+    api.mainDirty(false).catch(() => {});
     const note = takeNoteAfterReload();
     if (note) toast(note, "info", 8000);
     const subs = [
@@ -98,6 +100,16 @@
       }),
       on("vault://remote-key-changed", () => (askNewPassword = true)),
     ];
+    // listening now: what the app kept for this window (it may have been made
+    // just for an unlock or a pairing request) comes after this
+    Promise.all(subs)
+      .then(async () => {
+        await api.pageReady();
+        const waiting = await api.pairingRequests();
+        const shown = new Set(pairings.map((p) => p.request));
+        pairings = [...pairings, ...waiting.filter((p) => !shown.has(p.request))];
+      })
+      .catch(() => {});
     return () => subs.forEach((s) => s.then((u) => u()));
   });
 </script>

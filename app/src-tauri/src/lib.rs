@@ -8,6 +8,7 @@ pub mod core;
 mod menubar;
 mod system;
 mod update;
+mod windows;
 
 use std::{
     sync::{Arc, Mutex},
@@ -19,7 +20,7 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::TrayIconBuilder,
-    AppHandle, Emitter, Manager, RunEvent, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, RunEvent, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use sandiq_core::{config::Paths, Vault};
@@ -42,12 +43,18 @@ const QUICK_SHORTCUT: Shortcut = Shortcut {
     id: 0,
 };
 
+/// Opens the main window (making it if it was closed).
 pub fn show_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
-    }
+    windows::with(app, "main", windows::present);
+}
+
+/// Opens the main window and sends its page `event` once it listens.
+pub fn show_main_with(app: &AppHandle, event: &'static str, payload: Value) {
+    let app2 = app.clone();
+    windows::with(app, "main", move |w| {
+        windows::present(w);
+        let _ = app2.emit_to("main", event, payload);
+    });
 }
 
 /// A shortcut pressed while the vault is locked: what it asked for, so that
@@ -71,19 +78,19 @@ const RESUME_FOR: Duration = Duration::from_secs(5 * 60);
 /// The vault is locked: asks for the password in the main window and
 /// remembers `mode` ("copy" ⌥Space, "type" ⇧⌥Space) for after.
 pub fn ask_unlock_for(app: &AppHandle, mode: &'static str) {
+    // no main window at all (closed) counts as hidden
     let hide_main = app
         .get_webview_window("main")
         .map(|w| !w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false))
-        .unwrap_or(false);
+        .unwrap_or(true);
     let resume = app.state::<Resume>();
     let mut pending = resume.0.lock().unwrap_or_else(|e| e.into_inner());
     // pressed again while still waiting: the main window was shown by us
     let hide_main = hide_main || pending.as_ref().is_some_and(|p| p.hide_main && p.at.elapsed() < RESUME_FOR);
     *pending = Some(Pending { mode, at: Instant::now(), hide_main });
     drop(pending);
-    show_main(app);
     let source = if mode == "type" { "type" } else { "quick" };
-    let _ = app.emit("vault://unlock-request", json!({ "source": source }));
+    show_main_with(app, "vault://unlock-request", json!({ "source": source }));
 }
 
 /// A shortcut asked for `mode` and is still waiting for the vault to open.
@@ -107,8 +114,9 @@ pub fn resume_after_unlock(app: &AppHandle) {
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
         if p.hide_main {
+            // closed, not hidden: it holds no memory while the search window is used
             if let Some(w) = app.get_webview_window("main") {
-                let _ = w.hide();
+                let _ = w.close();
             }
         }
         // a moment for the Touch ID prompt to go and the focus to settle:
@@ -123,10 +131,11 @@ pub fn resume_after_unlock(app: &AppHandle) {
 }
 
 fn toggle_quick(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("quick") else { return };
-    if w.is_visible().unwrap_or(false) {
-        let _ = w.hide();
-        return;
+    if let Some(w) = app.get_webview_window("quick") {
+        if w.is_visible().unwrap_or(false) {
+            let _ = w.hide();
+            return;
+        }
     }
     let core = app.state::<Arc<Core>>();
     if !core.is_unlocked() {
@@ -144,15 +153,18 @@ pub fn show_quick(app: &AppHandle) {
 
 /// The quick search window to copy ("copy") or to type into the app that was
 /// in front ("type", ⇧⌥Space).
+/// The window is made on the first use and kept while it is used (see windows.rs).
 pub fn show_quick_mode(app: &AppHandle, mode: &str) {
-    let Some(w) = app.get_webview_window("quick") else { return };
     if !app.state::<Arc<Core>>().is_unlocked() {
         return;
     }
-    let _ = w.center();
-    let _ = w.show();
-    let _ = w.set_focus();
-    let _ = app.emit_to("quick", "vault://quick-open", json!({ "mode": mode }));
+    let (app2, mode) = (app.clone(), mode.to_string());
+    windows::with(app, "quick", move |w| {
+        let _ = w.center();
+        let _ = w.show();
+        let _ = w.set_focus();
+        let _ = app2.emit_to("quick", "vault://quick-open", json!({ "mode": mode }));
+    });
 }
 
 /// The browser bridge talks to the vault through this.
@@ -168,8 +180,7 @@ impl sandiq_bridge::Backend for BridgeBackend {
     fn request_unlock(&self) {
         let app = self.app.clone();
         let _ = self.app.run_on_main_thread(move || {
-            show_main(&app);
-            let _ = app.emit("vault://unlock-request", json!({ "source": "browser" }));
+            show_main_with(&app, "vault://unlock-request", json!({ "source": "browser" }));
         });
     }
     fn confirm_pairing(&self, name: &str, code: &str) -> bool {
@@ -313,6 +324,7 @@ pub fn run() {
             });
             let core = Core::new(paths.clone(), emit);
             app.manage(core.clone());
+            app.manage(windows::Windows::default());
             // An expired Touch ID key (older than the allowed days, or stored
             // before this boot) is deleted now, not on the next Touch ID try.
             if core.quick_unlock_state().is_some() && !core.quick_unlock_usable() {
@@ -331,12 +343,14 @@ pub fn run() {
             // auto-lock and clipboard clearing; on Windows also the screen lock
             // (Win+L), which has no notification without a window of our own
             let c = core.clone();
+            let h = handle.clone();
             std::thread::spawn(move || {
                 let mut was_locked = false;
                 loop {
                     std::thread::sleep(Duration::from_secs(1));
                     c.clear_clipboard_if_ours(false);
                     c.autolock_tick();
+                    windows::tick(&h);
                     let locked = system::screen_locked();
                     if locked && !was_locked {
                         c.screen_locked();
@@ -407,23 +421,26 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Regular);
 
-            // Both pages call app_info as soon as they load (even the hidden quick window).
-            // Start their webviews only after all command state is registered.
-            let windows = &app.config().app.windows;
-            for window in windows.iter().filter(|window| !window.create) {
-                WebviewWindowBuilder::from_config(&handle, window)?.build()?;
-            }
+            // The page calls app_info as soon as it loads: the window is made
+            // only after all command state is registered. The search window is
+            // made on the first ⌥Space.
+            show_main(&handle);
             Ok(())
         })
         .on_menu_event(|app, event| menubar::handle(app, &event))
         .on_window_event(|window, event| match event {
-            // closing the main window keeps the app in the menu bar
+            // closing the main window keeps the app in the menu bar; the
+            // window itself goes, unless it holds unsaved changes
             WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
-                api.prevent_close();
-                let _ = window.hide();
+                if let Some(w) = window.app_handle().get_webview_window("main") {
+                    if windows::main_closing(&w) {
+                        api.prevent_close();
+                    }
+                }
                 // closed instead of unlocked: the shortcut is not waiting any more
                 forget_unlock_request(window.app_handle());
             }
+            WindowEvent::Destroyed => windows::destroyed(window.app_handle(), window.label()),
             WindowEvent::Focused(false) if window.label() == "quick" => {
                 let _ = window.hide();
             }
@@ -501,6 +518,9 @@ pub fn run() {
             commands::open_in_main,
             commands::hide_quick,
             commands::show_main,
+            commands::page_ready,
+            commands::main_dirty,
+            commands::pairing_requests,
             autotype::type_target,
             autotype::type_permission,
             autotype::type_entry,
@@ -508,11 +528,15 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building Sandiq")
-        .run(|app, event| {
+        .run(|app, event| match event {
+            // the last window was closed: Sandiq stays in the menu bar
+            RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
             // ⌘Q, the menu-bar "Quit" and a system shutdown all end up here:
             // lock, which also clears a password still on the clipboard
-            if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
-                app.state::<Arc<Core>>().lock("quit");
-            }
+            RunEvent::ExitRequested { .. } | RunEvent::Exit => app.state::<Arc<Core>>().lock("quit"),
+            // a click on the Dock icon with no window open
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { has_visible_windows: false, .. } => show_main(app),
+            _ => {}
         });
 }

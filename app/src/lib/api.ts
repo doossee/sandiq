@@ -262,6 +262,7 @@ export const api = {
     invoke<void>("change_master_password", { current, new: next }),
   pairingAnswer: (request: number, accept: boolean) => invoke<void>("pairing_answer", { request, accept }),
   pairings: () => invoke<Pairing[]>("pairings"),
+  pairingRequests: () => invoke<{ request: number; name: string; code: string }[]>("pairing_requests"),
   unpair: (clientId: string) => invoke<void>("unpair", { clientId }),
   installBrowserHost: () => invoke<string[]>("install_browser_host"),
   vaultsList: () => invoke<VaultsList>("vaults_list"),
@@ -286,6 +287,10 @@ export const api = {
   typePermission: () => invoke<boolean>("type_permission"),
   typeEntry: (id: string, what: TypeWhat) => invoke<void>("type_entry", { id, what }),
   showMain: () => invoke<void>("show_main"),
+  /** This page has loaded and listens to events (a window made just now waits for it). */
+  pageReady: () => invoke<void>("page_ready"),
+  /** The main window holds unsaved changes: closing it only hides it. */
+  mainDirty: (dirty: boolean) => invoke<void>("main_dirty", { dirty }),
 };
 
 export function on<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {

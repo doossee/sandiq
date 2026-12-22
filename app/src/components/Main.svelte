@@ -154,9 +154,12 @@
     load();
   });
 
-  // the app shell needs to know about unsaved edits when the vault locks
+  // the app shell needs to know about unsaved edits when the vault locks; the
+  // app, when the window is closed (with unsaved edits it is only hidden)
   $effect(() => {
-    draft.dirty = (view === "edit" || view === "new") && editDirty;
+    const dirty = (view === "edit" || view === "new") && editDirty;
+    draft.dirty = dirty;
+    api.mainDirty(dirty).catch(() => {});
   });
 
   /** Locking is a way out of the editor too: ask about unsaved changes first. */

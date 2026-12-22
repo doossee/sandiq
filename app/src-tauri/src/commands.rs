@@ -801,12 +801,10 @@ pub fn snooze_backup(core: Ctx, days: Option<i64>) -> R<()> {
 /// Quick search → "Открыть в Sandiq": show the main window searching for `query`.
 #[tauri::command]
 pub fn open_in_main(app: tauri::AppHandle, query: String) {
-    use tauri::Emitter;
     if let Some(w) = app.get_webview_window("quick") {
         let _ = w.hide();
     }
-    crate::show_main(&app);
-    let _ = app.emit_to("main", "vault://search", json!({ "query": query }));
+    crate::show_main_with(&app, "vault://search", json!({ "query": query }));
 }
 
 #[tauri::command]
@@ -819,6 +817,25 @@ pub fn hide_quick(app: tauri::AppHandle) {
 #[tauri::command]
 pub fn show_main(app: tauri::AppHandle) {
     crate::show_main(&app);
+}
+
+/// The page of this window has loaded and listens to events.
+#[tauri::command]
+pub fn page_ready(app: tauri::AppHandle, window: tauri::WebviewWindow) {
+    crate::windows::page_ready(&app, window.label());
+}
+
+/// The main window has (or no longer has) an entry with unsaved changes.
+#[tauri::command]
+pub fn main_dirty(app: tauri::AppHandle, dirty: bool) {
+    crate::windows::set_main_dirty(&app, dirty);
+}
+
+/// Browsers waiting for an answer to pairing: a main window opened after the
+/// request still shows it.
+#[tauri::command]
+pub fn pairing_requests(core: Ctx) -> Value {
+    json!(core.pending_pairings())
 }
 
 #[tauri::command]

@@ -73,6 +73,9 @@ pub struct ClipboardGuard {
     clear_at: Instant,
 }
 
+/// A browser waiting for the user's answer: (answer, browser name, code).
+type PairingWaiter = (Sender<bool>, String, String);
+
 pub struct Core {
     /// The data folder: vaults.toml, the browser bridge.
     root: std::path::PathBuf,
@@ -88,7 +91,7 @@ pub struct Core {
     recent: Mutex<VecDeque<String>>,
     sync_tx: Mutex<Option<Sender<SyncSignal>>>,
     emit: Emit,
-    pairing_waiters: Mutex<HashMap<u64, Sender<bool>>>,
+    pairing_waiters: Mutex<HashMap<u64, PairingWaiter>>,
     next_pairing: AtomicU64,
     /// Serialises network sync runs.
     sync_running: Mutex<()>,
@@ -1102,7 +1105,7 @@ impl Core {
     pub fn ask_pairing(&self, name: &str, code: &str) -> bool {
         let id = self.next_pairing.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = mpsc::channel();
-        self.pairing_waiters.lock().unwrap().insert(id, tx);
+        self.pairing_waiters.lock().unwrap().insert(id, (tx, name.to_string(), code.to_string()));
         self.emit("vault://pairing", json!({ "request": id, "name": name, "code": code }));
         let answer = rx.recv_timeout(Duration::from_secs(120)).unwrap_or(false);
         self.pairing_waiters.lock().unwrap().remove(&id);
@@ -1110,9 +1113,22 @@ impl Core {
     }
 
     pub fn answer_pairing(&self, request: u64, accept: bool) {
-        if let Some(tx) = self.pairing_waiters.lock().unwrap().remove(&request) {
+        if let Some((tx, ..)) = self.pairing_waiters.lock().unwrap().remove(&request) {
             let _ = tx.send(accept);
         }
+    }
+
+    /// The pairing requests still waiting for an answer, oldest first.
+    pub fn pending_pairings(&self) -> Vec<Value> {
+        let waiters = self.pairing_waiters.lock().unwrap();
+        let mut ids: Vec<&u64> = waiters.keys().collect();
+        ids.sort();
+        ids.into_iter()
+            .map(|id| {
+                let (_, name, code) = &waiters[id];
+                json!({ "request": id, "name": name, "code": code })
+            })
+            .collect()
     }
 
     pub fn backup_due(&self) -> bool {

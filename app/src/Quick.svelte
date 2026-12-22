@@ -183,6 +183,10 @@
       load();
     });
     input?.focus();
+    // listening now: the shortcut that made this window shows it after this
+    Promise.all([sub, locked])
+      .then(() => api.pageReady())
+      .catch(() => {});
     return () => {
       sub.then((u) => u());
       locked.then((u) => u());

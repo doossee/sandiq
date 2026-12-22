@@ -161,12 +161,11 @@ pub fn handle(app: &AppHandle, event: &MenuEvent) {
         "sync" => core.signal(SyncSignal::Now),
         "open" => crate::show_main(app),
         _ => {
-            crate::show_main(app);
             if core.is_unlocked() {
-                let _ = app.emit_to("main", "vault://menu", json!({ "action": action }));
+                crate::show_main_with(app, "vault://menu", json!({ "action": action }));
             } else {
                 // the unlock screen is showing: it is the answer to any command
-                let _ = app.emit_to("main", "vault://unlock-request", json!({}));
+                crate::show_main_with(app, "vault://unlock-request", json!({}));
             }
         }
     }
