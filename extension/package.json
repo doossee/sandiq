@@ -1,6 +1,6 @@
 {
   "name": "sandiq-extension",
-  "version": "0.5.12",
+  "version": "0.5.13",
   "private": true,
   "description": "Sandiq browser extension (Chrome/Edge, Manifest V3)",
   "license": "MIT",
