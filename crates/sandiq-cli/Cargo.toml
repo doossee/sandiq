@@ -29,8 +29,8 @@ libc = "0.2.191"
 
 [target.'cfg(windows)'.dependencies]
 # run --watch: Ctrl+C and Ctrl+Break to the command (watch.rs); the agent's
-# handles (agent.rs)
-windows-sys = { version = "0.59.0", features = ["Win32_Foundation", "Win32_System_Console"] }
+# handles (agent.rs) and its key out of the page file (locked.rs)
+windows-sys = { version = "0.59.0", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Memory"] }
 
 [dev-dependencies]
 assert_cmd = "2.2.2"

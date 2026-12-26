@@ -55,6 +55,8 @@ pub fn app_info(app: tauri::AppHandle, core: Ctx) -> Value {
         "last_backup": core.state().last_backup,
         "last_backup_path": core.state().last_backup_path,
         "lock_reason": core.lock_reason(),
+        // the screen is locked or the computer sleeps: no Touch ID prompt yet
+        "away": core.is_away(),
         "trash_days": settings.trash_days,
         "status": core.status_json(),
         "settings": {
@@ -328,8 +330,7 @@ pub async fn sync_now(core: Ctx<'_>) -> R<Value> {
 
 #[tauri::command]
 pub async fn sync_with_new_password(core: Ctx<'_>, password: Zeroizing<String>) -> R<Value> {
-    let key = MasterKey::from_password(&password);
-    let outcome = core.sync_now(Some(&key))?;
+    let outcome = core.sync_with_new_password(&password)?;
     Ok(json!(outcome))
 }
 
@@ -661,9 +662,7 @@ pub async fn change_master_password(core: Ctx<'_>, current: Zeroizing<String>, n
         return Err("Текущий мастер-пароль неверный".into());
     }
     core.with(|v| v.change_master_password(&new))?;
-    if core.quick_unlock_state().is_some() {
-        let _ = core.refresh_quick_unlock();
-    }
+    core.refresh_quick_unlock();
     core.signal(SyncSignal::Now);
     Ok(())
 }

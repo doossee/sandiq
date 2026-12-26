@@ -102,6 +102,8 @@ export interface AppInfo {
   last_backup: string | null;
   last_backup_path: string | null;
   lock_reason: string | null;
+  /** the screen is locked or the computer sleeps: no Touch ID prompt by itself */
+  away?: boolean;
   trash_days: number;
   status: Status;
   settings: { autolock_minutes: number; lock_with_screen: boolean; clipboard_seconds: number; sync_interval_minutes: number };

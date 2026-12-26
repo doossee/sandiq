@@ -53,9 +53,9 @@
       case "inactivity":
         return `Заблокирован после ${m} ${plural(m, "минуты", "минут", "минут")} без действий`;
       case "sleep":
-        return "Заблокирован, когда Mac ушёл в сон";
+        return `Заблокирован, когда ${isMac ? "Mac" : "компьютер"} ушёл в сон`;
       case "screen-locked":
-        return "Заблокирован вместе с экраном Mac";
+        return `Заблокирован вместе с экраном${isMac ? " Mac" : ""}`;
       case "manual":
         return "Заблокирован вручную";
       case "update":
@@ -117,6 +117,8 @@
       // closing the system Touch ID prompt is a choice, not an error
       error = /отмен|cancel/i.test(text) ? null : text;
       busy = false;
+      // the stored key may be gone now: the page stops offering Touch ID
+      if (error) onDone();
       focusInput();
       return;
     }
@@ -167,9 +169,13 @@
   // from outside, and only when you are looking at Sandiq: locked in the
   // background (inactivity, sleep), it waits until you open the window instead
   // of asking over whatever app you are working in. One prompt at a time.
+  // Locked with the screen while Sandiq is in front, the page still has the
+  // focus: it waits until the screen is unlocked ("vault://back" is a request
+  // too). A shortcut or a click into the window means somebody is here.
   let touchAsked = false;
-  function maybeTouchId() {
+  function maybeTouchId(here = false) {
     if (touchAsked || busy || !touchUsable || !document.hasFocus()) return;
+    if (info.away && !here) return;
     touchAsked = true;
     touchId();
   }
@@ -178,15 +184,16 @@
     untrack(() => {
       // a prompt already on screen answers this request too
       touchAsked = busy;
-      maybeTouchId();
+      maybeTouchId(source === "quick" || source === "type");
     });
   });
 
   onMount(() => {
     input?.focus();
     maybeTouchId();
-    window.addEventListener("focus", maybeTouchId);
-    return () => window.removeEventListener("focus", maybeTouchId);
+    const onFocus = () => maybeTouchId(true);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   });
 </script>
 
