@@ -352,9 +352,13 @@ pub fn run() {
                     c.clear_clipboard_if_ours(false);
                     c.autolock_tick();
                     windows::tick(&h);
+                    // (on a Mac always false: a notification says it, below)
                     let locked = system::screen_locked();
-                    if locked && !was_locked {
-                        c.screen_locked();
+                    if locked != was_locked {
+                        c.set_screen_locked(locked);
+                        if locked {
+                            c.screen_locked();
+                        }
                     }
                     was_locked = locked;
                 }
@@ -363,10 +367,20 @@ pub fn run() {
             // lock on sleep / screen lock, sync after wake (macOS)
             let c = core.clone();
             sandiq_macos::observe_system_events(move |event| match event {
-                sandiq_macos::SystemEvent::WillSleep => c.lock("sleep"),
-                sandiq_macos::SystemEvent::ScreenLocked => c.screen_locked(),
-                sandiq_macos::SystemEvent::DidWake => c.signal(SyncSignal::Now),
-                sandiq_macos::SystemEvent::ScreenUnlocked => {}
+                // "away" first: the unlock screen that the lock brings up reads it
+                sandiq_macos::SystemEvent::WillSleep => {
+                    c.set_asleep(true);
+                    c.lock("sleep");
+                }
+                sandiq_macos::SystemEvent::ScreenLocked => {
+                    c.set_screen_locked(true);
+                    c.screen_locked();
+                }
+                sandiq_macos::SystemEvent::DidWake => {
+                    c.set_asleep(false);
+                    c.signal(SyncSignal::Now);
+                }
+                sandiq_macos::SystemEvent::ScreenUnlocked => c.set_screen_locked(false),
             });
 
             // browser bridge; a new version may allow another extension ID, so the
