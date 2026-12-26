@@ -5,7 +5,8 @@
 //! A small background process (`sandiq __agent`) holds the key — the KDBX
 //! password component, never the password itself — and hands it over a Unix
 //! socket in the data folder (mode 700) to processes of the same user only.
-//! It cannot be debugged or dumped by other processes, and it ends after
+//! It cannot be debugged or dumped by other processes, the key is kept out of
+//! the swap file (locked.rs), and the agent ends after
 //! `autolock_minutes` without use (12 hours at most), on `sandiq lock`, when the
 //! master password is changed, or when its socket is removed.
 //!
@@ -16,6 +17,9 @@
 //! agent's. Windows has no way for a program to keep other programs of the
 //! same user from reading its memory, so there the agent is only as private
 //! as the user's account.
+//!
+//! What stays outside the locked page: the copy made for each request, wiped
+//! right after it, and hibernation, which writes all of the memory to disk.
 
 use std::time::Duration;
 
@@ -88,6 +92,7 @@ mod win {
     use zeroize::Zeroizing;
 
     use super::MAX_LIFETIME;
+    use crate::locked::LockedKey;
 
     /// No console of its own, and not stopped by a Ctrl+C in the terminal it
     /// was started from.
@@ -178,7 +183,7 @@ mod win {
     }
 
     struct State {
-        key: Option<MasterKey>,
+        key: Option<LockedKey>,
         last_used: Instant,
     }
 
@@ -200,11 +205,7 @@ mod win {
     /// `sandiq __agent`: reads the key and the idle time from stdin, says
     /// "ok" on stdout once listening, then serves until it expires.
     pub fn serve(paths: &Paths) -> Result<()> {
-        let mut message = Zeroizing::new([0u8; 40]);
-        std::io::stdin().read_exact(&mut message[..])?;
-        let key = MasterKey::from_component(&message[..32]).expect("32 bytes");
-        let idle = Duration::from_secs(u64::from_le_bytes(message[32..].try_into().expect("8 bytes")));
-        drop(message);
+        let (key, idle) = LockedKey::from_stdin()?;
 
         let mut listener = bind(paths)?;
         let started = Instant::now();
@@ -222,7 +223,7 @@ mod win {
             let state = state.clone();
             move || -> ! {
                 if let Ok(mut s) = state.lock() {
-                    s.key.take(); // zeroized on drop
+                    s.key.take(); // wiped on drop
                 }
                 std::process::exit(0)
             }
@@ -252,12 +253,12 @@ mod win {
             match line.trim() {
                 "key" => {
                     let Ok(mut st) = state.lock() else { continue };
-                    let Some(bytes) = st.key.as_ref().map(|k| k.component_bytes()) else {
+                    let Some(bytes) = st.key.as_ref().map(|k| k.copy()) else {
                         continue;
                     };
                     st.last_used = Instant::now();
                     drop(st);
-                    let _ = s.write_all(&bytes);
+                    let _ = s.write_all(&bytes[..]);
                 }
                 "ping" => {
                     let last = state.lock().map(|s| s.last_used).unwrap_or(started);
@@ -297,6 +298,7 @@ mod imp {
     use zeroize::Zeroizing;
 
     use super::MAX_LIFETIME;
+    use crate::locked::LockedKey;
 
     const IO_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -434,7 +436,7 @@ mod imp {
     }
 
     struct State {
-        key: Option<MasterKey>,
+        key: Option<LockedKey>,
         last_used: Instant,
     }
 
@@ -472,11 +474,7 @@ mod imp {
     /// "ok" on stdout once listening, then serves until it expires.
     pub fn serve(paths: &Paths) -> Result<()> {
         harden();
-        let mut message = Zeroizing::new([0u8; 40]);
-        std::io::stdin().read_exact(&mut message[..])?;
-        let key = MasterKey::from_component(&message[..32]).expect("32 bytes");
-        let idle = Duration::from_secs(u64::from_le_bytes(message[32..].try_into().expect("8 bytes")));
-        drop(message);
+        let (key, idle) = LockedKey::from_stdin()?;
         let _ = std::env::set_current_dir("/");
 
         let Some(path) = socket(paths) else {
@@ -510,7 +508,7 @@ mod imp {
             let path = path.clone();
             move |remove: bool| -> ! {
                 if let Ok(mut s) = state.lock() {
-                    s.key.take(); // zeroized on drop
+                    s.key.take(); // wiped on drop
                 }
                 if remove && std::fs::metadata(&path).ok().map(|m| m.ino()) == Some(inode) {
                     let _ = std::fs::remove_file(&path);
@@ -552,12 +550,12 @@ mod imp {
             match line.trim() {
                 "key" => {
                     let Ok(mut st) = state.lock() else { continue };
-                    let Some(bytes) = st.key.as_ref().map(|k| k.component_bytes()) else {
+                    let Some(bytes) = st.key.as_ref().map(|k| k.copy()) else {
                         continue;
                     };
                     st.last_used = Instant::now();
                     drop(st);
-                    let _ = s.write_all(&bytes);
+                    let _ = s.write_all(&bytes[..]);
                 }
                 "ping" => {
                     let last = state.lock().map(|s| s.last_used).unwrap_or(started);
