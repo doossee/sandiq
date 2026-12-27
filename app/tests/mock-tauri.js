@@ -19,10 +19,14 @@
 (() => {
   window.__SANDIQ_PREVIEW__ = true; // keep opaque colours: there is no native window material here
   const params = new URLSearchParams(location.search);
+  const PHONE_FILE = "/Users/me/Library/Mobile Documents/com~apple~CloudDocs/Sandiq/Sandiq.kdbx";
   const state = {
     initialized: params.get("state") !== "welcome",
     unlocked: params.get("state") === "main" || params.get("state") === "quick",
     snoozed: params.get("backup") === "0",
+    // ?phone=on|error: the copy for the phone
+    phone: { file: params.get("phone") ? PHONE_FILE : null, last: params.get("phone") ? "2026-11-29T10:10:00Z" : null,
+      error: params.get("phone") === "error" ? "файл для телефона не открывается мастер-паролем этой базы — Sandiq его не трогает" : null, icloud: !/Windows|Linux/.test(navigator.userAgent) },
     remote: params.get("status") === "none" ? null : "owner/vault",
     settings: { autolock_minutes: 10, lock_with_screen: true, clipboard_seconds: 30, sync_interval_minutes: 5 },
     device: "MacBook Pro",
@@ -122,6 +126,7 @@
       device_name: state.device, remote: state.remote, github_connected: state.github, github_client_id: params.get("ghown") ? "Iv23liExample" : null,
       github_app: params.get("gh") === "none" ? null : { slug: "sandiq-sync", name: "Sandiq Sync" },
       backup_due: !state.snoozed, last_backup: "2026-10-12T10:00:00", last_backup_path: null,
+      phone: state.phone,
       lock_reason: params.get("reason") || "inactivity", trash_days: 30, status,
       settings: state.settings,
       db_file: "/Users/me/Library/Application Support/Sandiq/repo/vault.kdbx",
@@ -209,6 +214,8 @@
     import_apply: (a) => wait(700).then(() => { const r = importReport(params.get("file") === "kdbx"); entries.push({ id: "i1", title: "Imported", username: "me", urls: [], tags: [], group: a.group ? [a.group] : [], has_password: true, has_otp: false, attachments: [], in_trash: false, trashed_at: null, modified: day(29) }); emit("vault://changed", {}); return r; }),
     import_remove_file: () => wait(200, null),
     backup: () => wait(1200).then(() => { if (params.get("backupfail")) throw "на флешке нет места"; return "/Volumes/USB/vault-2026-11-29.kdbx"; }),
+    phone_on: (a) => wait(600).then(() => { state.phone = { ...state.phone, file: a.dir ? a.dir + "/Sandiq.kdbx" : PHONE_FILE, last: new Date().toISOString(), error: null }; return null; }),
+    phone_off: () => { state.phone = { ...state.phone, file: null, last: null, error: null }; return null; },
     install_browser_host: () => ["Chrome", "Edge"],
     update_settings: (a) => {
       const { device_name, ...rest } = a.patch;

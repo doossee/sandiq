@@ -20,6 +20,7 @@ use sandiq_core::{
     vaults::{self, Registry, VaultInfo, MAIN},
     keepass::db::EntryId,
     model::{self, EntryData, EntrySummary},
+    phone,
     projects::{self, EnvRef},
     search,
     servers::{self, Server, Ssh},
@@ -243,6 +244,68 @@ impl Core {
     /// so the UI and the quick search keep working meanwhile.
     pub fn sync_now(&self, new_key: Option<&MasterKey>) -> Result<SyncOutcome, String> {
         let _running = self.sync_running.lock().unwrap();
+        self.sync_phone();
+        let result = self.sync_remote(new_key);
+        if matches!(result, Ok(SyncOutcome::Pulled) | Ok(SyncOutcome::Merged { .. })) {
+            self.sync_phone();
+        }
+        result
+    }
+
+    /// Exchanges changes with the copy for the phone. The file is read and
+    /// written without holding the vault: iCloud may have to download it. An
+    /// error is shown once and stays in the settings; the sync goes on.
+    /// The caller holds `sync_running`.
+    fn sync_phone(&self) {
+        let paths = self.paths();
+        let Some(file) = self.settings().phone_file else { return };
+        let before = State::load(&paths).phone_error;
+        let conflicts = sandiq_macos::file_conflicts(&file);
+        let result = phone::sync(&paths, &file, &conflicts, |found| match self.vault().as_mut() {
+            Some(v) => v.phone_integrate(found),
+            None => Err(Error::Invalid("заблокировано".into())),
+        });
+        match result {
+            Ok(out) => {
+                sandiq_macos::resolve_conflicts(&file, &out.absorbed);
+                if out.changed {
+                    self.emit("vault://changed", json!({}));
+                }
+            }
+            Err(e) => {
+                let text = e.to_string();
+                if self.is_unlocked() && before.as_deref() != Some(&text) {
+                    self.emit("vault://warning", json!({ "message": format!("Копия для телефона: {text}") }));
+                }
+            }
+        }
+        self.emit_warnings();
+    }
+
+    fn emit_warnings(&self) {
+        let warnings = self.vault().as_mut().map(|v| v.take_warnings()).unwrap_or_default();
+        for w in warnings {
+            self.emit("vault://warning", json!({ "message": w }));
+        }
+    }
+
+    /// Turns the copy for the phone on (in this folder) or off.
+    pub fn set_phone_dir(&self, dir: Option<&std::path::Path>) -> Result<(), String> {
+        let _running = self.sync_running.lock().unwrap();
+        self.with(|v| v.set_phone_dir(dir))?;
+        self.emit_warnings();
+        self.emit("vault://changed", json!({}));
+        Ok(())
+    }
+
+    /// Before the master password changes: edits the phone made so far are
+    /// under the old one.
+    pub fn take_phone_edits(&self) {
+        let _running = self.sync_running.lock().unwrap();
+        self.sync_phone();
+    }
+
+    fn sync_remote(&self, new_key: Option<&MasterKey>) -> Result<SyncOutcome, String> {
         let settings = self.settings();
         if settings.remote.is_none() {
             return Ok(SyncOutcome::NoRemote);
@@ -288,14 +351,7 @@ impl Core {
             Err(Error::Git("сервер всё время меняется, повторите позже".into()))
         })();
         record_sync_result(&paths, &result);
-        let warnings = self
-            .vault()
-            .as_mut()
-            .map(|v| v.take_warnings())
-            .unwrap_or_default();
-        for w in warnings {
-            self.emit("vault://warning", json!({ "message": w }));
-        }
+        self.emit_warnings();
         self.emit("vault://status", self.status_json());
         if matches!(result, Ok(SyncOutcome::Pulled) | Ok(SyncOutcome::Merged { .. })) {
             self.emit("vault://changed", json!({}));
@@ -1436,6 +1492,27 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         c.answer_pairing(1, true);
         assert!(h.join().unwrap());
+    }
+
+    #[test]
+    fn edits_from_the_phone_arrive_without_a_remote() {
+        let (tmp, c, events) = core();
+        let id = add(&c, "GitHub", "old");
+        let dir = tmp.path().join("icloud");
+        std::fs::create_dir(&dir).unwrap();
+        c.set_phone_dir(Some(&dir)).unwrap();
+        let file = dir.join("Sandiq.kdbx");
+        let key = MasterKey::from_password(PW);
+        let mut db = sandiq_core::store::read_file(&file, &key).unwrap();
+        let mut d = EntryData::default();
+        d.title = "From phone".into();
+        model::add_entry(&mut db, None, &d).unwrap();
+        std::fs::write(&file, sandiq_core::store::encrypt(&mut db, &key).unwrap()).unwrap();
+        events.lock().unwrap().clear();
+        assert!(matches!(c.sync_now(None), Ok(SyncOutcome::NoRemote)));
+        assert_eq!(c.entries(None, false).unwrap().len(), 2);
+        assert!(c.entry(&id).is_ok());
+        assert_eq!(*events.lock().unwrap(), ["vault://changed"]);
     }
 
     #[test]

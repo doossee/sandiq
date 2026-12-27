@@ -698,6 +698,27 @@ fn histories_cover(l: &Entry, r: &Entry) -> bool {
         .unwrap_or(true)
 }
 
+/// Both databases hold the same entries and groups in the same places, with the
+/// same earlier versions: putting one in place of the other loses nothing.
+pub fn same_contents(a: &Database, b: &Database) -> bool {
+    let place = |db: &Database, g: Option<GroupId>| g.filter(|g| *g != db.root_id());
+    let groups = |db: &Database| groups_top_down(db).into_iter().filter(|g| *g != db.root_id()).collect::<HashSet<_>>();
+    let entries = |db: &Database| db.iter_all_entries().map(|e| e.id()).collect::<HashSet<_>>();
+    let ids = entries(a);
+    let group_ids = groups(a);
+    ids == entries(b)
+        && group_ids == groups(b)
+        && group_ids.iter().all(|g| {
+            place(a, a.group_parent_id(*g)) == place(b, b.group_parent_id(*g))
+                && matches!((a.group_value(*g), b.group_value(*g)), (Some(x), Some(y)) if group_props_eq(x, y))
+        })
+        && ids.iter().all(|id| {
+            place(a, a.entry_parent_id(*id)) == place(b, b.entry_parent_id(*id))
+                && matches!((a.entry_value(*id), b.entry_value(*id)), (Some(x), Some(y))
+                    if entry_content_eq(a, x, b, y) && histories_cover(x, y) && histories_cover(y, x))
+        })
+}
+
 fn delete_groups(ctx: &mut Ctx, groups: Vec<GroupId>) {
     // children first
     let order = groups_top_down(&ctx.merged);

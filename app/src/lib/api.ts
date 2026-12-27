@@ -101,6 +101,8 @@ export interface AppInfo {
   backup_due: boolean;
   last_backup: string | null;
   last_backup_path: string | null;
+  /** the copy of the vault for a KeePass app on the phone; file null: off */
+  phone: { file: string | null; last: string | null; error: string | null; icloud: boolean };
   lock_reason: string | null;
   trash_days: number;
   status: Status;
@@ -251,6 +253,9 @@ export const api = {
   githubSetToken: (token: string) => invoke<void>("github_set_token", { token }),
   githubLogout: () => invoke<void>("github_logout"),
   githubRepos: () => invoke<string[]>("github_repos"),
+  /** no folder: iCloud Drive/Sandiq */
+  phoneOn: (dir: string | null) => invoke<void>("phone_on", { dir }),
+  phoneOff: () => invoke<void>("phone_off"),
   backup: (dir: string) => invoke<string>("backup", { dir }),
   importPreview: (path: string, password: string | null, group: string | null) =>
     invoke<ImportPreview>("import_preview", { path, password, group }),

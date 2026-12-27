@@ -3,7 +3,8 @@
 *Sandiq* (узб. «сундук») — менеджер паролей. База — один зашифрованный файл KeePass (KDBX 4, Argon2id),
 синхронизируется через ваш приватный репозиторий GitHub и открывается мастер-паролем
 на любом компьютере. GitHub видит только зашифрованный файл. Тот же файл открывают
-KeePassXC (Mac, Windows, Linux), KeePassDX (Android) и KeePassium (iPhone).
+KeePassXC (Mac, Windows, Linux), KeePassDX (Android) и KeePassium (iPhone) —
+[как пользоваться на телефоне](docs/phone.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/main-dark.webp">
@@ -346,6 +347,7 @@ sandiq attach github ~/.ssh/id_ed25519      вложение;  sandiq attachment
 sandiq rm github                 в корзину (30 дней);  sandiq restore github
 sandiq gen [-l 24] [--words 5]   генератор
 sandiq sync / sandiq status       синхронизация и её состояние
+sandiq phone [ПАПКА] [--off]     копия для телефона, правки в обе стороны (docs/phone.md)
 sandiq backup /Volumes/USB       копия с проверкой, что она открывается
 sandiq import export.csv [--dry-run] [--group G] [--remove]
                                  перенести пароли из другой программы (docs/import.md)
@@ -584,7 +586,7 @@ scripts/install.sh    установка команды sandiq одной стр
 ## Дальше
 
 Firefox, Windows Hello вместо мастер-пароля на Windows,
-мобильного приложения в v1 нет — на телефоне базу открывают KeePassDX / KeePassium.
+мобильного приложения в v1 нет — на телефоне базу открывают KeePassDX / KeePassium ([docs/phone.md](docs/phone.md)).
 
 ## Лицензия
 

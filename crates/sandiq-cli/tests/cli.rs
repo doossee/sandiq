@@ -1084,3 +1084,29 @@ fn run_watch_restarts_with_new_variables_on_windows() {
     let _ = child.kill();
     let _ = child.wait();
 }
+
+/// Another KeePass program on the phone's file (here KeePassXC): its edit
+/// comes into the vault, and the vault's edit goes out.
+#[test]
+fn phone_copy_edited_by_keepassxc() {
+    if keepassxc().is_none() {
+        eprintln!("skipped: keepassxc-cli not installed");
+        return;
+    }
+    let env = Env::new();
+    let home = init_with_github_entry(&env);
+    let dir = env.home("icloud");
+    std::fs::create_dir(&dir).unwrap();
+    ok(&home, &["phone", dir.to_str().unwrap()]);
+    let file = dir.join("Sandiq.kdbx");
+    let f = file.to_str().unwrap();
+    kpxc(&["add", "-q", "-u", "me", "-p", f, "FromPhone"], &format!("{PW}\nphone-pw\nphone-pw\n"));
+    ok(&home, &["add", "FromMac", "-u", "me", "--generate"]);
+    assert_eq!(ok(&home, &["get", "FromPhone"]).trim(), "phone-pw");
+    let list = kpxc(&["ls", "-q", "-R", f], &format!("{PW}\n"));
+    for title in ["FromPhone", "FromMac", "GitHub"] {
+        assert!(list.contains(title), "{title} in {list}");
+    }
+    ok(&home, &["phone", "--off"]);
+    assert!(file.exists());
+}
