@@ -12,6 +12,7 @@
 //   Updates: upd=new (0.5.0 is out)   upd=source|unsigned|package (this copy cannot update itself)   updfail=1 (install fails)
 //   Import: file=kdbx (the picked file is a KeePass database; password "secret")   importfail=1 (unreadable file)
 //   Vaults: vaults=3 (Основная, Работа, Семья; the one in use survives the reload a switch makes)
+//   Passwords: weak=1 (one short password, two entries with the same one)
 //   Servers: servers=1 (environment myapp/production sent to two servers)   servers=fail (the second one is down)
 //            servers=new (not sent from this computer yet)   servers=bad (the list in the entry does not read)
 //   Typing (quick window opened by ⇧⌥Space): type=1 (into Claude, page github.com)   type=title (no page address,
@@ -171,6 +172,7 @@
       const id = a.id || "n" + Date.now();
       const e = entries.find((x) => x.id === id);
       const s = { title: a.data.title, username: a.data.username, urls: a.data.urls, tags: a.data.tags, has_otp: !!a.data.otp, has_password: !!a.data.password, modified: new Date().toISOString().slice(0, 19) };
+      (state.fixed ||= []).push(id);
       if (e) Object.assign(e, s);
       else entries.unshift({ id, group: [], attachments: [], in_trash: false, trashed_at: null, ...s });
       emit("vault://changed", {});
@@ -206,6 +208,11 @@
     lock: () => { state.unlocked = false; emit("vault://locked", { reason: "manual" }); return null; },
     copy_field: () => { if (params.get("copyfail")) throw "буфер обмена занят другим приложением"; return 30; },
     copy_text: () => { if (params.get("copyfail")) throw "буфер обмена занят другим приложением"; return 30; },
+    password_problems: () => params.get("weak") !== "1" ? [] : [
+      { id: "a2", weak: null, same_as: ["a4"] },
+      { id: "a4", weak: null, same_as: ["a2"] },
+      { id: "a5", weak: "short", same_as: [] },
+    ].filter((p) => !(state.fixed ||= []).includes(p.id)),
     "plugin:dialog|open": (a) => (a.options?.directory ? "/Volumes/USB" : params.get("file") === "kdbx" ? "/Users/me/Documents/old.kdbx" : "/Users/me/Downloads/bitwarden_export_20261207.json"),
     import_preview: (a) => wait(400).then(() => {
       if (params.get("importfail")) throw "файл Bitwarden зашифрован. Выгрузите заново: «Инструменты → Экспорт хранилища», формат «.json» (без «зашифрованного»)";

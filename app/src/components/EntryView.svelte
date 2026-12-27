@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { open, save } from "@tauri-apps/plugin-dialog";
-  import { api, errorText, on, type EntryData, type EntrySummary, type EnvServers, type HistoryItem, type PushResult } from "../lib/api";
-  import { breakable, dateLong, dateTime, parseUtc, plural, purgeText, sizeText, splitUrl, esc } from "../lib/format";
+  import { api, errorText, on, type EntryData, type EntrySummary, type EnvServers, type HistoryItem, type PasswordProblem, type PushResult } from "../lib/api";
+  import { breakable, dateLong, dateTime, parseUtc, plural, problemText, purgeText, sizeText, splitUrl, esc } from "../lib/format";
   import { keys } from "../lib/platform";
   import Icon from "./Icon.svelte";
   import Avatar from "./Avatar.svelte";
@@ -11,6 +11,9 @@
   let {
     entry,
     trashDays,
+    problem = null,
+    sameAs = [],
+    onOpen,
     copied,
     onCopy,
     onMoveToBin,
@@ -20,6 +23,11 @@
   }: {
     entry: EntrySummary;
     trashDays: number;
+    /** the password is worth changing, and why */
+    problem?: PasswordProblem | null;
+    /** the other accounts with the same password */
+    sameAs?: EntrySummary[];
+    onOpen?: (id: string) => void;
     copied: string | null;
     onCopy: (field: string, text?: string) => void;
     onMoveToBin: () => void;
@@ -387,6 +395,20 @@
         </div>
       {/if}
     </div>
+    {#if problem && !entry.in_trash}
+      <div class="weak caption">
+        <Icon name="shield" />
+        <div>
+          {#if problem.weak}<p>{problemText(problem.weak)}</p>{/if}
+          {#if sameAs.length}
+            <p>
+              Такой же пароль: {#each sameAs.slice(0, 5) as e, i (e.id)}{i ? ", " : ""}<button class="link" onclick={() => onOpen?.(e.id)}>{e.title || "(без названия)"}</button>{/each}{sameAs.length > 5 ? ` и ещё ${sameAs.length - 5}` : ""}. Если он утечёт с одного сайта, откроет и остальные.
+            </p>
+          {/if}
+          <p class="secondary">Смените пароль на сайте, потом сохраните новый здесь: «Изменить» → генератор.</p>
+        </div>
+      </div>
+    {/if}
     {#if !entry.in_trash && entry.has_password}
       <p class="keys caption secondary" aria-hidden="true">
         <span><span class="kbd">↵</span> пароль</span>
@@ -600,6 +622,21 @@
     padding: var(--s-2) var(--s-2) var(--s-2) var(--s-4);
     border-radius: var(--r-l);
     background: var(--card);
+  }
+  .weak {
+    display: flex;
+    gap: var(--s-3);
+    margin: var(--s-2) 0 var(--s-4);
+    padding: var(--s-3) var(--s-4);
+    border-radius: var(--r-l);
+    background: var(--warning-soft);
+  }
+  .weak .link {
+    min-height: 0;
+  }
+  .weak > :global(.ico) {
+    flex: none;
+    color: var(--warning);
   }
   .bin > :global(.ico) {
     color: var(--label-2);

@@ -790,6 +790,12 @@ pub fn counts(core: Ctx) -> Value {
     json!({ "all": all, "trash": trash })
 }
 
+/// «Слабые и повторы»: which passwords are worth changing, and why.
+#[tauri::command]
+pub fn password_problems(core: Ctx) -> R<Value> {
+    Ok(json!(core.password_problems()?))
+}
+
 /// "Later" on the weekly backup reminder.
 #[tauri::command]
 pub fn snooze_backup(core: Ctx, days: Option<i64>) -> R<()> {

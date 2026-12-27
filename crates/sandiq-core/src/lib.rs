@@ -7,6 +7,7 @@ pub mod error;
 pub mod generator;
 pub mod github;
 pub mod hashivault;
+pub mod health;
 pub mod import;
 pub mod key;
 pub mod merge;

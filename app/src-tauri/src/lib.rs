@@ -529,6 +529,7 @@ pub fn run() {
             commands::cli_install,
             commands::cli_remove,
             commands::counts,
+            commands::password_problems,
             commands::snooze_backup,
             commands::open_in_main,
             commands::hide_quick,

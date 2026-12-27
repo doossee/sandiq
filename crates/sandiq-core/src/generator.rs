@@ -167,6 +167,12 @@ pub fn passphrase_entropy_bits(spec: &PassphraseSpec) -> f64 {
     bits
 }
 
+/// Parts of well-known passwords, lower case.
+pub(crate) const KNOWN_PARTS: [&str; 16] = [
+    "password", "passw0rd", "qwerty", "asdf", "zxcv", "1q2w", "qazwsx", "12345", "abc123", "letmein",
+    "iloveyou", "admin", "welcome", "пароль", "йцукен", "фыва",
+];
+
 /// The master password rule from the spec: at least 5 words or 16 characters,
 /// and not obviously guessable (repeats, runs, a single repeated chunk).
 pub fn check_master_password(password: &str) -> Result<()> {
@@ -197,12 +203,8 @@ pub fn check_master_password(password: &str) -> Result<()> {
     }
     // well-known passwords and keyboard walks, in Latin and Russian layouts
     let lower = password.to_lowercase();
-    const COMMON: [&str; 16] = [
-        "password", "passw0rd", "qwerty", "asdf", "zxcv", "1q2w", "qazwsx", "12345", "abc123", "letmein",
-        "iloveyou", "admin", "welcome", "пароль", "йцукен", "фыва",
-    ];
     if chars.len() < 28 {
-        if let Some(found) = COMMON.iter().find(|c| lower.contains(*c)) {
+        if let Some(found) = KNOWN_PARTS.iter().find(|c| lower.contains(*c)) {
             return Err(Error::WeakPassword(format!("в пароле известное сочетание «{found}»")));
         }
     }

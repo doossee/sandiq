@@ -20,6 +20,7 @@ use sandiq_core::{
     vaults::{self, Registry, VaultInfo, MAIN},
     keepass::db::EntryId,
     model::{self, EntryData, EntrySummary},
+    health,
     projects::{self, EnvRef},
     search,
     servers::{self, Server, Ssh},
@@ -88,6 +89,8 @@ pub struct Core {
     last_activity_wall: Mutex<SystemTime>,
     last_tick_wall: Mutex<SystemTime>,
     clipboard: Mutex<Option<ClipboardGuard>>,
+    /// Ids of the entries used last. Random UUIDs, kept over a lock (in memory
+    /// only) so that ⌥Space right after the unlock shows them.
     recent: Mutex<VecDeque<String>>,
     sync_tx: Mutex<Option<Sender<SyncSignal>>>,
     emit: Emit,
@@ -393,6 +396,11 @@ impl Core {
         .unwrap_or((0, 0))
     }
 
+    /// Passwords worth changing: ids and reasons, never a password.
+    pub fn password_problems(&self) -> Result<Vec<health::Problem>, String> {
+        self.with(|v| Ok(health::problems(v.db())))
+    }
+
     pub fn lock(&self, reason: &str) {
         // already locked (sleep or screen lock arrive again and again): no
         // event, or the window would reload its unlock screen each time
@@ -404,7 +412,6 @@ impl Core {
     /// Locks without telling the UI; true if a vault was open.
     fn close(&self, reason: &str) -> bool {
         let vault = self.vault().take();
-        self.recent.lock().unwrap().clear();
         self.clear_clipboard_if_ours(true);
         let Some(mut v) = vault else { return false };
         *self.lock_reason.lock().unwrap() = Some(reason.to_string());
@@ -789,13 +796,23 @@ impl Core {
     // ------------------------------------------------------------ entries
 
     pub fn entries(&self, query: Option<&str>, trash: bool) -> Result<Vec<EntrySummary>, String> {
+        let recent: Vec<String> = self.recent.lock().unwrap().iter().cloned().collect();
         self.with(|v| {
             let db = v.db();
             Ok(match query.map(str::trim).filter(|q| !q.is_empty()) {
-                Some(q) => search::search_in(db, q, 100, if trash { search::Scope::Trash } else { search::Scope::Active })
-                    .into_iter()
-                    .filter_map(|h| model::summarize(db, h.id))
-                    .collect(),
+                Some(q) => {
+                    let mut hits = search::search_in(db, q, 100, if trash { search::Scope::Trash } else { search::Scope::Active });
+                    // equally good matches (two accounts of one site): the one
+                    // used last comes first, so Enter takes it
+                    let used = |h: &search::Hit| {
+                        let id = h.id.uuid().to_string();
+                        recent.iter().position(|r| *r == id).unwrap_or(usize::MAX)
+                    };
+                    for equal in hits.chunk_by_mut(|a, b| a.score == b.score) {
+                        equal.sort_by_key(used);
+                    }
+                    hits.into_iter().filter_map(|h| model::summarize(db, h.id)).collect()
+                }
                 None if trash => model::list_entries(db, true).into_iter().filter(|s| s.in_trash).collect(),
                 None => model::list_entries(db, false),
             })
@@ -1045,6 +1062,7 @@ impl Core {
             reg.save().map_err(err)?;
             *self.current.write().unwrap() = (info.clone(), reg.paths(&info.id));
             *self.lock_reason.lock().unwrap() = None;
+            self.recent.lock().unwrap().clear();
         }
         // an expired Touch ID key of that vault goes now, not at the next try
         if self.quick_unlock_state().is_some() && !self.quick_unlock_usable() {
@@ -1063,6 +1081,7 @@ impl Core {
             reg.save().map_err(err)?;
             *self.current.write().unwrap() = (info.clone(), reg.paths(&info.id));
             *self.lock_reason.lock().unwrap() = None;
+            self.recent.lock().unwrap().clear();
             *self.vault() = Some(vault);
         }
         self.touch();
@@ -1608,6 +1627,34 @@ mod tests {
         c.screen_locked();
         assert!(!c.is_unlocked());
         assert_eq!(c.lock_reason().as_deref(), Some("screen-locked"));
+    }
+
+    #[test]
+    fn recent_entries_survive_a_lock_and_win_a_tie() {
+        let (_t, c, _) = core();
+        let _home = add(&c, "GitHub home", "a");
+        let work = add(&c, "GitHub work", "b");
+        let first = |q: &str| c.entries(Some(q), false).unwrap()[0].id.clone();
+        assert_ne!(first("github"), work, "by name until one is used");
+        c.copy_field(&work, "password").unwrap();
+        assert_eq!(first("github"), work);
+        assert_ne!(first("github home"), work, "a better match still wins");
+        c.lock("manual");
+        assert!(c.recent().is_empty(), "nothing while locked");
+        c.unlock(PW).unwrap();
+        assert_eq!(c.recent()[0].id, work);
+        assert_eq!(first("github"), work);
+    }
+
+    #[test]
+    fn password_problems_name_entries_only() {
+        let (_t, c, _) = core();
+        let id = add(&c, "Forum", "hunter2");
+        add(&c, "Bank", "k7#Rq!vZ2m@Tn9");
+        let found = json!(c.password_problems().unwrap());
+        assert_eq!(found, json!([{ "id": id, "weak": "short", "same_as": [] }]));
+        c.lock("manual");
+        assert!(c.password_problems().is_err());
     }
 
     #[test]
