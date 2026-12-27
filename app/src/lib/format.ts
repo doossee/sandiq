@@ -1,4 +1,5 @@
 // Russian formatting and safe HTML helpers for the UI.
+import type { PasswordProblem } from "./api";
 
 const MONTHS_GEN = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
 
@@ -105,4 +106,20 @@ export function layoutFix(query: string, hits: { title: string; username: string
 /** Shortcut check by physical key, so ⌘F works in the Russian layout too. */
 export function isKey(e: KeyboardEvent, code: string): boolean {
   return e.code === code;
+}
+
+/** Why a password is worth changing: one line under the entry's name. */
+export function problemShort(p: PasswordProblem): string {
+  const same = p.same_as.length ? `Повтор: ещё ${p.same_as.length} ${plural(p.same_as.length, "запись", "записи", "записей")}` : "";
+  const weak = p.weak ? { short: "Короткий", common: "Известное сочетание", personal: "Легко угадать", simple: "Слишком простой" }[p.weak] : "";
+  return [weak, weak ? same.toLowerCase() : same].filter(Boolean).join(" · ");
+}
+
+export function problemText(weak: NonNullable<PasswordProblem["weak"]>): string {
+  return {
+    short: "Пароль короче 8 символов — его можно подобрать.",
+    common: "В пароле известное сочетание, вроде «qwerty» или «12345», и почти ничего кроме него.",
+    personal: "Пароль почти целиком состоит из логина или названия — их знают и без вас.",
+    simple: "Пароль слишком простой: одни цифры, буквы одного вида или мало разных символов.",
+  }[weak];
 }

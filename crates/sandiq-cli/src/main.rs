@@ -19,6 +19,8 @@ static ALLOC: sandiq_core::alloc::WipingAllocator = sandiq_core::alloc::WipingAl
 mod agent;
 mod clipboard;
 mod env;
+#[cfg(any(unix, windows))]
+mod locked;
 mod prompt;
 mod vaults;
 mod watch;

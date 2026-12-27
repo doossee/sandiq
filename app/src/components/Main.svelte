@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { api, on, errorText, type AppInfo, type EntrySummary, type Status } from "../lib/api";
-  import { plural, highlight, layoutFix, dateDayMonth, parseUtc, breakable, purgeText, purgeShort } from "../lib/format";
+  import { api, on, errorText, type AppInfo, type EntrySummary, type PasswordProblem, type Status } from "../lib/api";
+  import { plural, highlight, layoutFix, dateDayMonth, parseUtc, breakable, purgeText, purgeShort, problemShort } from "../lib/format";
   import { keys } from "../lib/platform";
   import Icon from "./Icon.svelte";
   import Avatar from "./Avatar.svelte";
@@ -22,7 +22,7 @@
 
   type View = "entry" | "edit" | "new";
   // sidebar categories; groups are "g:Work/Servers"
-  type Category = "all" | "otp" | "files" | "bin" | `g:${string}`;
+  type Category = "all" | "otp" | "files" | "weak" | "bin" | `g:${string}`;
 
   let query = $state("");
   let category = $state<Category>("all");
@@ -30,6 +30,10 @@
   let found = $state<EntrySummary[]>([]); // search results in the current scope
   let other = $state<EntrySummary[]>([]); // matches in the other scope (bin or not)
   let binCount = $state(0);
+  let problems = $state<Record<string, PasswordProblem>>({}); // by entry id
+  // saved while «Слабые и повторы» is open: stays in the list though it is
+  // fixed, because its new password is about to be copied to the site
+  let justSaved = $state<string | null>(null);
   let selected = $state<string | null>(null);
   let view = $state<View>("entry");
   let status = $state<Status | null>(null);
@@ -86,6 +90,7 @@
     if (c === "all" || c === "bin") return true;
     if (c === "otp") return e.has_otp;
     if (c === "files") return e.attachments.length > 0;
+    if (c === "weak") return !!problems[e.id] || e.id === justSaved;
     const path = c.slice(2);
     const g = e.group.join("/");
     return g === path || g.startsWith(path + "/");
@@ -95,11 +100,12 @@
     all: everything.length,
     otp: everything.filter((e) => e.has_otp).length,
     files: everything.filter((e) => e.attachments.length > 0).length,
+    weak: Object.keys(problems).length,
     bin: binCount,
   });
 
   const categoryName = $derived(
-    category === "all" ? "Все" : category === "otp" ? "Коды 2FA" : category === "files" ? "С вложениями" : category === "bin" ? "Удалённые" : category.slice(2).split("/").pop()!,
+    category === "all" ? "Все" : category === "otp" ? "Коды 2FA" : category === "files" ? "С вложениями" : category === "weak" ? "Слабые и повторы" : category === "bin" ? "Удалённые" : category.slice(2).split("/").pop()!,
   );
 
   // search looks through every entry outside the bin (or through the bin), like Spotlight
@@ -136,8 +142,9 @@
   async function load() {
     try {
       const q = query.trim() || null;
-      const [all, c] = await Promise.all([api.entries(null, false), api.counts()]);
+      const [all, c, found_problems] = await Promise.all([api.entries(null, false), api.counts(), api.passwordProblems()]);
       everything = all;
+      problems = Object.fromEntries(found_problems.map((p) => [p.id, p]));
       binCount = c.trash;
       found = q || inBin ? await api.entries(q, inBin) : [];
       other = q && !found.length ? await api.entries(q, !inBin) : [];
@@ -199,6 +206,7 @@
   function setCategory(c: Category, thenFocusList = false) {
     navigate(async () => {
       category = c;
+      justSaved = null;
       view = "entry";
       selected = null;
       if (narrow) {
@@ -739,6 +747,9 @@
         {@render catItem("all", "Все", "t-blue", "key", counts.all)}
         {@render catItem("otp", "Коды 2FA", "t-orange", "clock", counts.otp)}
         {@render catItem("files", "С вложениями", "t-indigo", "clip", counts.files)}
+        {#if counts.weak || category === "weak"}
+          {@render catItem("weak", "Слабые и повторы", "t-purple", "shield", counts.weak)}
+        {/if}
         {@render catItem("bin", "Удалённые", "t-gray", "trash", counts.bin)}
       </ul>
       {#if groups.length}
@@ -897,7 +908,7 @@
             <p class="caption secondary">Удалённые записи хранятся здесь {info.trash_days} дней, потом исчезают насовсем.</p>
           {:else if category !== "all"}
             <p class="l-empty-title">Здесь пусто</p>
-            <p class="caption secondary">{category === "otp" ? "Ни у одной записи нет кода 2FA." : category === "files" ? "Ни к одной записи не приложены файлы." : "В этой группе нет записей."}</p>
+            <p class="caption secondary">{category === "otp" ? "Ни у одной записи нет кода 2FA." : category === "files" ? "Ни к одной записи не приложены файлы." : category === "weak" ? "Слабых и повторяющихся паролей больше нет." : "В этой группе нет записей."}</p>
           {:else}
             <p class="l-empty-title">Записей пока нет</p>
           {/if}
@@ -937,7 +948,7 @@
               <span class="l-text">
                 <span class="l-name">{@html highlight(e.title || "(без названия)", markQuery)}</span>
                 <span class="l-sub">
-                  {#if e.in_trash}{purgeShort(e.trashed_at, info.trash_days)}{:else}{@html highlight(e.username || "без логина", markQuery)}{/if}
+                  {#if e.in_trash}{purgeShort(e.trashed_at, info.trash_days)}{:else if category === "weak" && !searching}{problems[e.id] ? problemShort(problems[e.id]) : "Исправлено"}{:else}{@html highlight(e.username || "без логина", markQuery)}{/if}
                 </span>
               </span>
               <span class="l-marks">
@@ -1035,6 +1046,7 @@
           onBusy={(b) => (editBusy = b)}
           onSaved={async () => {
             editDirty = false;
+            justSaved = selected;
             view = "entry";
             await load();
             focusList();
@@ -1064,6 +1076,14 @@
         <EntryView
           entry={current}
           trashDays={info.trash_days}
+          problem={problems[current.id] ?? null}
+          sameAs={(problems[current.id]?.same_as ?? []).map((id) => everything.find((e) => e.id === id)).filter((e) => !!e)}
+          onOpen={(id) => {
+            query = "";
+            if (!inCategory(everything.find((e) => e.id === id)!, category)) category = "all";
+            select(id);
+            scrollSelected();
+          }}
           {copied}
           onCopy={(field, text) => copy(field, current, text)}
           onMoveToBin={moveToBin}

@@ -4,6 +4,7 @@
 //   data=long|empty   status=offline|error|auth|none   backup=0   bin=1 (two entries already in the bin)
 //   keys=taken (another program holds ⌥Space and ⇧⌥Space)
 //   reason=inactivity|sleep|screen-locked|manual   touch=none|expired|ok (ok: Touch ID unlocks; default: prompt is cancelled)
+//   touch=stale (the stored key no longer opens the vault)   away=1 (the screen is locked until window.__mockAway = false)
 //   status=repo (repository not found)   copyfail=1 (copying fails)   backupfail=1 (backup fails)
 //   GitHub sign-in: gh=none (a build without the built-in app)   ghown=1 (own GitHub App saved)
 //   ghinstall=1 (the app is not installed on the repository yet; installed after two checks)
@@ -11,6 +12,7 @@
 //   Updates: upd=new (0.5.0 is out)   upd=source|unsigned|package (this copy cannot update itself)   updfail=1 (install fails)
 //   Import: file=kdbx (the picked file is a KeePass database; password "secret")   importfail=1 (unreadable file)
 //   Vaults: vaults=3 (Основная, Работа, Семья; the one in use survives the reload a switch makes)
+//   Passwords: weak=1 (one short password, two entries with the same one)
 //   Servers: servers=1 (environment myapp/production sent to two servers)   servers=fail (the second one is down)
 //            servers=new (not sent from this computer yet)   servers=bad (the list in the entry does not read)
 //   Typing (quick window opened by ⇧⌥Space): type=1 (into Claude, page github.com)   type=title (no page address,
@@ -117,7 +119,8 @@
       updates_unsupported: ["source", "unsigned", "package"].includes(params.get("upd")) ? params.get("upd") : null,
       initialized: state.initialized, unlocked: state.unlocked,
       touch_id_available: touch !== "none", can_type: true, biometry_name: /Windows/.test(navigator.userAgent) ? "Windows Hello" : "Touch ID",
-      shortcuts: { quick: params.get("keys") !== "taken", type: params.get("keys") !== "taken" }, quick_unlock: touch !== "none", quick_unlock_usable: touch !== "expired" && touch !== "none",
+      shortcuts: { quick: params.get("keys") !== "taken", type: params.get("keys") !== "taken" }, quick_unlock: touch !== "none", quick_unlock_usable: touch !== "expired" && touch !== "none" && !state.touchGone,
+      away: window.__mockAway ?? params.get("away") === "1",
       quick_unlock_mode: touch === "none" ? null : touch === "weak" ? "touch-id-gate" : "keychain-biometry",
       device_name: state.device, remote: state.remote, github_connected: state.github, github_client_id: params.get("ghown") ? "Iv23liExample" : null,
       github_app: params.get("gh") === "none" ? null : { slug: "sandiq-sync", name: "Sandiq Sync" },
@@ -169,6 +172,7 @@
       const id = a.id || "n" + Date.now();
       const e = entries.find((x) => x.id === id);
       const s = { title: a.data.title, username: a.data.username, urls: a.data.urls, tags: a.data.tags, has_otp: !!a.data.otp, has_password: !!a.data.password, modified: new Date().toISOString().slice(0, 19) };
+      (state.fixed ||= []).push(id);
       if (e) Object.assign(e, s);
       else entries.unshift({ id, group: [], attachments: [], in_trash: false, trashed_at: null, ...s });
       emit("vault://changed", {});
@@ -192,6 +196,11 @@
       return null;
     },
     unlock_touch_id: () => {
+      window.__touchAsked = (window.__touchAsked || 0) + 1;
+      if (touch === "stale") {
+        state.touchGone = true;
+        throw "Ключ Touch ID не подошёл к базе — возможно, мастер-пароль сменили. Введите его";
+      }
       if (touch !== "ok") throw "Touch ID отменён";
       state.unlocked = true;
       return null;
@@ -199,6 +208,11 @@
     lock: () => { state.unlocked = false; emit("vault://locked", { reason: "manual" }); return null; },
     copy_field: () => { if (params.get("copyfail")) throw "буфер обмена занят другим приложением"; return 30; },
     copy_text: () => { if (params.get("copyfail")) throw "буфер обмена занят другим приложением"; return 30; },
+    password_problems: () => params.get("weak") !== "1" ? [] : [
+      { id: "a2", weak: null, same_as: ["a4"] },
+      { id: "a4", weak: null, same_as: ["a2"] },
+      { id: "a5", weak: "short", same_as: [] },
+    ].filter((p) => !(state.fixed ||= []).includes(p.id)),
     "plugin:dialog|open": (a) => (a.options?.directory ? "/Volumes/USB" : params.get("file") === "kdbx" ? "/Users/me/Documents/old.kdbx" : "/Users/me/Downloads/bitwarden_export_20261207.json"),
     import_preview: (a) => wait(400).then(() => {
       if (params.get("importfail")) throw "файл Bitwarden зашифрован. Выгрузите заново: «Инструменты → Экспорт хранилища», формат «.json» (без «зашифрованного»)";

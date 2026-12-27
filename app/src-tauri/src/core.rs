@@ -20,6 +20,7 @@ use sandiq_core::{
     vaults::{self, Registry, VaultInfo, MAIN},
     keepass::db::EntryId,
     model::{self, EntryData, EntrySummary},
+    health,
     projects::{self, EnvRef},
     search,
     servers::{self, Server, Ssh},
@@ -88,6 +89,8 @@ pub struct Core {
     last_activity_wall: Mutex<SystemTime>,
     last_tick_wall: Mutex<SystemTime>,
     clipboard: Mutex<Option<ClipboardGuard>>,
+    /// Ids of the entries used last. Random UUIDs, kept over a lock (in memory
+    /// only) so that ⌥Space right after the unlock shows them.
     recent: Mutex<VecDeque<String>>,
     sync_tx: Mutex<Option<Sender<SyncSignal>>>,
     emit: Emit,
@@ -97,6 +100,15 @@ pub struct Core {
     sync_running: Mutex<()>,
     /// Why the vault was last locked ("inactivity", "sleep", "screen-locked", "manual", "quit").
     lock_reason: Mutex<Option<String>>,
+    /// Nobody can see the window or touch the sensor: the screen is locked or
+    /// the computer sleeps.
+    away: Mutex<Away>,
+}
+
+#[derive(Default)]
+struct Away {
+    asleep: bool,
+    screen_locked: bool,
 }
 
 pub fn err(e: impl std::fmt::Display) -> String {
@@ -140,6 +152,7 @@ impl Core {
             next_pairing: AtomicU64::new(1),
             sync_running: Mutex::new(()),
             lock_reason: Mutex::new(None),
+            away: Mutex::default(),
         })
     }
 
@@ -340,7 +353,11 @@ impl Core {
     // ------------------------------------------------------------ lock / unlock
 
     pub fn unlock_with_key(&self, key: MasterKey) -> Result<(), String> {
-        let vault = Vault::open(self.paths(), key).map_err(err)?;
+        self.open_with_key(key).map_err(err)
+    }
+
+    fn open_with_key(&self, key: MasterKey) -> Result<(), Error> {
+        let vault = Vault::open(self.paths(), key)?;
         let warnings = {
             let mut v = vault;
             let w = v.take_warnings();
@@ -360,9 +377,7 @@ impl Core {
         let key = MasterKey::from_password(password);
         self.unlock_with_key(key.clone())?;
         // refresh quick unlock after a master-password unlock
-        if self.quick_unlock_state().is_some() {
-            let _ = self.enable_quick_unlock_with(&key);
-        }
+        self.renew_quick_unlock(&key);
         Ok(())
     }
 
@@ -381,6 +396,11 @@ impl Core {
         .unwrap_or((0, 0))
     }
 
+    /// Passwords worth changing: ids and reasons, never a password.
+    pub fn password_problems(&self) -> Result<Vec<health::Problem>, String> {
+        self.with(|v| Ok(health::problems(v.db())))
+    }
+
     pub fn lock(&self, reason: &str) {
         // already locked (sleep or screen lock arrive again and again): no
         // event, or the window would reload its unlock screen each time
@@ -392,7 +412,6 @@ impl Core {
     /// Locks without telling the UI; true if a vault was open.
     fn close(&self, reason: &str) -> bool {
         let vault = self.vault().take();
-        self.recent.lock().unwrap().clear();
         self.clear_clipboard_if_ours(true);
         let Some(mut v) = vault else { return false };
         *self.lock_reason.lock().unwrap() = Some(reason.to_string());
@@ -407,6 +426,34 @@ impl Core {
     pub fn screen_locked(&self) {
         if self.settings().lock_with_screen {
             self.lock("screen-locked");
+        }
+    }
+
+    pub fn set_asleep(&self, asleep: bool) {
+        self.set_away(|a| a.asleep = asleep);
+    }
+
+    pub fn set_screen_locked(&self, locked: bool) {
+        self.set_away(|a| a.screen_locked = locked);
+    }
+
+    /// The screen is locked or the computer sleeps: the unlock screen does not
+    /// ask for Touch ID by itself. The prompt would fail unseen, and nothing
+    /// would ask again when the person is back.
+    pub fn is_away(&self) -> bool {
+        let a = self.away.lock().unwrap();
+        a.asleep || a.screen_locked
+    }
+
+    fn set_away(&self, change: impl FnOnce(&mut Away)) {
+        let back = {
+            let mut a = self.away.lock().unwrap();
+            let before = a.asleep || a.screen_locked;
+            change(&mut a);
+            before && !(a.asleep || a.screen_locked)
+        };
+        if back {
+            self.emit("vault://back", json!({}));
         }
     }
 
@@ -478,7 +525,7 @@ impl Core {
             return false;
         };
         let days = self.settings().quick_unlock_days.max(1) as u64;
-        !sandiq_macos::quick_unlock_expired(state.set_at, now_unix(), sandiq_macos::boot_time(), days)
+        !sandiq_macos::quick_unlock_expired(state.set_at, now_unix(), boot_time(), days)
     }
 
     fn enable_quick_unlock_with(&self, key: &MasterKey) -> Result<(), String> {
@@ -532,11 +579,43 @@ impl Core {
         }
     }
 
-    /// Re-stores the Touch ID key after the master password changed (the
-    /// person has just typed the new password).
-    pub fn refresh_quick_unlock(&self) -> Result<(), String> {
-        let key = self.with(|v| Ok(v.key().clone()))?;
-        self.enable_quick_unlock_with(&key)
+    /// Stores a new Touch ID key if Touch ID is on. Only after the person typed
+    /// the master password: it restarts the 7 days. If the key cannot be
+    /// stored, says so, and the unlock screen no longer offers Touch ID.
+    fn renew_quick_unlock(&self, key: &MasterKey) {
+        if self.quick_unlock_state().is_none() {
+            return;
+        }
+        if let Err(e) = self.enable_quick_unlock_with(key) {
+            self.expire_quick_unlock();
+            let bio = sandiq_macos::BIOMETRY;
+            self.emit(
+                "vault://warning",
+                json!({ "message": format!("Не удалось сохранить ключ для {bio} — в следующий раз понадобится мастер-пароль. {e}") }),
+            );
+        }
+    }
+
+    /// After the master password was changed here (the person has just typed
+    /// the new one).
+    pub fn refresh_quick_unlock(&self) {
+        if let Ok(key) = self.with(|v| Ok(v.key().clone())) {
+            self.renew_quick_unlock(&key);
+        }
+    }
+
+    /// The master password was changed on another computer and the person has
+    /// typed the new one here: takes the server's copy with it, and Touch ID
+    /// opens the vault with the new key from now on.
+    pub fn sync_with_new_password(&self, password: &str) -> Result<SyncOutcome, String> {
+        let key = MasterKey::from_password(password);
+        let outcome = self.sync_now(Some(&key));
+        // offline, or the server's copy still opens with the old key: not
+        // taken. Taken, but a later step failed: the vault has the new key.
+        if self.with(|v| Ok(v.key().same_as(&key))).unwrap_or(false) {
+            self.renew_quick_unlock(&key);
+        }
+        outcome
     }
 
     pub fn unlock_quick(&self) -> Result<(), String> {
@@ -556,10 +635,25 @@ impl Core {
             Ok(true) => format!("открыть базу «{}»", self.vault_info().name),
             _ => "открыть базу паролей".to_string(),
         };
-        let bytes = sandiq_macos::load(&self.keychain_account(), mode, &reason).map_err(err)?;
+        // A key that cannot open the vault any more goes: Touch ID is not
+        // offered in vain, and the master password stores a new one (`unlock`).
+        let bytes = keychain_load(&self.keychain_account(), mode, &reason).map_err(|e| match e {
+            sandiq_macos::Error::NotSet => {
+                self.expire_quick_unlock();
+                format!("Ключа для {} больше нет в системе. Введите мастер-пароль — Sandiq сохранит новый", sandiq_macos::BIOMETRY)
+            }
+            e => err(e),
+        })?;
         let key = MasterKey::from_component(&bytes).ok_or("повреждённый ключ")?;
         drop(bytes);
-        self.unlock_with_key(key)
+        self.open_with_key(key).map_err(|e| match e {
+            // the password was changed past the app: `sandiq passwd`, another program
+            Error::WrongKeyOrCorrupt => {
+                self.expire_quick_unlock();
+                format!("Ключ {} не подошёл к базе — возможно, мастер-пароль сменили. Введите его", sandiq_macos::BIOMETRY)
+            }
+            e => err(e),
+        })
     }
 
     // ------------------------------------------------------------ clipboard
@@ -702,13 +796,23 @@ impl Core {
     // ------------------------------------------------------------ entries
 
     pub fn entries(&self, query: Option<&str>, trash: bool) -> Result<Vec<EntrySummary>, String> {
+        let recent: Vec<String> = self.recent.lock().unwrap().iter().cloned().collect();
         self.with(|v| {
             let db = v.db();
             Ok(match query.map(str::trim).filter(|q| !q.is_empty()) {
-                Some(q) => search::search_in(db, q, 100, if trash { search::Scope::Trash } else { search::Scope::Active })
-                    .into_iter()
-                    .filter_map(|h| model::summarize(db, h.id))
-                    .collect(),
+                Some(q) => {
+                    let mut hits = search::search_in(db, q, 100, if trash { search::Scope::Trash } else { search::Scope::Active });
+                    // equally good matches (two accounts of one site): the one
+                    // used last comes first, so Enter takes it
+                    let used = |h: &search::Hit| {
+                        let id = h.id.uuid().to_string();
+                        recent.iter().position(|r| *r == id).unwrap_or(usize::MAX)
+                    };
+                    for equal in hits.chunk_by_mut(|a, b| a.score == b.score) {
+                        equal.sort_by_key(used);
+                    }
+                    hits.into_iter().filter_map(|h| model::summarize(db, h.id)).collect()
+                }
                 None if trash => model::list_entries(db, true).into_iter().filter(|s| s.in_trash).collect(),
                 None => model::list_entries(db, false),
             })
@@ -958,6 +1062,7 @@ impl Core {
             reg.save().map_err(err)?;
             *self.current.write().unwrap() = (info.clone(), reg.paths(&info.id));
             *self.lock_reason.lock().unwrap() = None;
+            self.recent.lock().unwrap().clear();
         }
         // an expired Touch ID key of that vault goes now, not at the next try
         if self.quick_unlock_state().is_some() && !self.quick_unlock_usable() {
@@ -976,6 +1081,7 @@ impl Core {
             reg.save().map_err(err)?;
             *self.current.write().unwrap() = (info.clone(), reg.paths(&info.id));
             *self.lock_reason.lock().unwrap() = None;
+            self.recent.lock().unwrap().clear();
             *self.vault() = Some(vault);
         }
         self.touch();
@@ -1216,9 +1322,40 @@ fn clear_clipboard() -> Result<(), String> {
 fn keychain_store(account: &str, key: &[u8]) -> Result<sandiq_macos::QuickUnlockMode, sandiq_macos::Error> {
     sandiq_macos::store(account, key)
 }
+#[cfg(not(test))]
+fn keychain_load(account: &str, mode: sandiq_macos::QuickUnlockMode, reason: &str) -> Result<Zeroizing<Vec<u8>>, sandiq_macos::Error> {
+    sandiq_macos::load(account, mode, reason)
+}
+#[cfg(not(test))]
+fn boot_time() -> Option<u64> {
+    sandiq_macos::boot_time()
+}
+
 #[cfg(test)]
-fn keychain_store(_account: &str, _key: &[u8]) -> Result<sandiq_macos::QuickUnlockMode, sandiq_macos::Error> {
-    Ok(sandiq_macos::QuickUnlockMode::TouchIdGate)
+thread_local! {
+    /// The keychain of the tests: one item; `Err`: it refuses to store.
+    pub static FAKE_KEYCHAIN: std::cell::RefCell<Result<Option<Vec<u8>>, ()>> = const { std::cell::RefCell::new(Ok(None)) };
+}
+#[cfg(test)]
+fn keychain_store(_account: &str, key: &[u8]) -> Result<sandiq_macos::QuickUnlockMode, sandiq_macos::Error> {
+    FAKE_KEYCHAIN.with(|k| match &mut *k.borrow_mut() {
+        Ok(item) => {
+            *item = Some(key.to_vec());
+            Ok(sandiq_macos::QuickUnlockMode::TouchIdGate)
+        }
+        Err(()) => Err(sandiq_macos::Error::Keychain("отказ".into())),
+    })
+}
+#[cfg(test)]
+fn keychain_load(_account: &str, _mode: sandiq_macos::QuickUnlockMode, _reason: &str) -> Result<Zeroizing<Vec<u8>>, sandiq_macos::Error> {
+    FAKE_KEYCHAIN.with(|k| match &*k.borrow() {
+        Ok(Some(key)) => Ok(Zeroizing::new(key.clone())),
+        _ => Err(sandiq_macos::Error::NotSet),
+    })
+}
+#[cfg(test)]
+fn boot_time() -> Option<u64> {
+    Some(1)
 }
 
 #[cfg(test)]
@@ -1350,6 +1487,82 @@ mod tests {
     }
 
     #[test]
+    fn touch_id_key_that_no_longer_fits_is_dropped_and_renewed() {
+        let (_t, c, _) = core();
+        c.enable_quick_unlock_with(&MasterKey::from_password(PW)).unwrap();
+        c.lock("manual");
+        c.unlock_quick().unwrap();
+        // the password was changed past the app: the stored key is another one
+        c.lock("manual");
+        FAKE_KEYCHAIN.with(|k| *k.borrow_mut() = Ok(Some(vec![7; 32])));
+        let e = c.unlock_quick().unwrap_err();
+        assert!(e.contains("мастер-пароль сменили"), "{e}");
+        assert!(!c.is_unlocked());
+        assert!(!c.quick_unlock_usable(), "not offered again");
+        c.unlock(PW).unwrap();
+        c.lock("manual");
+        c.unlock_quick().unwrap();
+        // the item is gone from the keychain
+        c.lock("manual");
+        FAKE_KEYCHAIN.with(|k| *k.borrow_mut() = Ok(None));
+        assert!(c.unlock_quick().is_err());
+        assert!(!c.quick_unlock_usable());
+        c.unlock(PW).unwrap();
+        assert!(c.quick_unlock_usable());
+    }
+
+    #[test]
+    fn new_password_from_another_computer_reaches_touch_id() {
+        const NEW: &str = "orbit velvet canyon staple tavern";
+        let tmp = tempfile::tempdir().unwrap();
+        let remote = tmp.path().join("remote.git");
+        let git = std::process::Command::new("git").args(["init", "-q", "--bare", "-b", "main"]).arg(&remote).status().unwrap();
+        assert!(git.success());
+        let remote = remote.to_str().unwrap();
+        let computer = |name: &str| Core::new(Paths::new(tmp.path().join(name)), Arc::new(|_, _| {}));
+        let a = computer("a");
+        a.create(PW, Some(remote), KdfParams::insecure_for_tests()).unwrap();
+        a.sync_now(None).unwrap();
+        let b = computer("b");
+        b.clone_remote_vault(remote, PW).unwrap();
+        b.enable_quick_unlock_with(&MasterKey::from_password(PW)).unwrap();
+
+        a.with(|v| v.change_master_password(NEW)).unwrap();
+        a.sync_now(None).unwrap();
+        assert!(b.sync_now(None).is_err(), "asks for the new password");
+        b.sync_with_new_password(NEW).unwrap();
+        b.lock("manual");
+        b.unlock_quick().expect("Touch ID opens it with the new key");
+    }
+
+    #[test]
+    fn a_touch_id_key_that_cannot_be_stored_is_reported() {
+        let (_t, c, events) = core();
+        c.enable_quick_unlock_with(&MasterKey::from_password(PW)).unwrap();
+        c.lock("manual");
+        FAKE_KEYCHAIN.with(|k| *k.borrow_mut() = Err(()));
+        c.unlock(PW).unwrap();
+        assert!(c.is_unlocked());
+        assert!(!c.quick_unlock_usable(), "no key: Touch ID is not offered");
+        assert!(c.quick_unlock_state().is_some(), "still chosen");
+        assert!(events.lock().unwrap().iter().any(|e| e == "vault://warning"));
+    }
+
+    #[test]
+    fn back_only_when_awake_and_the_screen_is_unlocked() {
+        let (_t, c, events) = core();
+        c.set_asleep(true);
+        c.set_screen_locked(true);
+        assert!(c.is_away());
+        c.set_asleep(false);
+        assert!(c.is_away(), "awake, the screen still locked");
+        assert!(!events.lock().unwrap().iter().any(|e| e == "vault://back"));
+        c.set_screen_locked(false);
+        assert!(!c.is_away());
+        assert_eq!(events.lock().unwrap().iter().filter(|e| *e == "vault://back").count(), 1);
+    }
+
+    #[test]
     fn clipboard_cleared_only_if_still_ours() {
         let (_t, c, _) = core();
         let id = add(&c, "GitHub", "s3cret");
@@ -1414,6 +1627,34 @@ mod tests {
         c.screen_locked();
         assert!(!c.is_unlocked());
         assert_eq!(c.lock_reason().as_deref(), Some("screen-locked"));
+    }
+
+    #[test]
+    fn recent_entries_survive_a_lock_and_win_a_tie() {
+        let (_t, c, _) = core();
+        let _home = add(&c, "GitHub home", "a");
+        let work = add(&c, "GitHub work", "b");
+        let first = |q: &str| c.entries(Some(q), false).unwrap()[0].id.clone();
+        assert_ne!(first("github"), work, "by name until one is used");
+        c.copy_field(&work, "password").unwrap();
+        assert_eq!(first("github"), work);
+        assert_ne!(first("github home"), work, "a better match still wins");
+        c.lock("manual");
+        assert!(c.recent().is_empty(), "nothing while locked");
+        c.unlock(PW).unwrap();
+        assert_eq!(c.recent()[0].id, work);
+        assert_eq!(first("github"), work);
+    }
+
+    #[test]
+    fn password_problems_name_entries_only() {
+        let (_t, c, _) = core();
+        let id = add(&c, "Forum", "hunter2");
+        add(&c, "Bank", "k7#Rq!vZ2m@Tn9");
+        let found = json!(c.password_problems().unwrap());
+        assert_eq!(found, json!([{ "id": id, "weak": "short", "same_as": [] }]));
+        c.lock("manual");
+        assert!(c.password_problems().is_err());
     }
 
     #[test]

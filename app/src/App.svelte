@@ -87,6 +87,11 @@
         unlockRequest += 1;
         refresh();
       }),
+      // the screen is unlocked again: the unlock screen may ask for Touch ID now
+      on("vault://back", async () => {
+        await refresh();
+        unlockRequest += 1;
+      }),
       on("vault://warning", (p: { message: string }) => toast(p.message, "error", 8000)),
       // an environment saved here went to its servers
       on("servers://pushed", (p: PushResult) => {

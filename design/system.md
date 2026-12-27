@@ -35,7 +35,8 @@ Passwords and codes in `ui-monospace`.
 | danger / warning / success | #c4001a / #a05a00 / #1f7a35 | #ff6961 / #ffb340 / #4cd964 |
 | glass (capsules, toasts, alerts) | rgba(250,250,252,.78) + blur 20–30 px | rgba(44,44,46,.78) + blur |
 
-Category tiles: blue (all), orange (2FA codes), indigo (attachments), grey (deleted), green (backups). Monograms take
+Category tiles: blue (all), orange (2FA codes), indigo (attachments), purple (weak and repeated passwords; only when
+there are any), grey (deleted), green (backups). Monograms take
 one of ten gradients from a hash of the site, so a site always has the same colour.
 
 ## Components

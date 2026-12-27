@@ -22,6 +22,14 @@ export interface EntrySummary {
   modified: string | null;
 }
 
+/** A password worth changing: why, never the password. */
+export interface PasswordProblem {
+  id: string;
+  weak: "short" | "common" | "personal" | "simple" | null;
+  /** ids of other accounts with the same password */
+  same_as: string[];
+}
+
 export interface CustomField {
   name: string;
   value: string;
@@ -102,6 +110,8 @@ export interface AppInfo {
   last_backup: string | null;
   last_backup_path: string | null;
   lock_reason: string | null;
+  /** the screen is locked or the computer sleeps: no Touch ID prompt by itself */
+  away?: boolean;
   trash_days: number;
   status: Status;
   settings: { autolock_minutes: number; lock_with_screen: boolean; clipboard_seconds: number; sync_interval_minutes: number };
@@ -280,6 +290,7 @@ export const api = {
   envServers: (id: string) => invoke<EnvServers | null>("env_servers", { id }),
   envPush: (id: string) => invoke<PushResult>("env_push", { id }),
   counts: () => invoke<{ all: number; trash: number }>("counts"),
+  passwordProblems: () => invoke<PasswordProblem[]>("password_problems"),
   snoozeBackup: (days = 7) => invoke<void>("snooze_backup", { days }),
   openInMain: (query: string) => invoke<void>("open_in_main", { query }),
   hideQuick: () => invoke<void>("hide_quick"),

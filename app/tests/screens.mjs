@@ -70,6 +70,15 @@ await shot("settings-sync", "/index.html?state=main&status=auth", { act: (p) => 
 await shot("groups", "/index.html?state=main", { act: (p) => p.getByRole("button", { name: /Servers/ }).click() });
 await shot("narrow-sidebar", "/index.html?state=main", { size: [760, 520], act: (p) => p.getByRole("button", { name: "Показать разделы" }).click() });
 await shot("bin", "/index.html?state=main&bin=1", { act: async (p) => { await p.getByRole("button", { name: /Удалённые/ }).click(); await p.getByRole("option", { name: /Old forum/ }).click(); } });
+await shot("weak", "/index.html?state=main&weak=1", { act: async (p) => { await p.getByRole("button", { name: /Слабые и повторы/ }).click(); await p.getByRole("option", { name: /Google/ }).click(); } });
+await shot("weak-dark", "/index.html?state=main&weak=1", { scheme: "dark", act: async (p) => { await p.getByRole("button", { name: /Слабые и повторы/ }).click(); await p.getByRole("option", { name: /Сбербанк/ }).click(); } });
+await shot("weak-fixed", "/index.html?state=main&weak=1", { act: async (p) => {
+  await p.getByRole("button", { name: /Слабые и повторы/ }).click();
+  await p.getByRole("option", { name: /Сбербанк/ }).click();
+  await p.getByRole("button", { name: "Изменить" }).click();
+  await p.keyboard.press("ControlOrMeta+KeyS");
+  await p.getByRole("option", { name: /Сбербанк.*Исправлено/ }).waitFor({ timeout: 3000 });
+} });
 await shot("noresults", "/index.html?state=main&bin=1", { act: (p) => p.getByRole("searchbox").fill("dropbox") });
 await shot("offline", "/index.html?state=main&status=offline", { act: (p) => p.getByRole("option", { name: /GitHub/ }).click() });
 await shot("error-auth", "/index.html?state=main&status=auth", { act: (p) => p.getByRole("option", { name: /GitHub/ }).click() });
