@@ -78,7 +78,8 @@ struct UnlockView: View {
             Text(title).font(.title2.bold()).multilineTextAlignment(.center)
             HStack {
                 Group {
-                    // a long phrase is easier to type when it can be seen
+                    // a long phrase is easier to type when it can be seen, and iOS
+                    // offers no Russian keyboard for a hidden one
                     if shown {
                         TextField("Мастер-пароль", text: $password)
                     } else {
@@ -94,7 +95,11 @@ struct UnlockView: View {
                 .accessibilityIdentifier("master")
                 Button(shown ? "Скрыть пароль" : "Показать пароль", systemImage: shown ? "eye.slash" : "eye") {
                     shown.toggle()
-                    focused = true
+                    // the other field has to be on the screen to take the focus
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(50))
+                        focused = true
+                    }
                 }
                 .labelStyle(.iconOnly)
                 .foregroundStyle(.secondary)

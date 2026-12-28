@@ -18,12 +18,16 @@ final class ScreensTests: XCTestCase {
         add(a)
     }
 
-    private func unlock(_ screen: XCUIApplication) {
-        // typed hidden, as people do, then shown: it is all there
-        screen.secureTextFields["master"].tap()
-        screen.secureTextFields["master"].typeText(phrase)
-        screen.buttons["Показать пароль"].tap()
+    private func unlock(_ screen: XCUIApplication, hidden: Bool) {
+        let show = screen.buttons["Показать пароль"]
+        if hidden {
+            screen.secureTextFields["master"].tap()
+            screen.secureTextFields["master"].typeText(phrase)
+        }
+        show.tap()
         let master = screen.textFields["master"]
+        master.tap()
+        if !hidden { master.typeText(phrase) }
         XCTAssertEqual(master.value as? String, phrase)
         master.typeText("\n")
     }
@@ -67,7 +71,8 @@ final class ScreensTests: XCTestCase {
 
         XCTAssertTrue(app.secureTextFields["master"].waitForExistence(timeout: 10))
         snap("6-locked")
-        unlock(app)
+        // the app runs in Russian here: the test cannot type Latin letters hidden
+        unlock(app, hidden: false)
         // the record saved before locking is still there
         XCTAssertTrue(app.staticTexts["New site"].waitForExistence(timeout: 30))
     }
@@ -105,7 +110,7 @@ final class ScreensTests: XCTestCase {
         suggestion.tap()
         XCTAssertTrue(safari.secureTextFields["master"].waitForExistence(timeout: 30))
         snap("9-unlock-in-safari")
-        unlock(safari)
+        unlock(safari, hidden: true)
         XCTAssertTrue(safari.staticTexts["filled by Sandiq"].waitForExistence(timeout: 30))
         snap("10-filled")
     }
