@@ -29,7 +29,6 @@ jobs:
           rustup default 1.97.0
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim
           brew install xcodegen
-      - run: grep -rh 'ASCredentialExchangeActivity\|ASCredentialImportToken' "$(xcrun --sdk iphonesimulator --show-sdk-path)/System/Library/Frameworks/AuthenticationServices.framework" | sort -u # DEBUG
       - run: xcodegen
         working-directory: ios
       - name: Rust core
@@ -64,7 +63,16 @@ jobs:
       - name: Screenshots
         if: always()
         working-directory: ios
-        run: xcrun xcresulttool export attachments --path build/result.xcresult --output-path build/shots
+        run: |
+          xcrun xcresulttool export attachments --path build/result.xcresult --output-path build/shots
+          # small copies in the log, for those who cannot download the files
+          cd build/shots
+          cat manifest.json
+          for f in *.png *.heic *.jpeg; do
+            [ -f "$f" ] || continue
+            sips -s format jpeg -s formatOptions 60 --resampleWidth 420 "$f" --out /tmp/shot.jpg >/dev/null
+            echo "SHOT $f $(base64 -i /tmp/shot.jpg | tr -d '\n')"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

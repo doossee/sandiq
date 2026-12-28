@@ -25,7 +25,7 @@ struct ConnectView: View {
         NavigationStack {
             Form {
                 if signedIn { vault } else { github }
-                if let error { Section { Text(error).foregroundStyle(.red) } }
+                if let error = error ?? model.error { Section { Text(error).foregroundStyle(.red) } }
             }
             .navigationTitle("Подключить базу")
             .sheet(isPresented: $showSite) {

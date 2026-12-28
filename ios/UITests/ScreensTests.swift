@@ -25,7 +25,7 @@ final class ScreensTests: XCTestCase {
 
     func testVault() {
         app.launch()
-        XCTAssertTrue(app.staticTexts["GitHub"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.staticTexts["GitHub"].waitForExistence(timeout: 60), app.debugDescription)
         snap("2-list")
 
         app.staticTexts["GitHub"].tap()
@@ -52,7 +52,7 @@ final class ScreensTests: XCTestCase {
         XCTAssertTrue(master.waitForExistence(timeout: 10))
         snap("6-locked")
         master.tap()
-        master.typeText("demo\n")
+        master.typeText("plum raven tiger ocean lamp\n")
         // the record saved before locking is still there
         XCTAssertTrue(app.staticTexts["New site"].waitForExistence(timeout: 30))
     }
@@ -61,7 +61,7 @@ final class ScreensTests: XCTestCase {
     /// workflow on port 8765) says when the right one arrived.
     func testAutoFillInSafari() {
         app.launch()
-        XCTAssertTrue(app.staticTexts["GitHub"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.staticTexts["GitHub"].waitForExistence(timeout: 60), app.debugDescription)
         app.buttons["Настройки"].tap()
         let enable = app.buttons["Включить автозаполнение"]
         XCTAssertTrue(enable.waitForExistence(timeout: 10))
@@ -90,7 +90,7 @@ final class ScreensTests: XCTestCase {
         let master = safari.secureTextFields["master"]
         XCTAssertTrue(master.waitForExistence(timeout: 10), safari.debugDescription)
         master.tap()
-        master.typeText("demo\n")
+        master.typeText("plum raven tiger ocean lamp\n")
         XCTAssertTrue(safari.staticTexts["filled by Sandiq"].waitForExistence(timeout: 30), safari.debugDescription)
         snap("10-filled")
     }
