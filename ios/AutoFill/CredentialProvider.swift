@@ -100,8 +100,8 @@ final class CredentialProvider: ASCredentialProviderViewController {
     @available(iOS 26.2, *)
     override func performWithoutUserInteraction(generatePasswordsRequest: ASGeneratePasswordsRequest) {
         Task {
-            guard let password: String = try? await Core.call("generate") else { return self.fail(.failed) }
-            await self.extensionContext.completeGeneratePasswordRequest(results: [ASGeneratedPassword(kind: .strong, value: password)])
+            guard let fresh: String = try? await Core.call("generate") else { return self.fail(.failed) }
+            await self.extensionContext.completeGeneratePasswordRequest(results: [ASGeneratedPassword(kind: .strong, value: fresh)])
         }
     }
 
