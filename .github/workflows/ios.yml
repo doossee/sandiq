@@ -51,8 +51,7 @@ jobs:
           set -o pipefail
           # the page the AutoFill test signs in to
           python3 -m http.server 8765 --bind 127.0.0.1 --directory UITests >/dev/null 2>&1 &
-          (while sleep 3; do xcrun simctl io "$PHONE" screenshot --type=jpeg "build/film-$(date +%H%M%S).jpg"; done) >/dev/null 2>&1 &
-          xcodebuild test -project Sandiq.xcodeproj -scheme Sandiq -destination "id=$PHONE" -skip-testing:UITests/ScreensTests/testFirstStart \
+          xcodebuild test -project Sandiq.xcodeproj -scheme Sandiq -destination "id=$PHONE" \
             -derivedDataPath build/dd -resultBundlePath build/result.xcresult CODE_SIGN_IDENTITY=- \
             -IDEBuildingContinueBuildingAfterErrors=YES 2>&1 \
             | tee build.log | grep -E 'error:|Test (Case|Suite)|BUILD|TEST|panicked|XCTAssert' || { tail -60 build.log; exit 1; }
@@ -60,16 +59,7 @@ jobs:
         if: always()
         run: |
           xcrun xcresulttool export attachments --path build/result.xcresult --output-path build/shots
-          mkdir -p film
-          for f in $(ls build/film-*.jpg | tail -90); do
-            sips --resampleWidth 200 -s formatOptions 50 "$f" --out film/ >/dev/null
-            echo "FILM $(basename "$f") $(base64 -i "film/$(basename "$f")" | tr -d '\n')"
-          done
           python3 log-shots.py build/shots ~/Library/Logs/DiagnosticReports
-          grep -E ' t = |SUGGESTION' build.log | grep -vE 'Checking|Capturing' | tail -150 || true
-          xcrun simctl spawn "$PHONE" log show --last 25m --style compact --predicate 'process == "AutoFill" OR process == "Sandiq" OR process BEGINSWITH "CredentialProvider"' > device.log || true
-          grep -E ' AutoFill\[' device.log | cut -c1-260 | head -80 || true
-          grep -E '^\S+ \S+ (E|F) ' device.log | cut -c1-300 | tail -60 || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

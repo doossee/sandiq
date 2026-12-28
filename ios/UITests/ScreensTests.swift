@@ -19,10 +19,11 @@ final class ScreensTests: XCTestCase {
     }
 
     private func unlock(_ screen: XCUIApplication) {
+        // typed hidden, as people do, then shown: it is all there
+        screen.secureTextFields["master"].tap()
+        screen.secureTextFields["master"].typeText(phrase)
         screen.buttons["Показать пароль"].tap()
         let master = screen.textFields["master"]
-        master.tap()
-        master.typeText(phrase)
         XCTAssertEqual(master.value as? String, phrase)
         master.typeText("\n")
     }
