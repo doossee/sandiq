@@ -66,6 +66,7 @@ struct UnlockView: View {
     @State private var password = ""
     @State private var error: String?
     @State private var busy = false
+    @State private var shown = false
     @State private var asked = false
     @State private var quick = QuickUnlock.isOn
     @FocusState private var focused: Bool
@@ -76,12 +77,27 @@ struct UnlockView: View {
             Image(systemName: "lock.fill").font(.system(size: 44)).foregroundStyle(.tint).accessibilityHidden(true)
             Text(title).font(.title2.bold()).multilineTextAlignment(.center)
             HStack {
-                SecureField("Мастер-пароль", text: $password)
-                    .textContentType(.password)
-                    .submitLabel(.go)
-                    .focused($focused)
-                    .onSubmit(open)
-                    .accessibilityIdentifier("master")
+                Group {
+                    // a long phrase is easier to type when it can be seen
+                    if shown {
+                        TextField("Мастер-пароль", text: $password)
+                    } else {
+                        SecureField("Мастер-пароль", text: $password)
+                    }
+                }
+                .textContentType(.password)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.go)
+                .focused($focused)
+                .onSubmit(open)
+                .accessibilityIdentifier("master")
+                Button(shown ? "Скрыть пароль" : "Показать пароль", systemImage: shown ? "eye.slash" : "eye") {
+                    shown.toggle()
+                    focused = true
+                }
+                .labelStyle(.iconOnly)
+                .foregroundStyle(.secondary)
                 if busy {
                     ProgressView()
                 } else {

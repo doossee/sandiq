@@ -5,3 +5,5 @@ App/Info.plist
 App/Sandiq.entitlements
 AutoFill/Info.plist
 AutoFill/AutoFill.entitlements
+film/
+*.log

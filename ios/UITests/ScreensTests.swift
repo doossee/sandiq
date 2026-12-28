@@ -3,6 +3,8 @@ import XCTest
 /// Walks through the app on the demo vault and keeps a picture of each screen.
 final class ScreensTests: XCTestCase {
     private let app = XCUIApplication()
+    /// Demo.password
+    private let phrase = "plum raven tiger ocean lamp"
 
     override func setUp() {
         continueAfterFailure = false
@@ -14,6 +16,15 @@ final class ScreensTests: XCTestCase {
         a.name = name
         a.lifetime = .keepAlways
         add(a)
+    }
+
+    private func unlock(_ screen: XCUIApplication) {
+        screen.buttons["Показать пароль"].tap()
+        let master = screen.textFields["master"]
+        master.tap()
+        master.typeText(phrase)
+        XCTAssertEqual(master.value as? String, phrase)
+        master.typeText("\n")
     }
 
     override func record(_ issue: XCTIssue) {
@@ -30,7 +41,7 @@ final class ScreensTests: XCTestCase {
 
     func testVault() {
         app.launch()
-        XCTAssertTrue(app.staticTexts["GitHub"].waitForExistence(timeout: 60), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["GitHub"].waitForExistence(timeout: 60))
         snap("2-list")
 
         app.staticTexts["GitHub"].tap()
@@ -53,11 +64,9 @@ final class ScreensTests: XCTestCase {
         app.swipeUp()
         app.buttons["Заблокировать сейчас"].tap()
 
-        let master = app.secureTextFields["master"]
-        XCTAssertTrue(master.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.secureTextFields["master"].waitForExistence(timeout: 10))
         snap("6-locked")
-        master.tap()
-        master.typeText("plum raven tiger ocean lamp\n")
+        unlock(app)
         // the record saved before locking is still there
         XCTAssertTrue(app.staticTexts["New site"].waitForExistence(timeout: 30))
     }
@@ -66,7 +75,7 @@ final class ScreensTests: XCTestCase {
     /// workflow on port 8765) says when the right one arrived.
     func testAutoFillInSafari() {
         app.launch()
-        XCTAssertTrue(app.staticTexts["GitHub"].waitForExistence(timeout: 60), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["GitHub"].waitForExistence(timeout: 60))
         app.buttons["Настройки"].tap()
         let enable = app.buttons["Включить автозаполнение"]
         XCTAssertTrue(enable.waitForExistence(timeout: 10))
@@ -76,27 +85,27 @@ final class ScreensTests: XCTestCase {
         snap("7-turn-on")
         let alert = system.alerts.firstMatch
         if alert.waitForExistence(timeout: 5) { alert.buttons.element(boundBy: alert.buttons.count - 1).tap() }
-        XCTAssertTrue(app.staticTexts["Включено"].waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Включено"].waitForExistence(timeout: 20))
         sleep(2)
 
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         safari.launch()
         safari.open(URL(string: "http://localhost:8765/form.html")!)
         let user = safari.webViews.textFields["user"]
-        XCTAssertTrue(user.waitForExistence(timeout: 30), safari.debugDescription)
+        XCTAssertTrue(user.waitForExistence(timeout: 30))
+        // Safari's tip about its menu
+        let tip = safari.buttons["Close"]
+        if tip.waitForExistence(timeout: 5) { tip.tap() }
         user.tap()
         sleep(5)
         snap("8-suggestion")
         let suggestion = safari.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'local-user'")).firstMatch
-        XCTAssertTrue(suggestion.waitForExistence(timeout: 10), safari.debugDescription)
-        print("SUGGESTION", suggestion.debugDescription)
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
         suggestion.tap()
-        let master = safari.secureTextFields["master"]
-        XCTAssertTrue(master.waitForExistence(timeout: 30), safari.debugDescription)
+        XCTAssertTrue(safari.secureTextFields["master"].waitForExistence(timeout: 30))
         snap("9-unlock-in-safari")
-        master.tap()
-        master.typeText("plum raven tiger ocean lamp\n")
-        XCTAssertTrue(safari.staticTexts["filled by Sandiq"].waitForExistence(timeout: 30), safari.debugDescription)
+        unlock(safari)
+        XCTAssertTrue(safari.staticTexts["filled by Sandiq"].waitForExistence(timeout: 30))
         snap("10-filled")
     }
 }
