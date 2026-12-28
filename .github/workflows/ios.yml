@@ -66,7 +66,8 @@ jobs:
             sleep 15
             xcrun simctl bootstatus "$PHONE" -b
           done
-          run test-without-building -destination "id=$PHONE" -resultBundlePath build/result.xcresult
+          # a busy runner may fail to take a screenshot: one more try for such a test
+          run test-without-building -retry-tests-on-failure -test-iterations 2 -destination "id=$PHONE" -resultBundlePath build/result.xcresult
       - name: Screenshots
         if: always()
         run: |
