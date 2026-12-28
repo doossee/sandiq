@@ -1,0 +1,27 @@
+[package]
+name = "sandiq-mobile"
+description = "Sandiq core for the iPhone app: one C function, JSON in and out; passkeys"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+base64 = "0.22"
+chrono = "0.4.45"
+getrandom = { version = "0.4", features = ["std"] }
+hex = "0.4.3"
+p256 = { version = "0.14.0", features = ["ecdsa", "pkcs8", "pem"] }
+sandiq-core = { path = "../sandiq-core" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.0"
+zeroize = { version = "1.9.2", features = ["serde"] }
+
+[dev-dependencies]
+git2 = { version = "0.21.0", default-features = false }
+tempfile = "3.27.0"
