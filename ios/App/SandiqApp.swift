@@ -30,7 +30,7 @@ private struct TransferReceiver: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.onContinueUserActivity(ASCredentialExchangeActivityType) { activity in
+            content.onContinueUserActivity(ASCredentialExchangeActivity) { activity in
                 if let token = activity.userInfo?[ASCredentialImportToken] as? UUID { model.transfer = token }
             }
         } else {

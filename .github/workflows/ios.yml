@@ -29,6 +29,7 @@ jobs:
           rustup default 1.97.0
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim
           brew install xcodegen
+      - run: grep -rh 'ASCredentialExchangeActivity\|ASCredentialImportToken' "$(xcrun --sdk iphonesimulator --show-sdk-path)/System/Library/Frameworks/AuthenticationServices.framework" | sort -u # DEBUG
       - run: xcodegen
         working-directory: ios
       - name: Rust core
