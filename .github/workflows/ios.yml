@@ -51,10 +51,22 @@ jobs:
           set -o pipefail
           # the page the AutoFill test signs in to
           python3 -m http.server 8765 --bind 127.0.0.1 --directory UITests >/dev/null 2>&1 &
-          xcodebuild test -project Sandiq.xcodeproj -scheme Sandiq -destination "id=$PHONE" \
-            -derivedDataPath build/dd -resultBundlePath build/result.xcresult CODE_SIGN_IDENTITY=- \
-            -IDEBuildingContinueBuildingAfterErrors=YES 2>&1 \
-            | tee build.log | grep -E 'error:|Test (Case|Suite)|BUILD|TEST|panicked|XCTAssert' || { tail -60 build.log; exit 1; }
+          run() {
+            xcodebuild "$@" -project Sandiq.xcodeproj -scheme Sandiq -derivedDataPath build/dd CODE_SIGN_IDENTITY=- \
+              -IDEBuildingContinueBuildingAfterErrors=YES 2>&1 \
+              | tee -a build.log | grep -E 'error:|Test (Case|Suite)|BUILD|TEST|panicked|XCTAssert' || { tail -60 build.log; return 1; }
+          }
+          run build-for-testing -destination 'generic/platform=iOS Simulator'
+          # Xcode sometimes does not see the simulators of a fresh runner at first
+          xcrun simctl bootstatus "$PHONE" -b
+          for try in 1 2 3 4 5; do
+            xcodebuild -showdestinations -project Sandiq.xcodeproj -scheme Sandiq 2>&1 | grep -q "$PHONE" && break
+            echo "the simulator is not listed yet"
+            killall -9 com.apple.CoreSimulator.CoreSimulatorService || true
+            sleep 15
+            xcrun simctl bootstatus "$PHONE" -b
+          done
+          run test-without-building -destination "id=$PHONE" -resultBundlePath build/result.xcresult
       - name: Screenshots
         if: always()
         run: |
