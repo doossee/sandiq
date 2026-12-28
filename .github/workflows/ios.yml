@@ -17,7 +17,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { persist-credentials: false }
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.cargo/registry
@@ -30,13 +31,28 @@ jobs:
           brew install xcodegen
       - run: xcodegen
         working-directory: ios
+      - name: Rust core
+        working-directory: ios
+        run: |
+          PLATFORM_NAME=iphonesimulator ./build-core.sh
+          PLATFORM_NAME=iphoneos ./build-core.sh
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ios-${{ hashFiles('Cargo.lock') }}
       - name: Test on the simulator
         working-directory: ios
         run: |
           set -o pipefail
+          # the page the AutoFill test signs in to
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory UITests >/dev/null 2>&1 &
           xcodebuild test -project Sandiq.xcodeproj -scheme Sandiq -destination 'platform=iOS Simulator,name=iPhone 17' \
-            -derivedDataPath build/dd -resultBundlePath build/result.xcresult CODE_SIGN_IDENTITY=- 2>&1 \
-            | tee build.log | grep -E 'error|warning: unused|Test (Case|Suite)|BUILD|TEST|panicked|XCTAssert' || { tail -60 build.log; exit 1; }
+            -derivedDataPath build/dd -resultBundlePath build/result.xcresult CODE_SIGN_IDENTITY=- \
+            -IDEBuildingContinueBuildingAfterErrors=YES 2>&1 \
+            | tee build.log | grep -E 'error:|Test (Case|Suite)|BUILD|TEST|panicked|XCTAssert' || { tail -60 build.log; exit 1; }
       # the build for a real iPhone, unsigned: signing needs the Apple account
       - name: Build for iPhone
         working-directory: ios

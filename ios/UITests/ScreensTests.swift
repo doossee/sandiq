@@ -56,4 +56,42 @@ final class ScreensTests: XCTestCase {
         // the record saved before locking is still there
         XCTAssertTrue(app.staticTexts["New site"].waitForExistence(timeout: 30))
     }
+
+    /// Safari asks Sandiq for a password: the page (form.html, served by the
+    /// workflow on port 8765) says when the right one arrived.
+    func testAutoFillInSafari() {
+        app.launch()
+        XCTAssertTrue(app.staticTexts["GitHub"].waitForExistence(timeout: 60))
+        app.buttons["Настройки"].tap()
+        let enable = app.buttons["Включить автозаполнение"]
+        XCTAssertTrue(enable.waitForExistence(timeout: 10))
+        enable.tap()
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        sleep(3)
+        snap("7-turn-on")
+        let alert = system.alerts.firstMatch
+        if alert.waitForExistence(timeout: 5) { alert.buttons.element(boundBy: alert.buttons.count - 1).tap() }
+        XCTAssertTrue(app.staticTexts["Включено"].waitForExistence(timeout: 20), app.debugDescription)
+        sleep(2)
+
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        safari.launch()
+        safari.open(URL(string: "http://localhost:8765/form.html")!)
+        let user = safari.webViews.textFields["user"]
+        XCTAssertTrue(user.waitForExistence(timeout: 30), safari.debugDescription)
+        user.tap()
+        sleep(3)
+        snap("8-suggestion")
+        let suggestion = safari.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'local-user'")).firstMatch
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 10), safari.debugDescription)
+        suggestion.tap()
+        sleep(4)
+        snap("9-unlock-in-safari")
+        let master = safari.secureTextFields["master"]
+        XCTAssertTrue(master.waitForExistence(timeout: 10), safari.debugDescription)
+        master.tap()
+        master.typeText("demo\n")
+        XCTAssertTrue(safari.staticTexts["filled by Sandiq"].waitForExistence(timeout: 30), safari.debugDescription)
+        snap("10-filled")
+    }
 }

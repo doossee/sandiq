@@ -12,12 +12,18 @@ struct Monogram: View {
         (0xf9a64d, 0xe0761a), (0xe3b341, 0xc08a12), (0x5cc977, 0x2f9e4f), (0x4ec3c9, 0x16929b), (0xa1a1a8, 0x6e6e76),
     ]
 
+    private static func color(_ rgb: UInt32) -> Color {
+        let part = { (shift: UInt32) in Double((rgb >> shift) & 255) / 255 }
+        return Color(red: part(16), green: part(8), blue: part(0))
+    }
+
     private var colors: [Color] {
         let key = (entry.site ?? (entry.title.isEmpty ? "?" : entry.title)).lowercased()
         var h: UInt32 = 2_166_136_261
         for unit in key.utf16 { h = (h ^ UInt32(unit)) &* 16_777_619 }
-        let (a, b) = Self.palette[Int(h % UInt32(Self.palette.count))]
-        return [a, b].map { Color(red: Double($0 >> 16) / 255, green: Double($0 >> 8 & 255) / 255, blue: Double($0 & 255) / 255) }
+        let index = Int(h % UInt32(Self.palette.count))
+        let (a, b) = Self.palette[index]
+        return [Self.color(a), Self.color(b)]
     }
 
     var body: some View {
