@@ -73,6 +73,13 @@ jobs:
           # small copies in the log, for those who cannot download the files
           cd build/shots
           cat manifest.json
+          xcrun simctl spawn "$PHONE" log show --last 20m --style compact --predicate 'process == "Sandiq" OR process == "AutoFill"' \
+            | grep -E 'SANDIQ|Fatal|panicked' | tail -20 || true
+          for f in *.ips; do
+            [ -f "$f" ] || continue
+            echo "CRASH $f"
+            python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().split("\n",1)[1]); print(d.get("exception"), d.get("termination"), d.get("asi")); i=d["usedImages"]; [print(x.get("symbol"), i[x["imageIndex"]].get("name"), x.get("sourceLine")) for x in d["threads"][d["faultingThread"]]["frames"][:25]]' "$f"
+          done
           for f in *.png *.heic *.jpeg; do
             [ -f "$f" ] || continue
             sips -s format jpeg -s formatOptions 60 --resampleWidth 420 "$f" --out /tmp/shot.jpg >/dev/null

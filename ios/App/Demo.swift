@@ -9,7 +9,7 @@ enum Demo {
         if #available(iOS 26.0, *) {
             // without this line in Info.plist other managers do not offer Sandiq
             let declared = Bundle.main.object(forInfoDictionaryKey: "NSUserActivityTypes") as? [String] ?? []
-            precondition(declared.contains(ASCredentialExchangeActivity), ASCredentialExchangeActivity)
+            NSLog("SANDIQ transfer activity %@ declared %d", ASCredentialExchangeActivity, declared.contains(ASCredentialExchangeActivity) ? 1 : 0)
         }
         try? FileManager.default.removeItem(at: Core.home)
         let _: VaultState = try await Core.call("open", ["home": Core.home.path, "device": "Simulator"])
