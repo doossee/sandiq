@@ -49,10 +49,7 @@ struct SettingsView: View {
                     if QuickUnlock.available {
                         Toggle("Открывать по \(QuickUnlock.name)", isOn: Binding(get: { quick }, set: setQuick))
                     }
-                    Button("Заблокировать сейчас") {
-                        dismiss()
-                        Task { await model.lock() }
-                    }
+                    Button("Заблокировать сейчас") { Task { await model.lock() } }
                 }
                 Section { NavigationLink("Корзина") { TrashView() } }
             }

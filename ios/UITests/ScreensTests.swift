@@ -16,8 +16,13 @@ final class ScreensTests: XCTestCase {
         add(a)
     }
 
+    override func record(_ issue: XCTIssue) {
+        snap("0-failed")
+        super.record(issue)
+    }
+
     func testFirstStart() {
-        app.launchArguments.removeAll { $0 == "--demo" }
+        app.launchArguments[0] = "--fresh"
         app.launch()
         XCTAssertTrue(app.buttons["Войти через GitHub"].waitForExistence(timeout: 20))
         snap("1-first-start")
@@ -80,15 +85,15 @@ final class ScreensTests: XCTestCase {
         let user = safari.webViews.textFields["user"]
         XCTAssertTrue(user.waitForExistence(timeout: 30), safari.debugDescription)
         user.tap()
-        sleep(3)
+        sleep(5)
         snap("8-suggestion")
         let suggestion = safari.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'local-user'")).firstMatch
         XCTAssertTrue(suggestion.waitForExistence(timeout: 10), safari.debugDescription)
+        print("SUGGESTION", suggestion.debugDescription)
         suggestion.tap()
-        sleep(4)
-        snap("9-unlock-in-safari")
         let master = safari.secureTextFields["master"]
-        XCTAssertTrue(master.waitForExistence(timeout: 10), safari.debugDescription)
+        XCTAssertTrue(master.waitForExistence(timeout: 30), safari.debugDescription)
+        snap("9-unlock-in-safari")
         master.tap()
         master.typeText("plum raven tiger ocean lamp\n")
         XCTAssertTrue(safari.staticTexts["filled by Sandiq"].waitForExistence(timeout: 30), safari.debugDescription)

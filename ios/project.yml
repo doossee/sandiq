@@ -37,7 +37,8 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSFaceIDUsageDescription: Face ID открывает базу паролей вместо мастер-пароля.
-        NSUserActivityTypes: [ASCredentialExchangeActivityType]
+        # Apple's page names the first, the constant in the SDK holds the second
+        NSUserActivityTypes: [ASCredentialExchangeActivityType, ASCredentialExchangeActivity]
         ITSAppUsesNonExemptEncryption: false
         SandiqKeychainGroup: $(AppIdentifierPrefix)app.sandiq.shared
     entitlements:

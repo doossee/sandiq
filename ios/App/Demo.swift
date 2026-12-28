@@ -1,17 +1,18 @@
 #if DEBUG
-import AuthenticationServices
+import Foundation
 
 /// A vault with made-up records for the simulator: `--demo`.
 enum Demo {
     static let password = "plum raven tiger ocean lamp"
 
-    static func prepare() async throws -> VaultState {
-        if #available(iOS 26.0, *) {
-            // without this line in Info.plist other managers do not offer Sandiq
-            let declared = Bundle.main.object(forInfoDictionaryKey: "NSUserActivityTypes") as? [String] ?? []
-            NSLog("SANDIQ transfer activity %@ declared %d", ASCredentialExchangeActivity, declared.contains(ASCredentialExchangeActivity) ? 1 : 0)
-        }
+    /// `--fresh`: as if just installed.
+    static func erase() {
         try? FileManager.default.removeItem(at: Core.home)
+        QuickUnlock.remove()
+    }
+
+    static func prepare() async throws -> VaultState {
+        erase()
         let _: VaultState = try await Core.call("open", ["home": Core.home.path, "device": "Simulator"])
         let state: VaultState = try await Core.call("create", ["password": password])
         let records: [[String: Any]] = [

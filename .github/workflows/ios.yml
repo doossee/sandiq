@@ -10,10 +10,13 @@ permissions:
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
+defaults:
+  run:
+    working-directory: ios
 jobs:
   simulator:
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { persist-credentials: false }
@@ -23,33 +26,27 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: ios-${{ hashFiles('Cargo.lock') }}
-      - run: |
-          rustup toolchain install 1.97.0 --profile minimal
-          rustup default 1.97.0
-          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-          brew install xcodegen
+          key: ios-simulator-${{ hashFiles('Cargo.lock') }}
       # the simulators of a fresh runner are not always listed: make our own
       - run: |
           phone=$(xcrun simctl create Sandiq "iPhone 17")
           xcrun simctl boot "$phone"
           echo "PHONE=$phone" >> "$GITHUB_ENV"
-      - run: xcodegen
-        working-directory: ios
+          rustup toolchain install 1.97.0 --profile minimal
+          rustup default 1.97.0
+          rustup target add aarch64-apple-ios-sim
+          brew install xcodegen
+          xcodegen
       - name: Rust core
-        working-directory: ios
-        run: |
-          PLATFORM_NAME=iphonesimulator ./build-core.sh
-          PLATFORM_NAME=iphoneos ./build-core.sh
+        run: ./build-core.sh
       - if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.cargo/registry
             target
-          key: ios-${{ hashFiles('Cargo.lock') }}
+          key: ios-simulator-${{ hashFiles('Cargo.lock') }}
       - name: Test on the simulator
-        working-directory: ios
         run: |
           set -o pipefail
           # the page the AutoFill test signs in to
@@ -58,33 +55,14 @@ jobs:
             -derivedDataPath build/dd -resultBundlePath build/result.xcresult CODE_SIGN_IDENTITY=- \
             -IDEBuildingContinueBuildingAfterErrors=YES 2>&1 \
             | tee build.log | grep -E 'error:|Test (Case|Suite)|BUILD|TEST|panicked|XCTAssert' || { tail -60 build.log; exit 1; }
-      # the build for a real iPhone, unsigned: signing needs the Apple account
-      - name: Build for iPhone
-        working-directory: ios
-        run: |
-          set -o pipefail
-          xcodebuild build -project Sandiq.xcodeproj -scheme Sandiq -destination 'generic/platform=iOS' -configuration Release \
-            -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO 2>&1 | tee device.log | grep -E 'error|BUILD' || { tail -60 device.log; exit 1; }
       - name: Screenshots
         if: always()
-        working-directory: ios
         run: |
           xcrun xcresulttool export attachments --path build/result.xcresult --output-path build/shots
-          # small copies in the log, for those who cannot download the files
-          cd build/shots
-          cat manifest.json
-          xcrun simctl spawn "$PHONE" log show --last 20m --style compact --predicate 'process == "Sandiq" OR process == "AutoFill"' \
-            | grep -E 'SANDIQ|Fatal|panicked' | tail -20 || true
-          for f in *.ips; do
-            [ -f "$f" ] || continue
-            echo "CRASH $f"
-            python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().split("\n",1)[1]); print(d.get("exception"), d.get("termination"), d.get("asi")); i=d["usedImages"]; [print(x.get("symbol"), i[x["imageIndex"]].get("name"), x.get("sourceLine")) for x in d["threads"][d["faultingThread"]]["frames"][:25]]' "$f"
-          done
-          for f in *.png *.heic *.jpeg; do
-            [ -f "$f" ] || continue
-            sips -s format jpeg -s formatOptions 60 --resampleWidth 420 "$f" --out /tmp/shot.jpg >/dev/null
-            echo "SHOT $f $(base64 -i /tmp/shot.jpg | tr -d '\n')"
-          done
+          python3 log-shots.py build/shots ~/Library/Logs/DiagnosticReports
+          grep -E ' t = |SUGGESTION' build.log | grep -vE 'Checking|Capturing' | tail -150 || true
+          xcrun simctl spawn "$PHONE" log show --last 15m --style compact \
+            --predicate 'process == "AutoFill" OR (eventMessage CONTAINS "app.sandiq.ios.autofill")' | grep -vE ' (Db|I) ' | cut -c1-300 | tail -60 || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -92,3 +70,20 @@ jobs:
           path: |
             ios/build/shots
             ios/*.log
+  # the build for a real iPhone, unsigned: signing needs the Apple account
+  device:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - run: |
+          rustup toolchain install 1.97.0 --profile minimal
+          rustup default 1.97.0
+          rustup target add aarch64-apple-ios
+          brew install xcodegen
+          xcodegen
+      - run: |
+          set -o pipefail
+          xcodebuild build -project Sandiq.xcodeproj -scheme Sandiq -destination 'generic/platform=iOS' -configuration Release \
+            -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO 2>&1 | tee device.log | grep -E 'error:|BUILD' || { tail -60 device.log; exit 1; }

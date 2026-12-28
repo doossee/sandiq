@@ -22,6 +22,7 @@ final class Model: ObservableObject {
         guard stage == .loading else { return }
         do {
             #if DEBUG
+            if CommandLine.arguments.contains("--fresh") { Demo.erase() }
             if CommandLine.arguments.contains("--demo") {
                 state = try await Demo.prepare()
                 return await opened()
