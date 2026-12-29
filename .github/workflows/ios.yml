@@ -80,7 +80,7 @@ jobs:
           path: |
             ios/build/shots
             ios/*.log
-  # the build for a real iPhone, unsigned: signing needs the Apple account
+  # the archive for a real iPhone, unsigned
   device:
     runs-on: macos-26
     timeout-minutes: 45
@@ -95,5 +95,46 @@ jobs:
           xcodegen
       - run: |
           set -o pipefail
-          xcodebuild build -project Sandiq.xcodeproj -scheme Sandiq -destination 'generic/platform=iOS' -configuration Release \
-            -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO 2>&1 | tee device.log | grep -E 'error:|BUILD' || { tail -60 device.log; exit 1; }
+          xcodebuild archive -project Sandiq.xcodeproj -scheme Sandiq -destination 'generic/platform=iOS' \
+            -archivePath build/Sandiq.xcarchive -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO 2>&1 \
+            | tee device.log | grep -E 'error:|ARCHIVE' || { tail -60 device.log; exit 1; }
+          tar -C build -czf build/archive.tgz Sandiq.xcarchive
+      - name: Sign a copy without an Apple account
+        run: |
+          python3 testflight.py build/Sandiq.xcarchive 1 --dry-run TESTTEAM00
+          app=build/Sandiq.xcarchive/Products/Applications/Sandiq.app
+          codesign --verify --deep --strict "$app"
+          for bundle in "$app" "$app/PlugIns/AutoFill.appex"; do
+            codesign -d --entitlements - --xml "$bundle" 2>/dev/null | plutil -p - | tee /tmp/entitlements
+            grep -q group.app.sandiq /tmp/entitlements
+            grep -q TESTTEAM00.app.sandiq.shared /tmp/entitlements
+            test -f "$bundle/PrivacyInfo.xcprivacy"
+          done
+          plutil -p build/Sandiq.xcarchive/Info.plist
+          nm -u "$app/Sandiq" | grep -E '_(stat|fstat|lstat|fstatat|getattrlist|statfs|fstatfs|statvfs|fstatvfs|mach_absolute_time)(64|\$|$)' || true
+          xcodebuild -help | sed -n '/Available keys for -exportOptionsPlist/,$p'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: iphone-archive
+          path: ios/build/archive.tgz
+          retention-days: 3
+  # By hand (Actions → iPhone → Run workflow) or for a commit with [testflight] in
+  # its message. A clean runner of its own: the Apple key meets no third-party code.
+  testflight:
+    needs: [simulator, device]
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[testflight]')
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: iphone-archive
+          path: ios/build
+      - run: tar -C build -xzf build/archive.tgz
+      - run: python3 testflight.py build/Sandiq.xcarchive "$GITHUB_RUN_NUMBER"
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
