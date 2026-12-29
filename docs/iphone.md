@@ -53,3 +53,22 @@ cd ios && xcodegen && open Sandiq.xcodeproj
 Для настоящего iPhone нужна платная учётная запись Apple Developer: без неё Apple не даёт
 автозаполнение. Каждую правку собирает и проверяет на симуляторе
 [`ios.yml`](../.github/workflows/ios.yml).
+
+## Сборка в TestFlight
+
+Всё, что попадает в `main` и касается приложения для iPhone, после проверок само уходит в
+TestFlight, и телефон обновляется оттуда. Раньше слияния сборку отправляет коммит с `[testflight]`
+в сообщении, повторно — Actions → iPhone → Run workflow. Версия та же, что у приложения для
+компьютера. Подписывает и отправляет [`testflight.py`](../ios/testflight.py) на отдельном сервере,
+сертификат хранит Apple.
+
+Один раз в учётной записи Apple:
+
+* App Group `group.app.sandiq`;
+* App ID `app.sandiq.ios` и `app.sandiq.ios.autofill`, в обоих App Groups с этой группой и
+  AutoFill Credential Provider;
+* запись приложения в App Store Connect: iOS, bundle ID `app.sandiq.ios`, SKU `sandiq-ios`;
+* командный ключ App Store Connect API с ролью Admin — в секретах репозитория `ASC_KEY_ID`,
+  `ASC_ISSUER_ID`, `ASC_KEY_P8`.
+
+Сборки помечены «только для внутреннего тестирования» и живут 90 дней.
