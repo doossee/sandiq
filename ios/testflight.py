@@ -132,6 +132,9 @@ def main() -> None:
     if sys.argv[3:4] == ["--dry-run"]:
         return sign(archive, sys.argv[4], build)
     absent = [name for name in ("ASC_KEY_ID", "ASC_ISSUER_ID", "ASC_KEY_P8") if not os.environ.get(name, "").strip()]
+    if len(absent) == 3 and os.environ.get("GITHUB_EVENT_NAME") == "push" and os.environ.get("GITHUB_REF") == "refs/heads/main":
+        # a copy of the repository, or no Apple account yet: main stays green
+        return print("::notice::No Apple key in the repository secrets: nothing sent to TestFlight")
     if absent:
         sys.exit("No repository secret " + ", ".join(absent))
     for name in ("ASC_KEY_ID", "ASC_ISSUER_ID"):

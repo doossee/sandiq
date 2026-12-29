@@ -56,9 +56,11 @@ cd ios && xcodegen && open Sandiq.xcodeproj
 
 ## Сборка в TestFlight
 
-Коммит с `[testflight]` в сообщении (или Actions → iPhone → Run workflow, когда workflow есть в
-`main`) после всех проверок подписывает сборку и отправляет её в TestFlight. Делает это
-[`testflight.py`](../ios/testflight.py) на отдельном сервере. Сертификат хранит Apple.
+Всё, что попадает в `main` и касается приложения для iPhone, после проверок само уходит в
+TestFlight, и телефон обновляется оттуда. Раньше слияния сборку отправляет коммит с `[testflight]`
+в сообщении, повторно — Actions → iPhone → Run workflow. Версия та же, что у приложения для
+компьютера. Подписывает и отправляет [`testflight.py`](../ios/testflight.py) на отдельном сервере,
+сертификат хранит Apple.
 
 Один раз в учётной записи Apple:
 
