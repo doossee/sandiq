@@ -83,15 +83,17 @@ final class ScreensTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.staticTexts["GitHub"].waitForExistence(timeout: 60))
         app.buttons["Настройки"].tap()
-        let enable = app.buttons["Включить автозаполнение"]
-        XCTAssertTrue(enable.waitForExistence(timeout: 10))
-        enable.tap()
-        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        sleep(3)
-        snap("7-turn-on")
-        let alert = system.alerts.firstMatch
-        if alert.waitForExistence(timeout: 5) { alert.buttons.element(boundBy: alert.buttons.count - 1).tap() }
-        XCTAssertTrue(app.staticTexts["Включено"].waitForExistence(timeout: 20))
+        let on = app.staticTexts["Включено"]
+        // a second try of the test finds it already on
+        if !on.waitForExistence(timeout: 5) {
+            app.buttons["Включить автозаполнение"].tap()
+            let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            sleep(3)
+            snap("7-turn-on")
+            let alert = system.alerts.firstMatch
+            if alert.waitForExistence(timeout: 5) { alert.buttons.element(boundBy: alert.buttons.count - 1).tap() }
+            XCTAssertTrue(on.waitForExistence(timeout: 20))
+        }
         sleep(2)
 
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
@@ -105,9 +107,15 @@ final class ScreensTests: XCTestCase {
         user.tap()
         sleep(5)
         snap("8-suggestion")
-        let suggestion = safari.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'local-user'")).firstMatch
-        XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
-        suggestion.tap()
+        // Safari shows the login above the keyboard or in a sheet with a button
+        let sheet = safari.buttons["Fill Password"]
+        if sheet.exists {
+            sheet.tap()
+        } else {
+            let suggestion = safari.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'local-user'")).firstMatch
+            XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
+            suggestion.tap()
+        }
         XCTAssertTrue(safari.secureTextFields["master"].waitForExistence(timeout: 30))
         snap("9-unlock-in-safari")
         unlock(safari, hidden: true)

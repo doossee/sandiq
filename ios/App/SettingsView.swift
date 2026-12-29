@@ -26,6 +26,8 @@ struct SettingsView: View {
                 Section {
                     if autofill == true {
                         Label("Включено", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    } else if autofill == nil {
+                        ProgressView()
                     } else {
                         Button("Включить автозаполнение") { Task { await enableAutofill() } }
                     }
