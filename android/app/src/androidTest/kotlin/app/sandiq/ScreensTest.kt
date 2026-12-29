@@ -50,9 +50,11 @@ class ScreensTest {
     private fun shot(name: String) {
         phone.waitForIdle()
         val dir = File(app.getExternalFilesDir(null), "shots").apply { mkdirs() }
-        File(dir, "$name.png").outputStream().use {
-            instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 90, it)
-        }
+        val whole = instrumentation.uiAutomation.takeScreenshot()
+        File(dir, "$name.png").outputStream().use { whole.compress(Bitmap.CompressFormat.PNG, 90, it) }
+        val small = Bitmap.createScaledBitmap(whole, 420, whole.height * 420 / whole.width, true)
+        File(dir, "small").mkdirs()
+        File(dir, "small/$name.jpg").outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 60, it) }
     }
 
     private fun master() {
