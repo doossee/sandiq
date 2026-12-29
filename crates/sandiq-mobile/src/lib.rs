@@ -58,7 +58,8 @@ fn args<T: DeserializeOwned>(v: Value) -> Result<T> {
     serde_json::from_value(v).map_err(|e| Error::Invalid(e.to_string()))
 }
 
-fn kind(e: &Error) -> &'static str {
+/// The word the app tells errors apart by.
+pub fn failed_kind(e: &Error) -> &'static str {
     match e {
         Error::WrongKeyOrCorrupt => "password",
         Error::RemoteKeyMismatch => "remote_password",
@@ -187,8 +188,15 @@ fn as_page(service: &str) -> String {
     }
 }
 
+/// How an Android app is written in an entry's addresses, as other KeePass apps do.
+const ANDROID_APP: &str = "androidapp://";
+
 fn matching(db: &Database, services: &[String]) -> Vec<EntryId> {
     let mut ids = Vec::new();
+    // an app is matched by its whole name, never like a site
+    for app in services.iter().filter(|s| s.starts_with(ANDROID_APP)) {
+        ids.extend(active(db).filter(|(id, d)| !ids.contains(id) && d.urls.iter().any(|u| u.trim() == app)).map(|(id, _)| id).collect::<Vec<_>>());
+    }
     for m in services.iter().flat_map(|s| urlmatch::entries_for_page(db, &as_page(s))) {
         if !ids.contains(&m.id) {
             ids.push(m.id);
@@ -415,11 +423,12 @@ impl App {
                 for (id, d) in active(v.db()) {
                     let id = id.uuid().to_string();
                     let hosts: Vec<String> = d.urls.iter().filter_map(|u| urlmatch::parse_entry_url(u)).map(|o| o.host).collect();
+                    let apps: Vec<&str> = d.urls.iter().filter_map(|u| u.trim().strip_prefix(ANDROID_APP)).collect();
                     let passkey = Passkey::read(&d).map(|p| {
                         json!({ "relying_party": p.relying_party, "username": p.username,
                             "credential_id": encode64(&p.credential_id), "user_handle": encode64(&p.user_handle) })
                     });
-                    out.push(json!({ "id": id, "title": d.title, "username": d.username, "hosts": hosts,
+                    out.push(json!({ "id": id, "title": d.title, "username": d.username, "hosts": hosts, "apps": apps,
                         "password": !d.password.is_empty(), "otp": !d.otp.is_empty(), "passkey": passkey }));
                 }
                 Ok(json!(out))
@@ -593,10 +602,11 @@ fn take_import(db: &mut Database, items: Vec<ImportItem>) -> Result<Value> {
         "passkeys": passkeys, "unsupported_passkeys": unsupported }))
 }
 
-fn answer(r: Result<Value>) -> Value {
+/// What the app gets back from a call.
+pub fn answer(r: Result<Value>) -> Value {
     match r {
         Ok(v) => json!({ "ok": v }),
-        Err(e) => json!({ "error": e.to_string(), "kind": kind(&e) }),
+        Err(e) => json!({ "error": e.to_string(), "kind": failed_kind(&e) }),
     }
 }
 

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="window">#FFFFFF</color>
+    <color name="label">#1D1D1F</color>
+    <color name="accent">#0066CC</color>
+    <style name="Sandiq" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window</item>
+        <item name="android:colorAccent">@color/accent</item>
+    </style>
+</resources>

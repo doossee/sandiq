@@ -334,6 +334,7 @@ enum Stored {
     /// No token: not remembered, so a sign-in from the terminal shows up.
     Missing,
     /// The user denied access, or the store is broken: not asked again.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     Unreadable,
 }
 
@@ -393,12 +394,14 @@ impl TokenStore {
 }
 
 /// One place a token can be kept: a credential of the OS store (or a fake in tests).
+#[cfg(not(target_os = "android"))]
 trait Slot {
     fn get(&self) -> keyring::Result<String>;
     fn set(&self, token: &str) -> keyring::Result<()>;
     fn delete(&self) -> keyring::Result<()>;
 }
 
+#[cfg(not(target_os = "android"))]
 impl Slot for keyring::Entry {
     fn get(&self) -> keyring::Result<String> {
         self.get_password()
@@ -411,6 +414,7 @@ impl Slot for keyring::Entry {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn read_slot(slot: &dyn Slot) -> Stored {
     match slot.get() {
         Ok(t) => Stored::Token(Zeroizing::new(t)),
@@ -419,6 +423,7 @@ fn read_slot(slot: &dyn Slot) -> Stored {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn erased(r: keyring::Result<()>) -> Result<()> {
     match r {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
@@ -426,8 +431,34 @@ fn erased(r: keyring::Result<()>) -> Result<()> {
     }
 }
 
+/// Android: memory only. The app gives the token at the start and keeps it
+/// itself, encrypted with a key from the Android Keystore (crates/sandiq-android).
+#[cfg(target_os = "android")]
+mod store {
+    use super::*;
+
+    static HELD: Mutex<Option<Zeroizing<String>>> = Mutex::new(None);
+
+    pub(super) fn read() -> Stored {
+        match HELD.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            Some(t) => Stored::Token(t.clone()),
+            None => Stored::Missing,
+        }
+    }
+
+    pub(super) fn write(token: &str) -> Result<()> {
+        *HELD.lock().unwrap_or_else(|e| e.into_inner()) = Some(Zeroizing::new(token.to_string()));
+        Ok(())
+    }
+
+    pub(super) fn erase() -> Result<()> {
+        *HELD.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        Ok(())
+    }
+}
+
 /// macOS, Windows: one credential in the system store.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 mod store {
     use super::*;
 

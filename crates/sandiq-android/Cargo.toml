@@ -1,0 +1,27 @@
+[package]
+name = "sandiq-android"
+description = "Sandiq core for the Android app: sandiq-mobile over JNI, passkey answers in WebAuthn JSON"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+sandiq-core = { path = "../sandiq-core" }
+sandiq-mobile = { path = "../sandiq-mobile" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.0"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21.1"
+libgit2-sys = { version = "0.18.8", default-features = false }
+openssl-sys = "0.9.118"
+
+[dev-dependencies]
+p256 = { version = "0.14.0", features = ["ecdsa"] }
+tempfile = "3.27.0"

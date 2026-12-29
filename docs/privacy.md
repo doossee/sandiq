@@ -100,6 +100,10 @@ passwords. It does not download or run code from the internet.
 * **The iPhone app** talks to GitHub only. The key behind Face ID stays in that iPhone's
   Keychain. For suggestions above the keyboard, iOS keeps a list of sites, user names and
   passkey names on the phone, without passwords.
+* **The Android app** talks to GitHub only. The key behind the fingerprint, the GitHub token and
+  a list of sites, user names and passkey names (without passwords) are encrypted with keys
+  from the phone's Android Keystore. The app is excluded from Google backups. It collects no
+  data and has no ads or analytics.
 * **Updates.** The app checks GitHub (github.com) for new versions. You can turn this off
   in Settings → General → Updates.
 * **An event log** (no passwords or entries) is kept in the Sandiq folder on your computer

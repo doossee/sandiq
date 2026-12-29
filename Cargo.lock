@@ -4440,6 +4440,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "sandiq-android"
+version = "0.5.14"
+dependencies = [
+ "jni 0.21.1",
+ "libgit2-sys",
+ "openssl-sys",
+ "p256",
+ "sandiq-core",
+ "sandiq-mobile",
+ "serde",
+ "serde_json",
+ "sha2 0.11.2",
+ "tempfile",
+]
+
+[[package]]
 name = "sandiq-app"
 version = "0.5.14"
 dependencies = [

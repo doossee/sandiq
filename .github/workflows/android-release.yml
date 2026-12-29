@@ -1,0 +1,82 @@
+# Every change of the Android app on main goes to the internal testing track of
+# Google Play: a signed bundle, checked first. Setup: docs/android.md.
+#
+# Secrets: ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD (the upload key,
+# android/make-upload-key.sh), PLAY_SERVICE_ACCOUNT_JSON (who may upload). Without
+# the first two nothing is built; without the last one the bundle waits in the
+# run's files, to be uploaded by hand.
+name: Android release
+on:
+  push:
+    branches: [main]
+    paths: ["android/**", "crates/sandiq-core/**", "crates/sandiq-mobile/**", "crates/sandiq-android/**", "Cargo.lock", ".github/workflows/android-release.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+env:
+  RUST_VERSION: "1.100.1"
+jobs:
+  bundle:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      signed: ${{ steps.key.outputs.ready }}
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - id: key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then echo ready=true >> "$GITHUB_OUTPUT"
+          else echo "::notice::Ключа загрузки нет в секретах: сборка для Google Play пропущена (docs/android.md)."; fi
+      # release builds start from clean caches
+      - name: Tests and the core
+        if: steps.key.outputs.ready
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target x86_64-linux-android --target aarch64-linux-android
+          rustup default "$RUST_VERSION"
+          cargo test --locked -p sandiq-mobile -p sandiq-android
+          ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}" ./build-core.sh release
+      - name: Bundle
+        if: steps.key.outputs.ready
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SANDIQ_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SANDIQ_KEYSTORE: ${{ runner.temp }}/upload.p12
+          SANDIQ_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          base64 -d <<<"$KEYSTORE" > "$SANDIQ_KEYSTORE"
+          JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --console=plain lintVitalRelease bundleRelease
+          rm -f "$SANDIQ_KEYSTORE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.key.outputs.ready
+        with:
+          name: sandiq-android
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+  play:
+    # apart from the build: its packages never see the key to Google Play
+    needs: bundle
+    if: needs.bundle.outputs.signed
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: sandiq-android }
+      - env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -z "$PLAY_SERVICE_ACCOUNT_JSON" ]; then
+            echo "::notice::Доступа к Google Play нет в секретах: скачайте sandiq-android из файлов этой сборки и загрузите вручную (docs/android.md)."
+          else
+            android/play-upload.sh app-release.aab
+          fi
