@@ -26,23 +26,31 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.FixMethodOrder
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestName
 import org.junit.runner.RunWith
+import org.junit.runners.MethodSorters
 import java.io.File
 
 /** Walks through the app on an emulator, with a made-up vault. */
 @RunWith(AndroidJUnit4::class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class ScreensTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext
     private val phone = UiDevice.getInstance(instrumentation)
     private val shop = "app.sandiq.test"
 
+    @get:Rule
+    val test = TestName()
+
     private fun shell(command: String) = phone.executeShellCommand(command)
 
     private fun see(what: BySelector, wait: Long = 20_000): UiObject2 {
         val found = phone.wait(Until.findObject(what), wait)
-        if (found == null) shot("missing")
+        if (found == null) shot("0-missing-${test.methodName}")
         assertNotNull("нет на экране: $what", found)
         return found
     }
@@ -207,7 +215,7 @@ class ScreensTest {
 
     /** The system's own sheet, then the unlock screen of Sandiq. */
     private fun confirm(name: String) {
-        val button = see(By.text(java.util.regex.Pattern.compile("(?i)continue|create|sign in|продолжить|создать|войти")).clickable(true))
+        val button = see(By.text(java.util.regex.Pattern.compile("(?i)continue|create|sign in|продолжить|создать|войти")))
         shot(name)
         button.click()
         see(By.textContains("asskey").pkg("app.sandiq"))
