@@ -227,5 +227,5 @@ private fun Input(
 ) = OutlinedTextField(
     value, onChange, Modifier.fillMaxWidth().testTag(tag), label = { Text(label) }, singleLine = lines == 1, maxLines = lines,
     textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = if (mono) FontFamily.Monospace else null),
-    keyboardOptions = KeyboardOptions(if (sentences) KeyboardCapitalization.Sentences else KeyboardCapitalization.None, false, type),
+    keyboardOptions = KeyboardOptions(if (sentences) KeyboardCapitalization.Sentences else KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = type),
 )

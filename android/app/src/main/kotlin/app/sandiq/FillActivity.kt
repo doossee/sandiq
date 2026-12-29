@@ -1,3 +1,6 @@
+// the builders that replace the old ones came only with Android 13
+@file:Suppress("DEPRECATION")
+
 package app.sandiq
 
 import android.content.Intent
@@ -36,8 +39,8 @@ abstract class OutsideActivity : ComponentActivity() {
     private var opened = false
     private var handedOver = false
 
-    override fun onCreate(state: Bundle?) {
-        super.onCreate(state)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         keepPrivate()
         Model.start()
@@ -107,8 +110,8 @@ class FillActivity : OutsideActivity() {
     private inline fun <reified T : Parcelable> parcelable(intent: Intent, name: String): T? =
         if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(name, T::class.java) else intent.getParcelableExtra(name)
 
-    override fun onCreate(state: Bundle?) {
-        super.onCreate(state)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
         if (intent.hasExtra(SAVE)) return save(Typed.take(intent.getIntExtra(SAVE, 0)))
         target = Target(intent.getStringExtra(SERVICE) ?: return finish(), intent.getStringExtra(LABEL).orEmpty())
         show(target.label, if (target.isApp) "Вход в приложение" else "Вход на сайт") {

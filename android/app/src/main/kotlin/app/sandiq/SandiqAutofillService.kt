@@ -1,5 +1,9 @@
+// the builders that replace the old ones came only with Android 13
+@file:Suppress("DEPRECATION")
+
 package app.sandiq
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.app.slice.Slice
 import android.content.Context
@@ -60,6 +64,7 @@ class SandiqAutofillService : AutofillService() {
     }
 
     /** The same suggestion inside the keyboard. */
+    @SuppressLint("RestrictedApi") // the library has no other way to get the slice
     private fun inline(spec: InlinePresentationSpec, text: String): InlinePresentation? {
         if (UiVersions.INLINE_UI_VERSION_1 !in UiVersions.getVersions(spec.style)) return null
         val about = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)

@@ -586,7 +586,8 @@ scripts/install.sh    установка команды sandiq одной стр
 ## Дальше
 
 Firefox, Windows Hello вместо мастер-пароля на Windows,
-выпуск приложения для iPhone в TestFlight ([docs/iphone.md](docs/iphone.md)). На Android базу открывает KeePassDX ([docs/phone.md](docs/phone.md)).
+выпуск приложения для iPhone в TestFlight ([docs/iphone.md](docs/iphone.md)). Приложение для Android
+([docs/android.md](docs/android.md)) — выпуск в Google Play.
 
 ## Лицензия
 

@@ -46,8 +46,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    override fun onCreate(state: Bundle?) {
-        super.onCreate(state)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         keepPrivate()
         Model.start()
@@ -181,7 +181,7 @@ fun SearchField(query: String, onChange: (String) -> Unit) = TextField(
     leadingIcon = { Glyph(R.drawable.search, null) },
     trailingIcon = { if (query.isNotEmpty()) IconButton({ onChange("") }) { Glyph(R.drawable.close, "Очистить") } },
     // the keyboard must not learn what is searched for
-    keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, false, KeyboardType.Password),
+    keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
     colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
 )
 

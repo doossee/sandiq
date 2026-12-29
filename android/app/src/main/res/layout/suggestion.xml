@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="@color/window"
@@ -14,7 +15,8 @@
         android:layout_height="24dp"
         android:importantForAccessibility="no"
         android:src="@drawable/lock"
-        android:tint="@color/accent" />
+        android:tint="@color/accent"
+        tools:ignore="UseAppTint" />
 
     <TextView
         android:id="@+id/text"

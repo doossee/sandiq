@@ -156,7 +156,7 @@ fun MasterField(value: String, onChange: (String) -> Unit, enabled: Boolean, onD
         value, onChange, Modifier.fillMaxWidth().testTag("master"),
         enabled = enabled, singleLine = true, label = { Text("Мастер-пароль") },
         visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, false, KeyboardType.Password, ImeAction.Go),
+        keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
         keyboardActions = KeyboardActions { onDone() },
         trailingIcon = {
             IconButton({ shown = !shown }) {

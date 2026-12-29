@@ -10,6 +10,7 @@ plugins {
 val version = Regex("(?m)^version = \"([^\"]+)\"").find(rootDir.resolve("../Cargo.toml").readText())!!.groupValues[1]
 val keystore: String? = System.getenv("SANDIQ_KEYSTORE")
 
+
 android {
     namespace = "app.sandiq"
     compileSdk = 36
@@ -68,7 +69,7 @@ dependencies {
     implementation(compose)
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.11.0")
-    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials:1.6.0")
     implementation("androidx.autofill:autofill:1.3.0")
 
     androidTestImplementation("androidx.test:runner:1.7.0")

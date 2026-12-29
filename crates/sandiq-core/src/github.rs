@@ -334,6 +334,7 @@ enum Stored {
     /// No token: not remembered, so a sign-in from the terminal shows up.
     Missing,
     /// The user denied access, or the store is broken: not asked again.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     Unreadable,
 }
 

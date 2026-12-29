@@ -111,8 +111,8 @@ class CredentialActivity : OutsideActivity() {
         const val ID = "id"
     }
 
-    override fun onCreate(state: Bundle?) {
-        super.onCreate(state)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
         if (android.os.Build.VERSION.SDK_INT < 34) return finish()
         when (intent.action) {
             GET, PASSWORD -> get()
