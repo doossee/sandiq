@@ -52,7 +52,7 @@ pub fn call_bytes(app: &App, method: &[u8], args: &[u8]) -> Vec<u8> {
 
 #[cfg(target_os = "android")]
 mod android {
-    use std::{io::Write, path::Path, sync::OnceLock};
+    use std::{ptr::null_mut, sync::OnceLock};
 
     use jni::{
         objects::{JByteArray, JClass},
@@ -70,35 +70,44 @@ mod android {
         }
         static READY: OnceLock<()> = OnceLock::new();
         if READY.get().is_none() {
-            let home = args["home"].as_str().ok_or_else(|| Error::Invalid("home".into()))?;
-            trust_system_certificates(Path::new(home))?;
+            trust_system_certificates()?;
             let _ = READY.set(());
         }
         Ok(())
     }
 
-    /// OpenSSL does not find Android's certificates by itself: their file names
-    /// use an older hash. All of them go into one file instead. Certificates the
+    /// OpenSSL does not find Android's certificates by itself, and its build for
+    /// Android reads no files: libgit2 gets them one by one. Certificates the
     /// person added to the phone are not among them.
-    fn trust_system_certificates(home: &Path) -> Result<()> {
+    fn trust_system_certificates() -> Result<()> {
         // updated with Play system updates since Android 14; the old place before
         let dir = ["/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"]
             .into_iter()
             .find(|d| std::fs::read_dir(d).is_ok_and(|mut l| l.next().is_some()))
             .ok_or_else(|| Error::Config("не найдены сертификаты Android".into()))?;
-        let base = home.parent().unwrap_or(home);
-        std::fs::create_dir_all(base)?;
-        let file = base.join("certificates.pem");
-        let fresh = base.join("certificates.new");
-        let mut out = std::fs::File::create(&fresh)?;
+        libgit2_sys::init();
+        let mut added = 0;
         for entry in std::fs::read_dir(dir)? {
-            out.write_all(&std::fs::read(entry?.path())?)?;
-            out.write_all(b"\n")?;
+            let pem = std::fs::read(entry?.path())?;
+            // SAFETY: the buffer outlives the BIO; the store takes a reference of
+            // its own, ours is given back
+            let r = unsafe {
+                let bio = openssl_sys::BIO_new_mem_buf(pem.as_ptr().cast(), pem.len() as i32);
+                let cert = openssl_sys::PEM_read_bio_X509(bio, null_mut(), None, null_mut());
+                openssl_sys::BIO_free_all(bio);
+                if cert.is_null() {
+                    continue;
+                }
+                let r = libgit2_sys::git_libgit2_opts(libgit2_sys::GIT_OPT_ADD_SSL_X509_CERT as i32, cert);
+                openssl_sys::X509_free(cert);
+                r
+            };
+            added += (r == 0) as usize;
         }
-        out.sync_all()?;
-        std::fs::rename(&fresh, &file)?;
-        // SAFETY: called once, before the first network call of this process
-        unsafe { git2::opts::set_ssl_cert_file(&file) }.map_err(|e| Error::Config(e.message().to_string()))
+        if added == 0 {
+            return Err(Error::Config("сертификаты Android не читаются".into()));
+        }
+        Ok(())
     }
 
     static APP: OnceLock<App> = OnceLock::new();

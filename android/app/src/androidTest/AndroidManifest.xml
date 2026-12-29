@@ -1,11 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
+    <application android:label="Магазин">
         <!-- another app with a login form, in a process of its own -->
         <activity
             android:name="app.sandiq.test.LoginActivity"
             android:exported="true"
-            android:label="Магазин"
             android:process=":shop"
             android:theme="@android:style/Theme.Material.Light" />
     </application>

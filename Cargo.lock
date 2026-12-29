@@ -4443,8 +4443,9 @@ dependencies = [
 name = "sandiq-android"
 version = "0.5.14"
 dependencies = [
- "git2",
  "jni 0.21.1",
+ "libgit2-sys",
+ "openssl-sys",
  "p256",
  "sandiq-core",
  "sandiq-mobile",

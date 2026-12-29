@@ -3,6 +3,11 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <queries>
+        <!-- the name and the signature of the app that asks for a login -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <!-- whether Chrome lets other password managers fill in -->
         <package android:name="com.android.chrome" />
     </queries>
