@@ -43,6 +43,7 @@ zeroize = "1.9.2"
 keyring = { version = "3.6.3", features = ["apple-native"] }
 [target.'cfg(target_os = "ios")'.dependencies]
 keyring = { version = "3.6.3", features = ["apple-native"] }
+# Android keeps the token itself (src/github.rs)
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3.6.3", features = ["windows-native"] }
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -1,0 +1,88 @@
+# Checks the Android app: the core's tests, lint, a walk through the app on an
+# emulator. No secrets here. Google Play: android-release.yml.
+name: Android
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["android/**", "crates/sandiq-core/**", "crates/sandiq-mobile/**", "crates/sandiq-android/**", "Cargo.lock", ".github/workflows/android.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  # 1.97, which the desktop app is built with, has no file locks on Android
+  RUST_VERSION: "1.100.1"
+  CARGO_TERM_COLOR: always
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: android-core-${{ hashFiles('Cargo.lock') }}
+      - run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          cargo "+$RUST_VERSION" test --locked -p sandiq-mobile -p sandiq-android
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      API: "35"
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            target
+          key: android-app-${{ hashFiles('Cargo.lock', 'android/**/*.kts') }}
+      - name: Emulator, in the background
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-$API;google_apis;x86_64"
+          yes | "$tools/sdkmanager" --install emulator platform-tools "$image" > sdk.log || { tail sdk.log; exit 1; }
+          echo no | "$tools/avdmanager" create avd -n phone -k "$image" -d pixel_6
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 4096 > emulator.log 2>&1 &
+      - name: Core for Android
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target x86_64-linux-android --target aarch64-linux-android
+          rustup default "$RUST_VERSION"
+          export JAVA_HOME="$JAVA_HOME_17_X64" ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          ./build-core.sh dev x86_64
+      - name: Build and lint
+        run: JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --console=plain lintDebug assembleDebug assembleDebugAndroidTest
+      - name: Walk through the app
+        run: |
+          adb="$ANDROID_HOME/platform-tools/adb"
+          timeout 600 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          for s in window_animation_scale transition_animation_scale animator_duration_scale; do "$adb" shell settings put global $s 0; done
+          "$adb" install -r -t app/build/outputs/apk/debug/app-debug.apk
+          "$adb" install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          "$adb" shell am instrument -w app.sandiq.test/androidx.test.runner.AndroidJUnitRunner | tee test.log
+          "$adb" logcat -d > logcat.log
+          "$adb" pull /sdcard/Android/data/app.sandiq/files/shots shots
+          grep -q '^OK (' test.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: android-screens
+          path: |
+            android/shots
+            android/*.log
+            android/app/build/reports/lint-results-debug.*
