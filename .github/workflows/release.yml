@@ -12,11 +12,14 @@
 # Bumping the version on main therefore ships it: installed copies offer the update
 # within a day (docs/updates.md).
 #
-# Every third-party step is pinned to a commit. The only secret besides the workflow's own
-# GITHUB_TOKEN is the update key (TAURI_SIGNING_PRIVATE_KEY + _PASSWORD): it is used by the
-# "update" job alone, on a fresh runner that installs nothing but the Tauri CLI and runs no
-# package install scripts (docs/updates.md). Installers are not signed with a developer
-# certificate (macOS gets an ad-hoc signature) — see README → «Установка».
+# Every third-party step is pinned to a commit. Signing keys never reach the build:
+#   the update key (TAURI_SIGNING_PRIVATE_KEY + _PASSWORD) is used by the "update" job
+#     alone, on a fresh runner that installs nothing but the Tauri CLI and runs no
+#     package install scripts (docs/updates.md);
+#   the Apple keys (APPLE_DEVELOPER_ID, ASC_*) are used by the "macos-sign" job alone, on
+#     a fresh runner that installs nothing (docs/apple.md). Without them macOS gets an
+#     ad-hoc signature.
+# Windows installers are not signed — see README → «Установка».
 name: Release
 
 on:
@@ -236,12 +239,49 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  macos-sign:
+    # Developer ID signature and Apple's check (notarization). Replaces the build's
+    # files before the update is signed, so the update carries the same app.
+    # Without the certificate it only rehearses and leaves the files alone.
+    name: Sign for macOS · ${{ matrix.id }}
+    needs: [plan, build]
+    runs-on: macos-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        id: [macos-arm64, macos-x64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          name: sandiq-${{ matrix.id }}
+      - name: Sign
+        id: sign
+        env:
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          APPLE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: scripts/release/sign-macos.sh dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.sign.outputs.signed == 'true'
+        with:
+          name: sandiq-${{ matrix.id }}
+          path: dist/*
+          if-no-files-found: error
+          overwrite: true
+
   update:
     # Signs the in-app update files and writes latest.json. Kept apart from the build:
     # the key never shares a machine with the build's npm packages or their install
     # scripts. Without the key it signs nothing and the release has no in-app update.
     name: Sign the update
-    needs: [plan, build]
+    needs: [plan, build, macos-sign]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -280,7 +320,7 @@ jobs:
   release:
     name: Publish release
     if: needs.plan.outputs.tag != ''
-    needs: [plan, build, cli-static, extension, update]
+    needs: [plan, build, macos-sign, cli-static, extension, update]
     runs-on: ubuntu-22.04
     permissions:
       contents: write # create the release
