@@ -45,7 +45,7 @@ find_cert() { # сертификат именно для этого ключа
     [ -f "$file" ] || continue
     $openssl x509 -inform DER -in "$file" -out "$cert.new" 2>/dev/null || continue
     if [ "$($openssl x509 -in "$cert.new" -noout -pubkey)" = "$public" ] &&
-      $openssl x509 -in "$cert.new" -noout -subject | grep -q "Developer ID Application"; then
+      grep -q "Developer ID Application" <<<"$($openssl x509 -in "$cert.new" -noout -subject)"; then
       mv "$cert.new" "$cert"
       return 0
     fi

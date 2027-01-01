@@ -154,7 +154,7 @@ tar -xzf "$work/update.tar.gz" -C "$work/check"
 hdiutil attach "$work/new.dmg" -nobrowse -noautoopen -readonly -mountpoint "$mount" -quiet
 for copy in "$work/check/Sandiq.app" "$mount/Sandiq.app"; do
   codesign --verify --deep --strict "$copy"
-  codesign -dv "$copy" 2>&1 | grep -q 'flags=.*runtime' || die "the hardened runtime is off"
+  grep -q 'flags=.*runtime' <<<"$(codesign -dv "$copy" 2>&1)" || die "the hardened runtime is off"
   if $real; then
     spctl --assess --type execute --verbose=2 "$copy"
     xcrun stapler validate "$copy"
