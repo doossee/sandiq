@@ -95,6 +95,11 @@ passwords. It does not download or run code from the internet.
   repository as your GitHub account. The master password and decrypted entries are never
   sent anywhere. The GitHub access token is kept in the system password store (Keychain on
   macOS, Credential Manager on Windows, GNOME Keyring or KWallet on Linux).
+* **The copy for your phone** (if you turn it on) is the same encrypted file, written to the
+  folder you choose. In iCloud Drive or another cloud folder, that service stores it.
+* **The iPhone app** talks to GitHub only. The key behind Face ID stays in that iPhone's
+  Keychain. For suggestions above the keyboard, iOS keeps a list of sites, user names and
+  passkey names on the phone, without passwords.
 * **Updates.** The app checks GitHub (github.com) for new versions. You can turn this off
   in Settings → General → Updates.
 * **An event log** (no passwords or entries) is kept in the Sandiq folder on your computer

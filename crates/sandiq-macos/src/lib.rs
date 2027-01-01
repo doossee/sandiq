@@ -142,7 +142,7 @@ mod imp {
 
     use block2::RcBlock;
     use objc2::runtime::Bool;
-    use objc2_foundation::{NSError, NSNotification, NSString};
+    use objc2_foundation::{NSError, NSFileVersion, NSNotification, NSString, NSURL};
     use objc2_local_authentication::{LAContext, LAPolicy};
     use security_framework::{
         access_control::{ProtectionMode, SecAccessControl},
@@ -389,6 +389,31 @@ mod imp {
         (s.is_finite() && s >= 0.0).then(|| std::time::Duration::from_secs_f64(s))
     }
 
+    fn conflicts(file: &std::path::Path) -> Vec<(std::path::PathBuf, objc2::rc::Retained<NSFileVersion>)> {
+        let Some(path) = file.to_str() else { return Vec::new() };
+        let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+        let Some(versions) = NSFileVersion::unresolvedConflictVersionsOfItemAtURL(&url) else { return Vec::new() };
+        versions
+            .iter()
+            .filter_map(|v| Some((std::path::PathBuf::from(v.URL().path()?.to_string()), v)))
+            .collect()
+    }
+
+    /// Versions of a file in iCloud Drive that iCloud set aside because two
+    /// devices changed it at the same time: files with their contents.
+    pub fn file_conflicts(file: &std::path::Path) -> Vec<std::path::PathBuf> {
+        conflicts(file).into_iter().map(|(p, _)| p).collect()
+    }
+
+    /// Tells iCloud that these versions are dealt with.
+    pub fn resolve_conflicts(file: &std::path::Path, done: &[std::path::PathBuf]) {
+        for (path, version) in conflicts(file) {
+            if done.contains(&path) {
+                version.setResolved(true);
+            }
+        }
+    }
+
     pub enum SystemEvent {
         WillSleep,
         DidWake,
@@ -547,6 +572,10 @@ mod imp {
     pub fn user_idle() -> Option<std::time::Duration> {
         None
     }
+    pub fn file_conflicts(_file: &std::path::Path) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+    pub fn resolve_conflicts(_file: &std::path::Path, _done: &[std::path::PathBuf]) {}
     pub enum SystemEvent {
         WillSleep,
         DidWake,
@@ -587,6 +616,10 @@ mod imp {
     pub fn user_idle() -> Option<std::time::Duration> {
         None
     }
+    pub fn file_conflicts(_file: &std::path::Path) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+    pub fn resolve_conflicts(_file: &std::path::Path, _done: &[std::path::PathBuf]) {}
     pub enum SystemEvent {
         WillSleep,
         DidWake,

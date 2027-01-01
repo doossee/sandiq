@@ -94,6 +94,13 @@ pub struct Parsed {
     notes: Notes,
 }
 
+impl Parsed {
+    /// Entries that did not come from a file: handed over by another app.
+    pub fn from_items(source: Source, items: Vec<Item>) -> Parsed {
+        Parsed { source, items, notes: Notes::default() }
+    }
+}
+
 /// Things worth telling the person about, counted while reading.
 #[derive(Debug, Default, Clone)]
 struct Notes {

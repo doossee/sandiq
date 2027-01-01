@@ -54,6 +54,13 @@ pub fn app_info(app: tauri::AppHandle, core: Ctx) -> Value {
         "backup_due": core.backup_due(),
         "last_backup": core.state().last_backup,
         "last_backup_path": core.state().last_backup_path,
+        "phone": {
+            "file": settings.phone_file,
+            "last": core.state().last_phone,
+            "error": core.state().phone_error,
+            // iCloud Drive is on: the copy can be turned on with one button
+            "icloud": icloud_drive().is_some(),
+        },
         "lock_reason": core.lock_reason(),
         "trash_days": settings.trash_days,
         "status": core.status_json(),
@@ -556,6 +563,38 @@ pub async fn backup(core: Ctx<'_>, dir: String) -> R<String> {
     Ok(path.display().to_string())
 }
 
+/// The iCloud Drive folder of this Mac, if iCloud Drive is on.
+fn icloud_drive() -> Option<std::path::PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let dir = std::path::PathBuf::from(std::env::var_os("HOME")?).join("Library/Mobile Documents/com~apple~CloudDocs");
+    dir.is_dir().then_some(dir)
+}
+
+/// The copy for the phone: `dir` as chosen, or none for iCloud Drive/Sandiq.
+#[tauri::command]
+pub async fn phone_on(core: Ctx<'_>, dir: Option<String>) -> R<()> {
+    core.touch();
+    let dir = match dir {
+        Some(d) => std::path::PathBuf::from(d),
+        None => {
+            let d = icloud_drive().ok_or("iCloud Drive на этом Mac выключен")?.join("Sandiq");
+            std::fs::create_dir_all(&d).map_err(err)?;
+            d
+        }
+    };
+    core.set_phone_dir(Some(&dir))?;
+    core.signal(SyncSignal::Now);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn phone_off(core: Ctx<'_>) -> R<()> {
+    core.touch();
+    core.set_phone_dir(None)
+}
+
 // ---------------------------------------------------------------- import
 
 /// The export last imported: the only file `import_remove_file` may delete, so
@@ -660,6 +699,7 @@ pub async fn change_master_password(core: Ctx<'_>, current: Zeroizing<String>, n
     if !ok {
         return Err("Текущий мастер-пароль неверный".into());
     }
+    core.take_phone_edits();
     core.with(|v| v.change_master_password(&new))?;
     if core.quick_unlock_state().is_some() {
         let _ = core.refresh_quick_unlock();

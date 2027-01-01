@@ -1,0 +1,5 @@
+<!doctype html><meta name="viewport" content="width=device-width"><title>Login</title>
+<form><p><input name="username" autocomplete="username" aria-label="user">
+<p><input name="password" type="password" autocomplete="current-password" aria-label="pass">
+<p id="out">empty</p></form>
+<script>addEventListener("input",()=>{const f=document.forms[0];out.textContent=f.password.value==="demo-local-3"&&f.username.value==="local-user"?"filled by Sandiq":"other"})</script>

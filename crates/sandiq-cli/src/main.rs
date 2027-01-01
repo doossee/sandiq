@@ -273,6 +273,18 @@ enum Command {
         #[command(subcommand)]
         command: Option<vaults::VaultCommand>,
     },
+    /// Копия базы для телефона: её открывает и меняет приложение KeePass (KeePassium)
+    ///
+    /// Без ПАПКИ — где она лежит и когда обновлялась. Правки идут в обе стороны:
+    /// при каждой синхронизации и каждом изменении базы. Папка должна быть видна
+    /// с телефона, например в iCloud Drive.
+    Phone {
+        #[arg(value_name = "ПАПКА")]
+        dir: Option<PathBuf>,
+        /// Больше не обновлять копию (сам файл остаётся)
+        #[arg(long, conflicts_with = "dir")]
+        off: bool,
+    },
     /// Сохранить копию базы (например, на флешку) и проверить, что она открывается
     Backup { dir: PathBuf },
     /// Сменить мастер-пароль
@@ -901,6 +913,25 @@ fn run(cli: Cli) -> Result<()> {
         Command::Vault { command } => vaults::run(&mut ctx, chosen.expect("data folder"), command),
         Command::Server { command } => servers::run(&mut ctx, &paths, command),
         Command::Agent | Command::ClipboardHelper { .. } => unreachable!("handled above"),
+        Command::Phone { dir, off } => {
+            let mut vault = ctx.unlock(&paths)?;
+            if off {
+                vault.set_phone_dir(None)?;
+                println!("Копия для телефона выключена. Файл остался на месте.");
+                return Ok(());
+            }
+            if let Some(dir) = dir {
+                let dir = dir.canonicalize().with_context(|| format!("нет папки {}", dir.display()))?;
+                vault.set_phone_dir(Some(&dir))?;
+            } else {
+                sync_phone(&mut vault);
+            }
+            match &vault.settings().phone_file {
+                Some(file) => println!("Копия для телефона: {}", file.display()),
+                None => println!("Копия для телефона выключена. Включить: sandiq phone ПАПКА"),
+            }
+            after_change(&mut vault)
+        }
         Command::Backup { dir } => {
             let mut vault = ctx.unlock(&paths)?;
             let path = vault.backup_to(&dir)?;
@@ -910,6 +941,8 @@ fn run(cli: Cli) -> Result<()> {
         Command::Passwd => {
             let mut vault = ctx.unlock_asking(&paths)?;
             let new = ask_new_master_password(&mut ctx)?;
+            // edits from the phone are still under the old password
+            sync_phone(&mut vault);
             vault.change_master_password(&new)?;
             agent::stop(&paths);
             println!("Мастер-пароль изменён. На других компьютерах при синхронизации спросит новый.");
@@ -1091,7 +1124,17 @@ fn cmd_login(ctx: &mut Ctx, paths: &Paths, use_token: bool, client_id: Option<St
     bail!("доступ к {slug} так и не появился; вход сохранён — установите приложение и запустите sandiq sync")
 }
 
+/// Never fails the command: the vault itself is saved.
+fn sync_phone(vault: &mut Vault) {
+    match vault.sync_phone() {
+        Ok(Some(o)) if o.changed => eprintln!("Правки с телефона добавлены в базу."),
+        Ok(_) => {}
+        Err(e) => eprintln!("Копия для телефона не обновлена: {e}"),
+    }
+}
+
 fn cmd_sync(ctx: &mut Ctx, vault: &mut Vault) -> Result<()> {
+    sync_phone(vault);
     let auth = github::git_auth();
     let outcome = match vault.sync(&auth, None) {
         Err(Error::RemoteKeyMismatch) => {
@@ -1103,6 +1146,9 @@ fn cmd_sync(ctx: &mut Ctx, vault: &mut Vault) -> Result<()> {
         other => other?,
     };
     print_outcome(&outcome);
+    if matches!(outcome, SyncOutcome::Pulled | SyncOutcome::Merged { .. }) {
+        sync_phone(vault);
+    }
     for w in vault.take_warnings() {
         eprintln!("Внимание: {w}");
     }
@@ -1155,12 +1201,18 @@ fn records_ru(n: usize) -> String {
 }
 
 pub(crate) fn after_change(vault: &mut Vault) -> Result<()> {
+    sync_phone(vault);
     if vault.settings().remote.is_none() {
         return Ok(());
     }
     match vault.sync(&github::git_auth(), None) {
         Ok(SyncOutcome::Offline { pending }) => eprintln!("Нет сети — изменений ждут отправки: {pending}."),
-        Ok(_) => eprintln!("Синхронизировано."),
+        Ok(outcome) => {
+            eprintln!("Синхронизировано.");
+            if matches!(outcome, SyncOutcome::Pulled | SyncOutcome::Merged { .. }) {
+                sync_phone(vault);
+            }
+        }
         Err(e) => eprintln!("Сохранено локально; синхронизация не удалась: {e}"),
     }
     for w in vault.take_warnings() {

@@ -1,0 +1,8 @@
+Sandiq.xcodeproj/
+build/
+# written by xcodegen from project.yml
+App/Info.plist
+App/Sandiq.entitlements
+AutoFill/Info.plist
+AutoFill/AutoFill.entitlements
+*.log

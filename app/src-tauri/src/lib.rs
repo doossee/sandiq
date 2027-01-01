@@ -496,6 +496,8 @@ pub fn run() {
             commands::github_logout,
             commands::github_repos,
             commands::backup,
+            commands::phone_on,
+            commands::phone_off,
             commands::update_settings,
             commands::change_master_password,
             commands::pairing_answer,

@@ -271,6 +271,22 @@
     }
   }
 
+  let phoneBusy = $state(false);
+  // the folders a person knows by name instead of "Library/Mobile Documents/…"
+  const phonePlace = (f: string) => f.replace(/^.*\/com~apple~CloudDocs\//, "iCloud Drive/");
+  async function phoneOn(choose: boolean) {
+    if (phoneBusy) return;
+    let dir: string | null = null;
+    if (choose) {
+      const d = await open({ directory: true, title: "Папка, которую видно с телефона" });
+      if (typeof d !== "string") return;
+      dir = d;
+    }
+    phoneBusy = true;
+    await run(() => api.phoneOn(dir), "Копия для телефона готова");
+    phoneBusy = false;
+  }
+
   async function changePassword(e: Event) {
     e.preventDefault();
     if (pwBusy) return;
@@ -461,8 +477,7 @@
       {/if}
       {#if touchOn && info.quick_unlock_mode === "touch-id-gate"}
         <p class="g-foot warn" role="note">
-          Эта сборка не подписана Apple, поэтому ключ для Touch ID лежит в обычной связке ключей
-          входа, а Touch ID — только проверка внутри Sandiq. Тот, кто знает пароль входа в этот Mac,
+          Ключ для Touch ID лежит в обычной связке ключей входа, а Touch ID — только проверка внутри Sandiq. Тот, кто знает пароль входа в этот Mac,
           может достать ключ и открыть базу без мастер-пароля. Если это важно — выключите Touch ID.
         </p>
       {/if}
@@ -655,6 +670,34 @@
           />
         {/if}
       </div>
+
+      <h3 class="g-head">Телефон</h3>
+      <div class="group">
+        {#if info.phone.file}
+          <div class="g-row">
+            <span class="tile t-green"><Icon name="check" /></span>
+            <span class="g-value caption mono selectable path">{phonePlace(info.phone.file)}</span>
+            <button class="btn btn-plain" onclick={() => run(() => api.phoneOff(), "Копия для телефона выключена, файл остался на месте")}>Выключить</button>
+          </div>
+        {:else}
+          <div class="g-row">
+            <span class="g-label wide">Копия базы для телефона</span>
+            {#if info.phone.icloud}
+              <button class="btn btn-plain" onclick={() => phoneOn(true)} disabled={phoneBusy}>Другая папка…</button>
+              <button class="btn" onclick={() => phoneOn(false)} aria-busy={phoneBusy} disabled={phoneBusy}>Включить в iCloud Drive</button>
+            {:else}
+              <button class="btn" onclick={() => phoneOn(true)} aria-busy={phoneBusy} disabled={phoneBusy}>Выбрать папку…</button>
+            {/if}
+          </div>
+        {/if}
+      </div>
+      {#if info.phone.error}
+        <p class="error" role="alert"><Icon name="alert" /><span>{info.phone.error}</span></p>
+      {:else if info.phone.file}
+        <p class="g-foot">Откройте этот файл на телефоне в KeePassium (iPhone) или KeePassDX (Android) тем же мастер-паролем. Правки с телефона попадают в базу, пока она открыта на этом компьютере, а правки отсюда — на телефон.</p>
+      {:else}
+        <p class="g-foot">Зашифрованный файл в папке, которую видно с телефона. Его открывает приложение KeePassium (iPhone) или KeePassDX (Android) и подставляет пароли; правки идут в обе стороны.</p>
+      {/if}
     {:else if tab === "master"}
       {#if pwChangedAt}
         <p class="changed" role="status">

@@ -180,6 +180,9 @@ pub struct Settings {
     pub quick_unlock_days: i64,
     /// The app looks for a new version on GitHub once a day.
     pub check_updates: bool,
+    /// The copy for a KeePass app on the phone, usually in iCloud Drive
+    /// ([crate::phone]). None: off.
+    pub phone_file: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -197,6 +200,7 @@ impl Default for Settings {
             backup_reminder_days: 7,
             quick_unlock_days: 7,
             check_updates: true,
+            phone_file: None,
         }
     }
 }
@@ -252,6 +256,12 @@ pub struct State {
     /// or written on this computer. A remote file below it is a rollback.
     #[serde(default)]
     pub max_generation: u64,
+    /// The phone's file as this computer last left or read it ([crate::phone]).
+    pub phone_hash: Option<String>,
+    pub phone_commit: Option<String>,
+    pub phone_generation: Option<u64>,
+    pub last_phone: Option<DateTime<Utc>>,
+    pub phone_error: Option<String>,
 }
 
 impl State {

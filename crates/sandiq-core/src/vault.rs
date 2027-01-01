@@ -23,8 +23,8 @@ use crate::{
     error::{Error, Result},
     generator,
     key::MasterKey,
-    merge::{merge, MergeReport},
-    model,
+    merge::{merge, same_contents, MergeReport},
+    model, phone,
     repo::{Auth, Repo},
     store::{self, KdfParams},
 };
@@ -732,6 +732,151 @@ impl Vault {
             },
             Err(e) => Err(e),
         }
+    }
+
+    // ------------------------------------------------------------ phone
+
+    /// Turns the phone's copy on (a file in `dir`, named after the vault) or
+    /// off (None; the file stays where it is). Writes the file right away.
+    pub fn set_phone_dir(&mut self, dir: Option<&Path>) -> Result<Option<PathBuf>> {
+        let before = self.settings.phone_file.clone();
+        let file = dir.map(|d| {
+            let name: String = self
+                .name_in_file()
+                .unwrap_or("Sandiq")
+                .chars()
+                .map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '-' } else { c })
+                .collect();
+            d.join(format!("{}.kdbx", name.trim_start_matches('.')))
+        });
+        if file == before {
+            return Ok(file);
+        }
+        self.forget_phone_state()?;
+        self.update_settings(|s| s.phone_file = file.clone())?;
+        if file.is_some() {
+            if let Err(e) = self.sync_phone() {
+                self.update_settings(|s| s.phone_file = before)?;
+                self.forget_phone_state()?;
+                return Err(e);
+            }
+        }
+        Ok(file)
+    }
+
+    fn forget_phone_state(&self) -> Result<()> {
+        let mut state = State::load(&self.paths);
+        state.phone_hash = None;
+        state.phone_commit = None;
+        state.phone_generation = None;
+        state.last_phone = None;
+        state.phone_error = None;
+        state.save(&self.paths)
+    }
+
+    /// Exchanges changes with the phone's file. None: it is off.
+    pub fn sync_phone(&mut self) -> Result<Option<phone::Outcome>> {
+        let Some(file) = self.settings.phone_file.clone() else { return Ok(None) };
+        let paths = self.paths.clone();
+        phone::sync(&paths, &file, &[], |found| self.phone_integrate(found)).map(Some)
+    }
+
+    /// Merges what the phone wrote into the vault (saved and committed) and
+    /// tells what the phone's file must become.
+    pub fn phone_integrate(&mut self, found: &phone::Found) -> Result<phone::Plan> {
+        let r = self.phone_integrate_impl(found);
+        crate::wipe::scrub_stack();
+        r
+    }
+
+    #[inline(never)]
+    fn phone_integrate_impl(&mut self, found: &phone::Found) -> Result<phone::Plan> {
+        self.reload()?;
+        self.save()?;
+        let repo = self.open_repo()?;
+        let state = State::load(&self.paths);
+        let head = |v: &Vault| v.base.map(|b| b.to_string());
+        let found_hash = found.main.as_deref().map(phone::hash);
+        let untouched = found_hash.is_some() && found_hash == state.phone_hash;
+        let ours = std::fs::read(repo.db_path())?;
+
+        let mut on_phone = None;
+        let mut merged: Option<Database> = None;
+        let mut warnings = Vec::new();
+        if let Some(bytes) = found.main.as_ref().filter(|b| !untouched && **b != ours) {
+            let theirs = self.decrypt_phone(bytes)?;
+            // The version we wrote is the ancestor only of an edit made from it.
+            // Anything else (another device, an old copy) is merged by time.
+            let from_ours = state.phone_generation.is_some() && model::generation(&theirs) == state.phone_generation;
+            let base = state
+                .phone_commit
+                .as_deref()
+                .filter(|_| from_ours)
+                .and_then(|c| Oid::from_str(c).ok())
+                .and_then(|c| self.decrypt_commit(&repo, c));
+            let (db, report) = merge(base.as_ref(), &self.db, &theirs);
+            warnings.extend(report.warnings);
+            merged = Some(db);
+            on_phone = Some(theirs);
+        }
+        let mut absorbed = Vec::new();
+        let mut unreadable_conflicts = 0;
+        for (path, bytes) in &found.conflicts {
+            let Ok(theirs) = self.decrypt_phone(bytes) else {
+                unreadable_conflicts += 1;
+                continue;
+            };
+            let (db, report) = merge(None, merged.as_ref().unwrap_or(&self.db), &theirs);
+            warnings.extend(report.warnings);
+            merged = Some(db);
+            absorbed.push(path.clone());
+        }
+
+        let mut changed = false;
+        if let Some(mut db) = merged.filter(|m| !same_contents(m, &self.db)) {
+            let n = model::generation(&self.db).unwrap_or(0);
+            model::set_generation(&mut db, n);
+            self.db = db;
+            self.dirty = true;
+            changed = true;
+            self.warnings.extend(warnings.iter().map(|w| w.to_string()));
+            self.save()?;
+        }
+
+        let up_to_date = match &on_phone {
+            Some(theirs) => same_contents(&self.db, theirs),
+            None => untouched && !changed && state.phone_commit == head(self),
+        };
+        let (write, seen) = if up_to_date {
+            let generation = state.phone_generation.filter(|_| untouched);
+            (None, phone::Seen { hash: found_hash.unwrap_or_default(), commit: head(self), generation })
+        } else {
+            let bytes = std::fs::read(repo.db_path())?;
+            let seen = phone::Seen {
+                hash: phone::hash(&bytes),
+                commit: head(self),
+                generation: model::generation(&self.db),
+            };
+            (Some(bytes).filter(|b| Some(b) != found.main.as_ref()), seen)
+        };
+        Ok(phone::Plan { write, changed, absorbed, unreadable_conflicts, seen })
+    }
+
+    fn decrypt_phone(&self, bytes: &[u8]) -> Result<Database> {
+        let db = store::decrypt(bytes, &self.key).map_err(|e| match e {
+            Error::WrongKeyOrCorrupt => Error::Invalid(
+                "файл для телефона не открывается мастер-паролем этой базы — Sandiq его не трогает. Если пароль меняли, \
+                 выключите копию для телефона, уберите этот файл из папки и включите её снова"
+                    .into(),
+            ),
+            other => other,
+        })?;
+        if db.root_id() != self.db.root_id() {
+            return Err(Error::Invalid(
+                "в папке для телефона уже лежит другая база с таким же именем — выберите другую папку".into(),
+            ));
+        }
+        Ok(db)
     }
 
     pub fn status(&self) -> SyncStatus {
