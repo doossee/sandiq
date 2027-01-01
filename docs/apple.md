@@ -24,7 +24,7 @@
    iOS, имя `Sandiq` (занято — `Sandiq Passwords`), язык Russian, Bundle ID `app.sandiq.ios`,
    SKU `sandiq-ios`, Full Access.
 
-Чего не хватает, скажет сама сборка: GitHub → Actions → iPhone или Release.
+Чего не хватает, скажет сама сборка: GitHub → Actions → iPhone и Mac signing check (кнопка Run workflow).
 
 ## Секреты
 

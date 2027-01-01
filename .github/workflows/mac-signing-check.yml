@@ -1,0 +1,41 @@
+# Tries the Mac signing of release.yml on the files of the newest release, without
+# publishing anything: after a change to the script, or by hand (Actions → Mac
+# signing check → Run workflow) after the Apple keys were added or renewed
+# (docs/apple.md). Without the keys it rehearses with an ad-hoc signature.
+name: Mac signing check
+
+on:
+  push:
+    paths:
+      - scripts/release/sign-macos.sh
+      - .github/workflows/mac-signing-check.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    name: Sign the newest release again
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Files of the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download --repo "$GITHUB_REPOSITORY" --dir dist --pattern '*macos-arm64.app.tar.gz' --pattern '*macos-arm64.dmg' --pattern 'sandiq-cli_*macos-arm64.tar.gz'
+      - name: Sign
+        id: sign
+        env:
+          APPLE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: scripts/release/sign-macos.sh dist
+      - name: The signed app starts
+        run: |
+          mkdir try && tar -xzf dist/Sandiq_*.app.tar.gz -C try
+          try/Sandiq.app/Contents/MacOS/sandiq-cli --version
